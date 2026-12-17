@@ -7,5 +7,6 @@ nav = [
     { "Research" = [
         { "Legacy knowledge recovery" = "research/legacy-knowledge-recovery.md" },
         { "C++ and C# interoperability" = "research/interop.md" },
+        { "Reference projects" = "research/project-references.md" },
     ] },
 ]

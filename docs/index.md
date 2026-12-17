@@ -11,6 +11,7 @@ directly in memory and expose thin command-line entry points.
 - [Follow the implementation roadmap](development/roadmap.md) and the scope of the first milestone.
 - [Review the recovered Valorant evidence](research/legacy-knowledge-recovery.md) for cooked formats, placement, material and shader semantics, lighting and reference cases.
 - [Check CUE4Parse extraction requirements](research/interop.md#extraction-requirements-for-milestone-1), reader limitations and the C++/.NET boundary.
+- [Browse reference projects](research/project-references.md) by milestone, including engine source locations and historical revisions.
 
 ## Where knowledge belongs
 
