@@ -1,0 +1,30 @@
+# Build outputs
+/build/
+/out/
+/generated/
+TestResults/
+**/bin/
+**/obj/
+compile_commands.json
+CMakeUserPresets.json
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+
+# Local assets and generated data
+/local-assets/
+/local-cache/
+/tmp/
+
+# IDEs
+.idea/
+.vscode/
+.cache/
+
+# Local environment
+.env
+.env.local

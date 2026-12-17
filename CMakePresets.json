@@ -1,0 +1,45 @@
+{
+    "version": 3,
+    "configurePresets": [
+        {
+            "name": "clang-debug",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "clang-release",
+            "inherits": "clang-debug",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "clang-sanitize",
+            "inherits": "clang-debug",
+            "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+            }
+        },
+        {
+            "name": "gcc-debug",
+            "inherits": "clang-debug",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+            "cacheVariables": { "CMAKE_CXX_COMPILER": "g++" }
+        }
+    ],
+    "buildPresets": [
+        { "name": "clang-debug", "configurePreset": "clang-debug" },
+        { "name": "clang-release", "configurePreset": "clang-release" },
+        { "name": "clang-sanitize", "configurePreset": "clang-sanitize" },
+        { "name": "gcc-debug", "configurePreset": "gcc-debug" }
+    ],
+    "testPresets": [
+        { "name": "clang-debug", "configurePreset": "clang-debug", "output": { "outputOnFailure": true } },
+        { "name": "clang-release", "inherits": "clang-debug", "configurePreset": "clang-release" },
+        { "name": "clang-sanitize", "inherits": "clang-debug", "configurePreset": "clang-sanitize" },
+        { "name": "gcc-debug", "inherits": "clang-debug", "configurePreset": "gcc-debug" }
+    ]
+}
