@@ -1,0 +1,11 @@
+[project]
+site_name = "Unweave"
+nav = [
+    { "Home" = "index.md" },
+    { "Architecture" = ["architecture/overview.md"] },
+    { "Development" = ["development/setup.md", "development/roadmap.md"] },
+    { "Research" = [
+        { "Legacy knowledge recovery" = "research/legacy-knowledge-recovery.md" },
+        { "C++ and C# interoperability" = "research/interop.md" },
+    ] },
+]

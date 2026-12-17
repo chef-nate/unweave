@@ -3,59 +3,10 @@
 A fresh implementation of Val-Viz-Lab. The current build verifies the toolchains.
 There are no application commands or CUE4Parse dependencies yet.
 
-## Native build
+[Development setup, builds and tests](docs/development/setup.md) · [Documentation index](docs/index.md) · [Knowledge recovery](docs/research/legacy-knowledge-recovery.md)
 
-Run from the repository root. Use CMake 3.24 or newer, Ninja, and Clang with
-a C++23 standard library that includes `std::byteswap`. On Arch Linux the
-sanitizer preset also needs the Clang sanitizer runtimes (`compiler-rt`).
-
-```sh
-cmake --preset clang-debug
-cmake --build --preset clang-debug
-ctest --preset clang-debug
-```
-
-Use the same preset name for all three commands.
-
-| Preset | Configuration |
-| --- | --- |
-| `clang-debug` | Debug |
-| `clang-release` | Release |
-| `clang-sanitize` | Debug with AddressSanitizer and UndefinedBehaviorSanitizer on non-Windows hosts |
-| `gcc-debug` | Debug with GCC on Linux |
-
-Each build has its own `build/<preset>/` directory and compilation database.
-Pass `-DBUILD_TESTING=OFF` at configure time to omit tests. The smoke test
-is currently the only native target. Windows and macOS builds remain unverified.
-
-## Managed build
-
-Install a stable .NET 10 SDK in the 10.0.1xx feature band as selected by
-`global.json`. The first build may need NuGet access for framework references.
-
-```sh
-dotnet build libs/cue4parse-bridge
-```
-
-The C# class library builds independently of CMake. See the
-[interop investigation](docs/interop.md) for the proposed first experiment.
-
-## Python tooling
-
-Use uv for Python 3.14 and all Python dependencies. Keep `.python-version`,
-`pyproject.toml` and `uv.lock` in Git. Run these commands on a fresh checkout.
-
-```sh
-uv sync --locked
-uv lock --check
-uv run --locked python --version
-uv run --locked pytest --version
-```
-
-Optional direnv activation uses the existing `.venv` on POSIX systems.
-Review `.envrc` and run `direnv allow` after syncing if desired.
-Use `uv add --dev` for new tooling and commit the updated manifest and lockfile together.
-There are no Python tests yet.
+The [architecture](docs/architecture/overview.md) and
+[implementation roadmap](docs/development/roadmap.md) describe the agreed direction and first milestone.
 
 ## Repository layout
 
