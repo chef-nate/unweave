@@ -9,4 +9,5 @@ dev = [
     "basedpyright>=1.40.2",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
+    "zensical>=0.1.6",
 ]

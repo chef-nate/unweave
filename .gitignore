@@ -2,6 +2,7 @@
 /build/
 /out/
 /generated/
+/site/
 TestResults/
 **/bin/
 **/obj/
