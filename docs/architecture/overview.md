@@ -2,6 +2,8 @@
 
 Unweave will use C++23 libraries with synchronous calls and a small .NET 10 boundary for CUE4Parse. A caller can extract a scene, analyse a shader in isolation, resolve selected materials or export a whole map. The [roadmap](../development/roadmap.md) defines which capabilities arrive together and which decisions need review.
 
+Unweave is designed to support Linux, Windows and macOS. During initial development, Linux is the sole build and validation platform. Dependency selection and implementation decisions must preserve future cross-platform compatibility, but additional platform builds, testing and CI infrastructure are deferred until explicitly required.
+
 ## Library boundaries
 
 Arrows point to dependencies. Application code can call each native library directly. Only asset hosts the managed bridge.
