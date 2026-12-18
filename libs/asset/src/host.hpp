@@ -36,7 +36,8 @@ struct Bridge {
     void* (*open)(const PathView*, int, std::int64_t*, char*, int);
     int (*discover)(void*, int, void*, Receive, char*, int);
     int (*read)(void*, const PathView*, int, void*, ReceiveRead, char*, int);
-    int (*level)(void*, const PathView*, const Transform*, int, void*, ReceiveScene, char*, int);
+    int (*level)(void*, const PathView*, const Transform*, int, Coverage*, int, void*, ReceiveScene,
+                 char*, int);
     void (*close)(void*);
 };
 const Bridge& bridge();

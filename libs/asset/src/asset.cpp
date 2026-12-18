@@ -3,6 +3,7 @@
 #include <array>
 #include <mutex>
 #include <stdexcept>
+#include <unordered_map>
 
 #include <unweave/asset.hpp>
 
@@ -115,8 +116,9 @@ int receive_scene(void* context, const char* bytes, int size, const SceneRow* ro
                 break;
             case SceneKind::component:
                 level.components.push_back(
-                    {std::move(id), row.slot, link, std::move(extra), bool(row.flags & 1),
-                     bool(row.flags & 2), bool(row.flags & 4),
+                    {std::move(id), row.slot < 0 ? std::nullopt : std::optional(row.slot), link,
+                     std::move(extra), bool(row.flags & 1), bool(row.flags & 2),
+                     bool(row.flags & 4),
                      row.flags & 8 ? std::optional(row.relative) : std::nullopt,
                      row.flags & 16 ? std::optional(row.world) : std::nullopt});
                 break;
@@ -216,6 +218,7 @@ std::expected<PackageInfo, Error> Session::read(std::string_view path) {
 std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope scope) {
     Scene scene;
     std::vector<std::size_t> ancestry;
+    std::unordered_map<std::string, std::size_t> leaves;
     auto visit = [&](auto&& self, std::string_view path,
                      Transform placement) -> std::expected<std::size_t, Error> {
         if (path.empty() || path.size() > INT32_MAX || path.contains('\0'))
@@ -226,8 +229,8 @@ std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope sc
         Buffer error{};
         {
             std::lock_guard guard(provider_mutex);
-            if (bridge().level(handle_, &view, &placement, sizeof(SceneRow), &level, receive_scene,
-                               error.data(), error.size()))
+            if (bridge().level(handle_, &view, &placement, sizeof(SceneRow), &level.coverage,
+                               sizeof(Coverage), &level, receive_scene, error.data(), error.size()))
                 return std::unexpected(Error{Stage::reading, error.data()});
         }
         if (std::ranges::any_of(
@@ -236,10 +239,22 @@ std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope sc
         const auto index = scene.levels.size();
         scene.levels.push_back(std::move(level));
         if (scope == Scope::referenced) {
+            if (scene.levels[index].streams.empty() && scene.levels[index].issues.empty())
+                leaves.emplace(scene.levels[index].world.path, index);
             ancestry.push_back(index);
             // Child visits may move the levels vector. Retain only indices across visits.
             for (size_t i = 0; i < scene.levels[index].streams.size(); ++i) {
                 const auto& stream = scene.levels[index].streams[i];
+                // Reuse a detached leaf only at the exact same placement. Each stream
+                // still gets its own occurrence and no managed packages are retained.
+                auto prior = leaves.find(stream.world);
+                if (prior != leaves.end() &&
+                    scene.levels[prior->second].placement == stream.world_transform) {
+                    const auto next = scene.levels.size();
+                    scene.levels.push_back(scene.levels[prior->second]);
+                    scene.levels[index].streams[i].level = next;
+                    continue;
+                }
                 auto child = self(self, stream.world, stream.world_transform);
                 if (child)
                     scene.levels[index].streams[i].level = *child;

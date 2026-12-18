@@ -116,6 +116,48 @@ Inventory scan(const Inputs& inputs) {
     return std::move(*result);
 }
 
+void check_exceptions(Session& session) {
+    auto single = [&](std::string_view path) {
+        auto scene = session.read_scene(path);
+        if (!scene)
+            throw std::runtime_error(scene.error().message);
+        return std::move(scene->levels.at(0));
+    };
+    auto find = [](const Level& level, std::string_view suffix) -> const Component& {
+        auto it = std::ranges::find_if(
+            level.components, [&](const auto& c) { return c.identity.path.ends_with(suffix); });
+        if (it == level.components.end())
+            throw std::runtime_error("Missing " + std::string(suffix));
+        return *it;
+    };
+    const auto greybox = single("/Game/Maps/Bonsai/Bonsai_Greybox.Bonsai_Greybox");
+    if (!greybox.issues.empty() ||
+        std::ranges::count_if(greybox.components, [](const Component& c) {
+            return !c.actor_export && c.identity.class_name == "ModelComponent" && c.world;
+        }) != 3)
+        throw std::runtime_error("Missing level-owned Bonsai model components");
+
+    const auto range =
+        single("/Game/Maps/Poveglia/Range_Art_Boathouse_hide.Range_Art_Boathouse_hide");
+    const auto& debug =
+        find(range, ".TargetPracticeDummy3.FogOfWarComponent.FogOfWarDebugComponent");
+    const auto& weapon = find(range, ".TargetPracticeDummy3.Weapon");
+    if (!debug.actor_export || debug.actor_export != weapon.actor_export ||
+        weapon.socket != "R_Hand" || !weapon.relative || weapon.world || range.issues.size() != 1 ||
+        !range.issues.front().contains("R_Hand"))
+        throw std::runtime_error("Incorrect nested owner or skeletal attachment");
+
+    const auto port = single("/Game/Maps/Port/Port_Mode_Alt8.Port_Mode_Alt8");
+    const auto& snow = find(port, ".SM_Port_Snowflakes_2.StaticMeshComponent0");
+    const auto& parent = find(port, ".SM_Port_Snowflakes_BoundMesh.StaticMeshComponent0");
+    if (!port.issues.empty() || snow.parent_export != parent.identity.export_index ||
+        !snow.absolute_location || !snow.absolute_scale || snow.absolute_rotation ||
+        parent.world.value().scale != std::array<float, 3>{300, 150, 30} ||
+        snow.world.value().translation != std::array<float, 3>{-5555, 1111, 111} ||
+        snow.world->scale != std::array<float, 3>{1, 1, 1})
+        throw std::runtime_error("Incorrect absolute channels on Port snowflakes");
+}
+
 bool check_scene(const Inputs& inputs) {
     constexpr auto world = "/Game/Maps/Ascent/Ascent.Ascent";
     auto session = Session::open(inputs);
@@ -132,6 +174,7 @@ bool check_scene(const Inputs& inputs) {
                             [](auto& s) { return s.level.has_value(); }))
         throw std::runtime_error("Unexpected persistent scope");
 
+    check_exceptions(**session);
     const auto scene = (*session)->read_scene(world, Scope::referenced);
     if (!scene)
         throw std::runtime_error(scene.error().message);
@@ -160,7 +203,7 @@ bool check_scene(const Inputs& inputs) {
         actors += owners.size();
         components += exports.size();
         for (const auto& c : level.components) {
-            if (!owners.contains(c.actor_export) ||
+            if (!c.actor_export || !owners.contains(*c.actor_export) ||
                 (c.parent_export && !exports.contains(*c.parent_export)) ||
                 c.relative.has_value() != c.world.has_value())
                 throw std::runtime_error(c.identity.path);

@@ -73,6 +73,7 @@ struct Transform {
     std::array<float, 3> translation{};
     std::array<float, 4> rotation{0, 0, 0, 1};
     std::array<float, 3> scale{1, 1, 1};
+    bool operator==(const Transform&) const = default;
 };
 
 struct Stream {
@@ -91,7 +92,7 @@ struct Actor {
 
 struct Component {
     ObjectIdentity identity;
-    int actor_export;
+    std::optional<int> actor_export; // Absent for level-owned model components.
     std::optional<int> parent_export;
     std::string socket;
     bool absolute_location, absolute_rotation, absolute_scale;
@@ -99,7 +100,13 @@ struct Component {
     std::optional<Transform> relative, world;
 };
 
+struct Coverage {
+    int actor_slots, null_actors, duplicate_actors, stream_slots, null_streams;
+    int non_components; // Other directly actor-owned exports, e.g. bookmarks.
+};
+
 struct Level {
+    Coverage coverage{};
     ObjectIdentity world, persistent_level;
     Transform placement;
     std::vector<Stream> streams;

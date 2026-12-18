@@ -3,7 +3,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports;
+using CUE4Parse.UE4.Assets.Exports.Actor;
 using CUE4Parse.UE4.Assets.Exports.Component;
+using CUE4Parse.UE4.Assets.Exports.Component.SkeletalMesh;
 using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.StaticMesh;
 using CUE4Parse.UE4.Objects.Core.Math;
@@ -41,6 +43,12 @@ public static unsafe partial class Bridge
         public int Index, Slot, Link;
         public Channels Flags;
         public int PathSize, TypeSize, ExtraSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Coverage
+    {
+        public int ActorSlots, NullActors, DuplicateActors, StreamSlots, NullStreams, NonComponents;
     }
 
     private sealed class BatchRejected() : Exception("Native caller rejected level batch");
@@ -85,13 +93,15 @@ public static unsafe partial class Bridge
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static int ReadLevel(nint session, PathView* input, Pose* placement, int rowSize,
+        Coverage* counts, int coverageSize,
         nint context, delegate* unmanaged[Cdecl]<nint, byte*, int, SceneRow*, int, int> receive,
         byte* error, int size)
     {
         string path = "";
         try
         {
-            if (rowSize != sizeof(SceneRow)) throw new InvalidDataException("Bridge level ABI mismatch");
+            if (rowSize != sizeof(SceneRow) || coverageSize != sizeof(Coverage))
+                throw new InvalidDataException("Bridge level ABI mismatch");
             path = input->ToString();
             int dot = path.LastIndexOf('.');
             if (!path.StartsWith('/') || dot <= path.LastIndexOf('/') || path.Contains(':'))
@@ -111,8 +121,8 @@ public static unsafe partial class Bridge
                 selected.GetPathName(), world.ExportType, package.ArchiveName ?? "");
             batch.Add(new SceneRow { Kind = SceneKind.Level, Index = persistent.ExportIndex },
                 persistent.GetPathName(), level.ExportType);
-            ReadStreams(world, placement->Transform, batch);
-            ReadActors(package, level, placement->Transform, batch);
+            ReadStreams(world, placement->Transform, batch, counts);
+            ReadActors(package, level, persistent.ExportIndex, placement->Transform, batch, counts);
             batch.Flush();
             return 0;
         }
@@ -123,12 +133,13 @@ public static unsafe partial class Bridge
         }
     }
 
-    private static void ReadStreams(UWorld world, FTransform placement, LevelBatch batch)
+    private static void ReadStreams(UWorld world, FTransform placement, LevelBatch batch, Coverage* counts)
     {
         var streams = world.StreamingLevels ?? [];
+        counts->StreamSlots = streams.Length;
         for (int i = 0; i < streams.Length; i++)
         {
-            if (streams[i].IsNull) continue;
+            if (streams[i].IsNull) { counts->NullStreams++; continue; }
             try
             {
                 var source = streams[i].ResolvedObject;
@@ -157,40 +168,115 @@ public static unsafe partial class Bridge
         return source.ExportIndex;
     }
 
-    private static void ReadActors(IPackage package, ULevel level, FTransform placement, LevelBatch batch)
+    private static void ReadActors(IPackage package, ULevel level, int levelIndex, FTransform placement, LevelBatch batch, Coverage* counts)
     {
-        var actors = new HashSet<int>();
-        var roots = new HashSet<int>();
-        for (int i = 0; i < level.Actors.Length; i++)
+        counts->ActorSlots = level.Actors.Length;
+        var actors = new Dictionary<int, int>(level.Actors.Length);
+        for (int slot = 0; slot < level.Actors.Length; slot++)
         {
             try
             {
-                int index = LocalIndex(package, level.Actors[i]);
-                if (index < 0 || actors.Contains(index)) continue;
-                var source = level.Actors[i]!.ResolvedObject!;
-                var actor = source.Object!.Value;
-                int root = LocalIndex(package, actor.GetOrDefault<FPackageIndex>("RootComponent"));
-                actors.Add(index);
-                if (root >= 0) roots.Add(root);
-                batch.Add(new SceneRow { Kind = SceneKind.Actor, Index = index, Slot = i, Link = root },
-                    source.GetPathName(), actor.ExportType);
+                int index = LocalIndex(package, level.Actors[slot]);
+                if (index < 0) counts->NullActors++;
+                else if (!actors.TryAdd(index, slot)) counts->DuplicateActors++;
             }
-            catch (Exception e) when (e is not BatchRejected) { batch.Issue($"Actor slot {i}: {e.GetBaseException().Message}"); }
+            catch (Exception e) { batch.Issue($"Actor slot {slot}: {e.GetBaseException().Message}"); }
         }
 
-        // Enumerate owned exports once. Following only AttachChildren misses detached components.
-        var transforms = new Dictionary<int, FTransform>();
-        var visiting = new HashSet<int>();
-        for (int i = 0; i < package.ExportMapLength; i++)
+        // ULevel owns BSP model components directly. Other components may have
+        // intermediate outers (e.g. a debug component nested in a gameplay component).
+        var models = new HashSet<int>();
+        foreach (var model in level.ModelComponents)
         {
-            var source = package.ResolvePackageIndex(new FPackageIndex(package, i + 1));
             try
             {
-                if (source?.Outer is not { } outer || outer.Package != package ||
-                    !actors.Contains(outer.ExportIndex)) continue;
-                if (!typeof(UActorComponent).IsAssignableFrom(source.GetObjectType())) continue;
+                int index = LocalIndex(package, model);
+                if (index < 0 || !models.Add(index))
+                    batch.Issue($"Invalid or duplicate level model component index {model.Index}");
+            }
+            catch (Exception e) when (e is not BatchRejected)
+            {
+                batch.Issue($"Level model component: {e.GetBaseException().Message}");
+            }
+        }
+        var components = new List<(ResolvedObject Source, int Owner)>(actors.Count);
+        var singleSpatial = new Dictionary<int, ResolvedObject?>(actors.Count);
+        for (int i = 0; i < package.ExportMapLength; i++)
+        {
+            if (actors.ContainsKey(i)) continue;
+            try
+            {
+                var source = package.ResolvePackageIndex(new FPackageIndex(package, i + 1))
+                    ?? throw new InvalidDataException("Missing export metadata");
+                var type = source.GetObjectType();
+                if (!typeof(UActorComponent).IsAssignableFrom(type))
+                {
+                    var outer = source.Outer;
+                    if (models.Contains(i) || type == null)
+                        batch.Issue($"Unsupported export {source.GetPathName()}");
+                    else if (outer?.Package == package && actors.ContainsKey(outer.ExportIndex))
+                        counts->NonComponents++;
+                    else if (typeof(AActor).IsAssignableFrom(type) && outer?.Package == package &&
+                             outer.ExportIndex == levelIndex)
+                        batch.Issue($"Actor absent from level slots: {source.GetPathName()}");
+                    continue;
+                }
+                int owner = -1;
+                if (!models.Contains(i))
+                {
+                    var parent = source.Outer;
+                    int depth = 0;
+                    while (parent?.Package == package && parent.ExportIndex >= 0 &&
+                           !actors.ContainsKey(parent.ExportIndex))
+                    {
+                        if (++depth > package.ExportMapLength) throw new InvalidDataException("Outer cycle");
+                        parent = parent.Outer;
+                    }
+                    if (parent?.Package != package || parent.ExportIndex < 0)
+                        throw new InvalidDataException($"No level actor owns {source.GetPathName()}");
+                    owner = parent.ExportIndex;
+                    if (typeof(USceneComponent).IsAssignableFrom(type) && !singleSpatial.TryAdd(owner, source))
+                        singleSpatial[owner] = null;
+                }
+                components.Add((source, owner));
+            }
+            catch (Exception e) when (e is not BatchRejected) { batch.Issue($"Export {i}: {e.GetBaseException().Message}"); }
+        }
+
+        var roots = new HashSet<int>();
+        foreach (var (index, slot) in actors)
+        {
+            var source = level.Actors[slot]!.ResolvedObject!;
+            int root = -1;
+            try
+            {
+                if (!typeof(AActor).IsAssignableFrom(source.GetObjectType()))
+                    batch.Issue($"Unsupported actor representation {source.GetPathName()}");
+                root = ActorRoot(package, source, singleSpatial.GetValueOrDefault(index));
+                if (root >= 0)
+                {
+                    if (!singleSpatial.ContainsKey(index) || package.GetExport(root) is not USceneComponent)
+                        batch.Issue($"Invalid root export {root} for {source.GetPathName()}");
+                    roots.Add(root);
+                }
+            }
+            catch (Exception e) when (e is not BatchRejected)
+            {
+                batch.Issue($"Actor slot {slot} root: {e.GetBaseException().Message}");
+            }
+            batch.Add(new SceneRow { Kind = SceneKind.Actor, Index = index, Slot = slot, Link = root },
+                source.GetPathName(), source.Class?.Name.Text ?? "");
+        }
+
+        var transforms = new Dictionary<int, FTransform>(components.Count);
+        var visiting = new HashSet<int>();
+        foreach (var (source, owner) in components)
+        {
+            int i = source.ExportIndex;
+            try
+            {
                 var component = source.Object!.Value;
-                var row = new SceneRow { Kind = SceneKind.Component, Index = i, Slot = outer.ExportIndex, Link = -1 };
+                var row = new SceneRow { Kind = SceneKind.Component, Index = i, Slot = owner, Link = -1 };
                 string socket = "";
                 if (component is USceneComponent spatial)
                 {
@@ -218,7 +304,13 @@ public static unsafe partial class Bridge
             try
             {
                 if (parentIndex < 0)
-                    return transforms[index] = roots.Contains(index) ? local * placement : local;
+                {
+                    // FLevelUtils::ApplyLevelTransform updates the channels independently.
+                    if (roots.Contains(index) || models.Contains(index))
+                        local = new FTransform(placement.TransformRotation(local.Rotation),
+                            placement.TransformPosition(local.Translation), placement.Scale3D * local.Scale3D);
+                    return transforms[index] = local;
+                }
                 if (package.GetExport(parentIndex) is not USceneComponent parent)
                     throw new InvalidDataException($"Invalid attachment parent {parentIndex}");
                 if (!transforms.TryGetValue(parentIndex, out var frame))
@@ -235,6 +327,18 @@ public static unsafe partial class Bridge
         }
     }
 
+    private static int ActorRoot(IPackage package, ResolvedObject actor, ResolvedObject? onlySpatial)
+    {
+        // SCS creates this default root only when the actor lacks another root.
+        // Avoid expanding unrelated actor properties (hundreds of MB for AI caches).
+        if (onlySpatial?.Name.Text == "DefaultSceneRoot" && onlySpatial.Outer?.ExportIndex == actor.ExportIndex &&
+            onlySpatial.Object?.Value is USceneComponent root && root.AttachParent is not { IsNull: false } &&
+            root.Template?.Name.Text == "DefaultSceneRoot_GEN_VARIABLE" &&
+            root.GetOrDefault<FName?>("CreationMethod")?.Text == "EComponentCreationMethod::SimpleConstructionScript")
+            return onlySpatial.ExportIndex;
+        return LocalIndex(package, actor.Object!.Value.GetOrDefault<FPackageIndex>("RootComponent"));
+    }
+
     private static Channels Absolute(USceneComponent c) =>
         (c.GetOrDefault<bool>("bAbsoluteLocation") ? Channels.Location : 0) |
         (c.GetOrDefault<bool>("bAbsoluteRotation") ? Channels.Rotation : 0) |
@@ -248,6 +352,8 @@ public static unsafe partial class Bridge
 
     private static FTransform Socket(USceneComponent parent, string name)
     {
+        if (parent is USkinnedMeshComponent)
+            throw new InvalidDataException($"Skeletal socket or bone '{name}' requires a pose");
         if (parent is UStaticMeshComponent component &&
             component.GetStaticMesh().ResolvedObject?.Object?.Value is UStaticMesh mesh)
             foreach (var index in mesh.Sockets ?? [])

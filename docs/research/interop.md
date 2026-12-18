@@ -102,7 +102,13 @@ actors, components and streams or unresolved attachments.
 
 C++ controls scope and retains the graph. Each serialized `ReadLevel` call
 loads one world package, follows its persistent level, reads the actor slots
-and scans export metadata for components directly owned by those actors.
+and scans export metadata for actor components. Follow intermediate outers
+to the owning actor as in UE 5.3.2 `Engine/Private/Components/ActorComponent.cpp:322`.
+A direct-outer check lost the Range dummy's nested FogOfWarDebugComponent.
+Also follow `ULevel.ModelComponents`. These have an empty `actor_export`.
+The old actor-only walk missed 33 level-owned model components across
+Bonsai, Jam, Rook and Engine Entry. `Level::coverage` counts slot exclusions
+and non-component subobjects separately from `issues`.
 Ownership and attachment are separate. Actor root and component parent
 indices are zero-based within that occurrence. The bridge uses the original
 indices internally and returns batches of up to 256 records with a shared
@@ -110,7 +116,9 @@ UTF-8 buffer. Managed package references stay local to the call.
 
 `Level.cs` searches templates independently for each relative transform
 channel and falls back to zero translation/rotation and unit scale. The
-stream placement applies to unattached actor roots. Attached components
+stream placement applies to unattached actor roots and level models.
+Use independent position, rotation and scale operations as in
+`Engine/Private/LevelUtils.cpp:486–535`. Attached components
 compose with the parent's cached world transform through any static mesh
 socket, then replace absolute channels. See UE 5.3.2
 `Engine/Private/LevelUtils.cpp::ApplyLevelTransform`,
@@ -132,7 +140,23 @@ for the entire scene test including opening,
 persistent and referenced reads, closing and native checks. Work per
 occurrence scales with the export table, actor slots, component metadata,
 template depth and payloads loaded through imports. The native graph
-retains each occurrence. Repeated occurrences reread the package.
+retains each occurrence. Within a traversal, identical placements of the
+same issue-free leaf reuse a detached copy. Other occurrences reread the
+package. No managed level cache spans calls.
+
+**Actor root cost.** Deserializing two Triad training actors just to read
+`RootComponent` expanded 100,698,627 and 297,712,339 byte exports containing
+AI distance tables. Their level calls allocated about 1.42 and 4.10 GB
+respectively. The pinned [UScriptArray reader](https://github.com/FabianFG/CUE4Parse/blob/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Assets/Objects/UScriptArray.cs)
+materializes each element. The bridge now recognizes a single directly
+owned, unattached `DefaultSceneRoot` with its generated template and Simple
+Construction Script creation method. Otherwise it reads the actor's root
+property. See `Engine/Private/SimpleConstructionScript.cpp:650` and
+`SCS_Node.cpp:156`. This is a cook-specific inference. All 1,714 observed
+DefaultSceneRoot occurrences matched the actor root set in the original
+walk. Both training actors had serialized root export 6. Their packages
+still need decompression. Triad traversal fell from 9.7–11.1 s to 0.39 s,
+with end-of-map RSS falling from about 4,200 MiB to 1,046 MiB.
 
 ### Discovery costs and ownership
 
