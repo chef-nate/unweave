@@ -158,8 +158,8 @@ persistent and referenced reads, closing and native checks. Work per
 occurrence scales with the export table, actor slots, component metadata,
 template depth and payloads loaded through imports. The native graph
 retains each occurrence. Within a traversal, identical placements of the
-same issue-free leaf reuse a detached copy. Other occurrences repeat traversal, with weak package reuse while the
-managed reader is still live.
+same issue-free leaf reuse a detached copy. Other occurrences repeat
+traversal, with weak package reuse while the managed reader is still live.
 
 **Actor root cost.** Deserializing two Triad training actors just to read
 `RootComponent` expanded 100,698,627 and 297,712,339 byte exports containing
@@ -282,7 +282,7 @@ Both passes covered 927 world packages in 32 selections. Each returned
 197,937 placements including 108,509 source instances and 11,418 component
 LOD paint buffers. Template recovery added 21,716 placements and 347 mesh
 reads to the original 176,221 placements and 23,538 reads. The expanded
-set had zero failed reads, 1,026 partial resources and 23,991 available
+set had 23,885 reads, zero failures, 1,026 partial resources and 23,991 available
 LODs containing 36,957 sections, 21,622,282 vertices and 16,951,512
 triangles. There were 21,684 inherited non-null mesh links, 15,682
 nonempty inherited override arrays and 34,057 HISM cluster nodes.
@@ -308,7 +308,16 @@ decoding. These cumulative figures exclude native arrays and allocations
 on other threads. Peak RSS was 2,150 MiB. RSS after releasing the last
 selection was 1,210 and 1,202 MiB without forced collection.
 
-Three alternating fresh processes per front end read Ascent with
+**After review.** On a clean Release build, 23,885 mesh reads took
+7.81 and 7.09 s for geometry, about 3,060 and 3,370 reads/s.
+Ascent geometry took 413 and 358 ms. Reader-thread managed mesh
+allocations were about 10.6 and 10.7 GiB. The cohort process peaked at
+2,170 MiB and retained 1,158 and 1,166 MiB RSS after each pass.
+Allocation volume dropped, while peak RSS stayed close to the original
+measurement. The graph and native buffers belong to one selection at a
+time. RSS includes managed heap capacity and allocator retention.
+
+Three alternating fresh processes per front end originally read Ascent with
 `--map`. Application timings were 4.16, 4.14 and 3.97 s headless and
 4.19, 3.93 and 3.91 s in a 140×38 pseudo-terminal. Counts matched and
 the difference was within run-to-run variation. In another session the
@@ -316,6 +325,54 @@ dashboard discovered maps, selected Ascent, switched pages during geometry
 in 8 ms, showed cancellation after 38 ms, repeated successfully in 2.55 s
 and quit during another open. These are observations, not latency bounds.
 A single synchronous provider operation can delay cancellation.
+
+### Release CPU profile
+
+Run with the [local cook environment](../development/setup.md#local-discovery).
+The workload includes mounting, traversal, geometry, native validation
+and disposal across two passes. Keep the executable, libraries and .NET
+perf map available while reading the recording.
+
+```sh
+DOTNET_PerfMapEnabled=3 perf record -N -F 499 -e cycles:u --user-callchains \
+    --call-graph fp -o /tmp/unweave.perf -- build/clang-release/tests/asset_discovery cohort
+perf report --stdio --children -g graph,1,caller --sort dso,symbol -i /tmp/unweave.perf
+perf script -F period,ip,sym,dso -i /tmp/unweave.perf
+```
+
+Shares are percentages of sampled user cycles across threads. Self charges
+the leaf. Inclusive counts a function once per sampled stack containing it,
+including the leaf. Inclusive rows overlap. For anonymous double-mapped JIT
+code, resolve the raw instruction addresses from perf script against the
+start and size in `/tmp/perf-<pid>.map`, combine tiers by method and weight
+each stack by its sample period. Optimized code may inline methods or omit
+frame pointers, especially across native transitions. Treat inclusive
+shares as observed stacks. Some CoreCLR and libc symbols were unavailable.
+
+| Function | Self without reuse | Inclusive without reuse | Self with weak reuse | Inclusive with weak reuse |
+| --- | ---: | ---: | ---: | ---: |
+| CUE4Parse AbstractFileProvider.LoadPackage | 0.12% | 24.92% | 0.03% | 22.06% |
+| IoPackage.ReadRealm | 8.67% | 10.45% | 6.91% | 9.03% |
+| FileProviderDictionary.FindPayloads | 2.44% | 5.73% | 1.61% | 5.31% |
+| FStaticMeshVertexBuffer constructor | 1.37% | 5.62% | 1.60% | 7.23% |
+| Oodle newlz_get_array_huff | 7.93% | 7.95% | 8.28% | 8.29% |
+| Bridge.Fill | 0.30% | 0.53% | 0.32% | 0.64% |
+| Native receive_scene | 0.07% | 0.17% | 0.09% | 0.22% |
+
+Both profiles covered the expanded selection with matching counts and no
+lost samples (about 27,000 without reuse and 22,000 with reuse). The total sampled workload changes with reuse, so a larger
+share alone does not establish a regression. Oodle accounted for about
+21% self across its library. The native test executable including asset
+code accounted for about 1%. The low cost of bridge copies supports keeping
+the current batched, native-owned buffers.
+
+The pinned IoPackage reader loads direct imports together and searches
+container package IDs linearly during ReadRealm. A future reader change
+could index those IDs while preserving optional segment and cross-container
+lookup. Avoid duplicating the loader in the bridge. A trial retaining 512
+recent small packages via strong references reduced managed mesh
+allocations by a further 10% but showed no consistent throughput improvement and could keep
+transitive dependency graphs alive. Only weak reuse remains.
 
 ### Full map cohort
 
