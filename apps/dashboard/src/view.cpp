@@ -1,6 +1,6 @@
-#include "dashboard.hpp"
-#include "sample.hpp"
-#include "style.hpp"
+#include <dashboard/dashboard.hpp>
+#include <dashboard/sample.hpp>
+#include <dashboard/widgets/style.hpp>
 #include <algorithm>
 #include <format>
 

@@ -1,5 +1,5 @@
 #pragma once
-#include "explorer.hpp"
+#include <dashboard/explorer.hpp>
 #include <array>
 #include <deque>
 #include <ftxui/component/component.hpp>

@@ -10,12 +10,8 @@ if(TARGET unweave_asset)
     set_tests_properties(valorant_13_11 ascent_scene PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
-if(TARGET unweave-dashboard)
-    set(dashboard "${PROJECT_SOURCE_DIR}/apps/dashboard")
-    add_executable(dashboard_checks dashboard.cpp "${dashboard}/dashboard.cpp"
-        "${dashboard}/explorer.cpp" "${dashboard}/sample.cpp"
-        "${dashboard}/summary.cpp" "${dashboard}/view.cpp")
-    target_include_directories(dashboard_checks PRIVATE "${dashboard}")
-    target_link_libraries(dashboard_checks PRIVATE ftxui::component)
+if(TARGET unweave_dashboard)
+    add_executable(dashboard_checks dashboard.cpp)
+    target_link_libraries(dashboard_checks PRIVATE unweave_dashboard)
     add_test(NAME dashboard_controls COMMAND dashboard_checks)
 endif()

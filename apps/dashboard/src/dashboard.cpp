@@ -1,5 +1,5 @@
-#include "dashboard.hpp"
-#include "sample.hpp"
+#include <dashboard/dashboard.hpp>
+#include <dashboard/sample.hpp>
 #include <algorithm>
 
 namespace dashboard {

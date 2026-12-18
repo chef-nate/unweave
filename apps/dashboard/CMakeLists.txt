@@ -7,8 +7,18 @@ FetchContent_Declare(ftxui
 )
 FetchContent_MakeAvailable(ftxui)
 
-add_executable(unweave-dashboard main.cpp dashboard.cpp sample.cpp explorer.cpp view.cpp summary.cpp)
-target_link_libraries(unweave-dashboard PRIVATE ftxui::component)
+add_library(unweave_dashboard STATIC
+    src/dashboard.cpp
+    src/explorer.cpp
+    src/sample.cpp
+    src/summary.cpp
+    src/view.cpp
+)
+target_include_directories(unweave_dashboard PUBLIC include)
+target_link_libraries(unweave_dashboard PUBLIC ftxui::component)
 if(MSVC)
-    target_compile_options(unweave-dashboard PRIVATE /utf-8)
+    target_compile_options(unweave_dashboard PUBLIC /utf-8)
 endif()
+
+add_executable(unweave-dashboard src/main.cpp)
+target_link_libraries(unweave-dashboard PRIVATE unweave_dashboard)

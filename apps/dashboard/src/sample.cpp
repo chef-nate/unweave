@@ -1,4 +1,4 @@
-#include "sample.hpp"
+#include <dashboard/sample.hpp>
 #include <algorithm>
 #include <format>
 

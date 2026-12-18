@@ -1,4 +1,4 @@
-#include "dashboard.hpp"
+#include <dashboard/dashboard.hpp>
 #include <ftxui/dom/node.hpp>
 #include <ftxui/screen/screen.hpp>
 #include <iostream>

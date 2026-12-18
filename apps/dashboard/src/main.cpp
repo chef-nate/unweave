@@ -1,4 +1,4 @@
-#include "dashboard.hpp"
+#include <dashboard/dashboard.hpp>
 #include <ftxui/component/screen_interactive.hpp>
 
 int main() {

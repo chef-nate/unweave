@@ -1,4 +1,4 @@
-#include "explorer.hpp"
+#include <dashboard/explorer.hpp>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
