@@ -1,7 +1,7 @@
 #include "host.hpp"
 #include <algorithm>
 #include <format>
-#include <unordered_set>
+#include <unordered_map>
 
 namespace unweave::asset {
 namespace {
@@ -25,13 +25,23 @@ int metadata(void* context, const MeshInfo* info) noexcept {
             if (info->has_lightmap)
                 mesh.lightmap_coordinate = info->lightmap;
         } else {
-            auto& slot = mesh.materials.emplace_back();
-            slot.name = copy_text(info->slot);
-            slot.material.package_index = info->link;
+            ObjectLink link{.package_index = info->link};
             if (info->index >= 0)
-                slot.material.target = std::move(id);
+                link.target = std::move(id);
             else if (info->link)
-                mesh.issues.push_back("Unresolved material slot " + slot.name);
+                mesh.issues.push_back(info->body
+                                          ? "Unresolved body setup"
+                                          : "Unresolved material slot " + copy_text(info->slot));
+            if (info->body)
+                mesh.body_setup = std::move(link);
+            else {
+                auto& slot = mesh.materials.emplace_back();
+                slot.name = copy_text(info->slot);
+                slot.material = std::move(link);
+                if (info->has_uv)
+                    slot.uv_info = UVChannelInfo{bool(info->initialized),
+                                                 bool(info->override_densities), info->densities};
+            }
         }
         return 0;
     } catch (...) {
@@ -86,6 +96,11 @@ void validate(StaticMesh& mesh) {
                 b->source_bits = 32;
         if (l.high_precision_tangents)
             l.issues.emplace_back("Reader quantized high precision tangent basis to 8 bits");
+        for (size_t i = 0; i < l.sections.size(); ++i) {
+            auto slot = l.sections[i].material_slot;
+            if (size_t(slot) >= mesh.materials.size())
+                l.issues.push_back(std::format("Section {} invalid slot {}", i, slot));
+        }
         if (!l.available()) {
             l.issues.emplace_back(l.positions.empty() && l.basis.empty() && l.indices.values.empty()
                                       ? "No render buffers"
@@ -97,8 +112,6 @@ void validate(StaticMesh& mesh) {
         auto& indices = l.indices.values;
         for (size_t i = 0; i < l.sections.size(); ++i) {
             auto& s = l.sections[i];
-            if (size_t(s.material_slot) >= mesh.materials.size())
-                l.issues.push_back(std::format("Section {} invalid slot {}", i, s.material_slot));
             if (s.first_index < 0 || s.triangles < 0 || size_t(s.first_index) > indices.size() ||
                 size_t(s.triangles) > (indices.size() - s.first_index) / 3) {
                 l.issues.push_back(std::format("Section {} invalid index range", i));
@@ -173,11 +186,18 @@ Geometry Session::read_meshes(const Scene& scene, std::stop_token stop,
     Geometry result;
     MeshProgress p;
     std::vector<const ObjectIdentity*> requests;
-    std::unordered_set<std::string_view> seen;
+    std::unordered_map<std::string_view, const ObjectIdentity*> seen;
     for (auto& level : scene.levels)
         for (auto& m : level.meshes)
-            if (m.mesh.target && seen.insert(m.mesh.target->path).second)
-                requests.push_back(&*m.mesh.target);
+            if (m.mesh.target) {
+                auto& id = *m.mesh.target;
+                auto [it, inserted] = seen.emplace(id.path, &id);
+                if (inserted)
+                    requests.push_back(&id);
+                else if (it->second && (it->second->container != id.container ||
+                                        it->second->export_index != id.export_index))
+                    it->second = nullptr;
+            }
     p.requested = requests.size();
     result.reserve(p.requested);
     if (progress)
@@ -189,7 +209,11 @@ Geometry Session::read_meshes(const Scene& scene, std::stop_token stop,
             break;
         }
         uint64_t allocated{};
-        auto& mesh = result.emplace(id->path, load_mesh(id->path, allocated)).first->second;
+        auto& mesh = result.try_emplace(id->path).first->second;
+        if (!seen.at(id->path))
+            mesh = std::unexpected(Error{Stage::reading, "Conflicting mesh origins: " + id->path});
+        else
+            mesh = load_mesh(id->path, allocated);
         p.allocated_bytes += allocated;
         if (mesh && (mesh->identity.container != id->container ||
                      mesh->identity.export_index != id->export_index))

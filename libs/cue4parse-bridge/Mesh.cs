@@ -18,6 +18,8 @@ public static unsafe partial class Bridge
         public uint Nanite;
         public FVector Origin, Extent;
         public float Radius;
+        public int Body, HasUV, Initialized, OverrideDensities;
+        public fixed float Densities[4];
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -75,10 +77,23 @@ public static unsafe partial class Bridge
                 info.Radius = bounds.SphereRadius;
             }
             SendMesh(context, receive, info, selected, "");
+            if (mesh.BodySetup is { IsNull: false } body)
+                SendMesh(context, receive, new MeshInfo { Link = body.Index, Body = 1 },
+                    body.ResolvedObject, "");
             foreach (var slot in mesh.StaticMaterials)
             {
                 var link = slot.MaterialInterface;
-                SendMesh(context, receive, new MeshInfo { Link = link?.Index ?? 0 },
+                var material = new MeshInfo { Link = link?.Index ?? 0 };
+                if (slot.UVChannelData is { } uv)
+                {
+                    if (uv.LocalUVDensities is not { Length: 4 })
+                        throw new InvalidDataException("Unexpected material UV density count");
+                    material.HasUV = 1;
+                    material.Initialized = uv.bInitialized ? 1 : 0;
+                    material.OverrideDensities = uv.bOverrideDensities ? 1 : 0;
+                    for (int i = 0; i < 4; ++i) material.Densities[i] = uv.LocalUVDensities[i];
+                }
+                SendMesh(context, receive, material,
                     link is { IsNull: false } ? link.ResolvedObject : null, slot.MaterialSlotName?.Text ?? "");
             }
             if (data?.LODs is { } lods)
@@ -102,7 +117,8 @@ public static unsafe partial class Bridge
         string container = target?.Package.ArchiveName ?? "";
         info.Index = target?.ExportIndex ?? -1;
         int chars = checked(path.Length + type.Length + container.Length + slot.Length);
-        var buffer = new byte[Encoding.UTF8.GetMaxByteCount(chars)];
+        int capacity = Encoding.UTF8.GetMaxByteCount(chars);
+        Span<byte> buffer = capacity <= 1024 ? stackalloc byte[capacity] : new byte[capacity];
         fixed (byte* bytes = buffer)
         {
             var text = new TextBuffer(bytes, buffer.Length);

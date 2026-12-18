@@ -163,9 +163,14 @@ struct Scene {
     std::vector<Level> levels; // Root first, one entry per loaded occurrence.
 };
 
+struct UVChannelInfo {
+    bool initialized, override_densities;
+    std::array<float, 4> local_densities;
+};
 struct MaterialSlot {
     std::string name;
     ObjectLink material;
+    std::optional<UVChannelInfo> uv_info;
 };
 using Vector3 = std::array<float, 3>;
 struct Bounds {
@@ -207,6 +212,7 @@ struct StaticMesh {
     ObjectIdentity identity;
     std::optional<Bounds> bounds;
     std::optional<int> lightmap_coordinate;
+    ObjectLink body_setup;
     int collision_lod{};
     bool shared_lighting{};
     std::uint32_t nanite_triangles{};

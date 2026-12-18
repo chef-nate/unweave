@@ -172,6 +172,12 @@ bool check_meshes(const Inputs& inputs) {
     auto mesh = s.read_mesh(path);
     if (!mesh)
         throw std::runtime_error(mesh.error().message);
+    auto antenna = s.read_mesh("/Game/Environment/Asset/Props/ModernTech/1/"
+                               "ModernTech_1_Antenna.ModernTech_1_Antenna");
+    if (!antenna || antenna->lods.size() != 2 || !antenna->lods[0].available() ||
+        antenna->lods[1].available() || antenna->lods[1].sections.empty() ||
+        !antenna->lods[1].screen_size || antenna->lods[1].indices.source_bits)
+        throw std::runtime_error("Unavailable LOD lost metadata or acquired invented geometry");
     if (s.read_mesh("/Game/Maps/Ascent/Ascent.Ascent"))
         throw std::runtime_error("Accepted a world as mesh");
     auto scene = s.read_scene("/Game/Maps/Ascent/Ascent_Art_A.Ascent_Art_A");
@@ -200,10 +206,25 @@ bool check_meshes(const Inputs& inputs) {
     });
     if (partial.size() != 32 || stats.requested != 142 || stats.failed)
         throw std::runtime_error("Mesh cancellation");
+    Scene conflict;
+    auto& links = conflict.levels.emplace_back().meshes;
+    links.resize(2);
+    links[0].mesh.target = links[1].mesh.target = mesh->identity;
+    ++links[1].mesh.target->export_index;
+    auto rejected = s.read_meshes(conflict);
+    if (rejected.size() != 1 || rejected.at(path) ||
+        !rejected.at(path).error().message.contains("Conflicting"))
+        throw std::runtime_error("Conflated distinct mesh origins");
     session->reset();
     const auto& l = mesh->lods.at(0);
     auto& section = l.sections.at(0);
     auto& material = mesh->materials.at(section.material_slot);
+    if (!mesh->body_setup.target || mesh->body_setup.target->class_name != "BodySetup" ||
+        !material.uv_info)
+        throw std::runtime_error("Missing body setup or slot UV metadata");
+    if (!material.uv_info->initialized ||
+        std::abs(material.uv_info->local_densities[0] - 253.539f) > .001f)
+        throw std::runtime_error("Unexpected slot UV density");
     auto frame = l.basis.at(0).unpack();
     ComponentLOD paint;
     paint.override_colors.resize(11);
@@ -435,6 +456,10 @@ bool cohort(const Inputs& inputs) {
                 }
                 if (mesh->identity.path != key || !mesh->issues.empty())
                     ok = false;
+                if (mesh->lods.empty() || !mesh->lods.front().available()) {
+                    std::cerr << "Missing base geometry " << key << '\n';
+                    ok = false;
+                }
                 for (auto& issue : mesh->issues)
                     std::cerr << name << " " << key << " " << issue << '\n';
                 for (auto& lod : mesh->lods) {

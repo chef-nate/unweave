@@ -215,6 +215,13 @@ buffers are separate. The [stock width limitation](#source-index-width)
 applies to each. A value above 65,535 establishes 32 bits for this cook.
 Otherwise `source_bits` stays empty. No second parser or reader fork is used.
 
+Each material slot retains optional UV channel metadata including both
+flags and all four local densities. These values describe streaming density,
+independent of the number of UV sets on an LOD. The mesh also keeps the
+BodySetup package index and resolved identity for later collision work.
+A repeated mesh path with contradictory container or export identities
+now yields one explicit failure in the path-keyed result.
+
 Positions are local centimetres. UVs are vertex-major floats with the channel
 count and source precision recorded. For this cook the bridge reverses the
 reader's unsigned bias on packed tangent X and normal Z. `PackedBasis::unpack`
@@ -262,6 +269,16 @@ The 1,007 unavailable LODs retained sections but lacked positions, tangent
 bases and main indices. The 23,644 available LODs held 36,500 sections,
 21,326,456 vertices and 16,679,553 triangles. One NPEV2 main index buffer
 proved 32-bit. Six skeletal attachment issues remained per pass.
+
+A one-off check matched the serialized section count, ordered section
+fields and MaxDeviation in each affected package and inspected the next
+two UE booleans. All 1,007 had bIsLODCookedOut and bInlined set on both
+passes. UE 5.3.2 `Engine/Private/StaticMesh.cpp:757–769` skips both inline
+and external buffer serialization in this case. There were 1,001 two-LOD
+mesh reads missing LOD1 and three three-LOD reads missing LOD1 and LOD2,
+covering 217 distinct paths. Every mesh had usable LOD0. The stock reader
+discards these flags, so production reports the observed missing buffers
+without assuming that future missing payloads were cooked out.
 
 Geometry alone took 10.01 and 9.44 s across the cohort, about 2,350 and
 2,490 mesh reads/s. Ascent took 570 and 503 ms for geometry. Its 1,226
@@ -513,6 +530,11 @@ Paths here are under [UE4/Assets/Exports](https://github.com/FabianFG/CUE4Parse/
 ### Source index width
 
 [FRawStaticIndexBuffer.cs:16–39](https://github.com/FabianFG/CUE4Parse/blob/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Assets/Exports/StaticMesh/FRawStaticIndexBuffer.cs#L16-L39) reads a local `is32bit`. [FRawIndexBuffer.cs:7–18](https://github.com/FabianFG/CUE4Parse/blob/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Assets/Exports/StaticMesh/FRawIndexBuffer.cs#L7-L18) converts ushort input to uint and stores uint input directly. Both yield the same public buffer. Even [upstream](https://github.com/FabianFG/CUE4Parse/blob/master/CUE4Parse/UE4/Assets/Exports/StaticMesh/FRawStaticIndexBuffer.cs) uses a local flag. There is no property tag for this native stream. For external LODs [FStaticMeshLODResources.cs:127–152](https://github.com/FabianFG/CUE4Parse/blob/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Assets/Exports/StaticMesh/FStaticMeshLODResources.cs#L127-L152) consumes the bulk locally and skips the metadata copy. UE 5.3.2 `RT/Engine/Private/RawIndexBuffer.cpp:417–441` serializes width before the bytes, a separate expansion hint afterwards and count/width in metadata.
+
+The review confirmed that both SetIndices overloads end in a uint array.
+Neither the expansion hint nor the skipped external metadata is retained.
+The managed object cannot distinguish two encodings of the same small
+indices. Keep the stock dependency until a reader change is justified.
 
 Expose the existing width flag read-only on each buffer, preferably upstream or as a minimal pinned patch if still needed. Keep width unknown for unavailable buffers and stock projections. Avoid a second LOD parser. Test identical triangles containing only small indices serialized at both widths, plus a 32-bit case above 65535. The maximum value only establishes a lower bound. This blocks the width field alone. Section validation and geometry can use `Buffer` immediately.
 

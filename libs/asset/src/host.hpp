@@ -58,6 +58,8 @@ struct MeshInfo {
     int index, link, has_bounds, shared, collision, lightmap, has_lightmap;
     std::uint32_t nanite;
     Bounds bounds;
+    int body, has_uv, initialized, override_densities;
+    std::array<float, 4> densities;
 };
 struct LodData {
     int sections, positions, basis, channels, colors;
