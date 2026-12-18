@@ -1,0 +1,42 @@
+#pragma once
+#include <span>
+#include <string>
+#include <vector>
+
+namespace dashboard {
+enum class Field { cause, origin, subject, context, uses };
+struct Issue {
+    std::string subject, origin, cause, context;
+    int uses;
+    std::string detail, candidates, reason, missing, operation, affected;
+};
+struct Rule {
+    Field field{};
+    int op{};
+    std::vector<std::string> values{};
+    std::string input{};
+    bool categorical() const;
+    bool valid() const;
+    bool matches(const Issue&) const;
+    std::span<const std::string> operators() const;
+};
+
+struct Explorer {
+    std::vector<Issue> records;
+    std::vector<Rule> rules;
+    std::string search;
+    bool any = false;
+    Field sort = Field::uses;
+    bool descending = true;
+    std::vector<int> results;
+    int selected = 0, top = 0;
+    bool inspecting = false;
+
+    void refresh();
+    void move(int offset, int height);
+    int first(int height) const;
+    int count() const { return static_cast<int>(results.size()); }
+    std::vector<std::string> choices(Field field) const;
+};
+bool contains_text(const std::string& value, const std::string& query);
+} // namespace dashboard

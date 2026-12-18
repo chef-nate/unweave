@@ -10,6 +10,9 @@ extraction is planned.
 The [architecture](docs/architecture/overview.md) and
 [implementation roadmap](docs/development/roadmap.md) describe the agreed direction and first milestone.
 
+Try the [interactive dashboard preview](docs/development/setup.md#dashboard-preview)
+with deterministic sample data. Live extraction remains separate.
+
 ## Repository layout
 
 Native libraries will expose in-memory APIs. Add each library with its own
@@ -23,6 +26,7 @@ sources arrive. Keep CLI entry points thin so callers can use libraries directly
 | `libs/shader` | Standalone compiled shader analysis and computational tracing |
 | `libs/material` | Material resolution and shader resource binding |
 | `libs/package` | Asset packaging and export |
+| `apps/dashboard` | Interactive FTXUI preview |
 | `apps/{extract,shader,pack}` | CLI entry points |
 | `tests/` | Toolchain smoke test, unit, integration and regression tests, shared fixtures |
 | `research/` | Isolated experiments, excluded from production dependencies |

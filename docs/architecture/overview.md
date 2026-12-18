@@ -93,7 +93,9 @@ Measure a focused object, one representative sublevel and a full map in Release.
 
 ## Terminal dashboard and diagnostics
 
-Introduce `apps/dashboard` in milestone 1. Its main thread owns [FTXUI](https://github.com/ArthurSonzogni/FTXUI). One application worker calls the same synchronous run function used for non-interactive operation. The worker processes the requested scope and stops after extraction, analysis, resolution or packaging. A full run means through packaging. Until that exists, show the furthest available stage explicitly. Reject unavailable requested endpoints rather than claiming full success.
+The [milestone 1 preview](../development/setup.md#dashboard-preview) lives in `apps/dashboard`. Its main thread owns [FTXUI](https://github.com/ArthurSonzogni/FTXUI). The preview reads deterministic fixtures from `sample.hpp` and `sample.cpp` and runs without an asset session. The issue explorer keeps filtered, sorted indices into the records and renders only the visible range. Opening the bottom inspector reduces the viewport while retaining the selection. Neither production libraries nor the extraction CLI link FTXUI.
+
+For live integration, one application worker will call the same synchronous run function used for non-interactive operation. The worker processes the requested scope and stops after extraction, analysis, resolution or packaging. A full run means through packaging. Until that exists, show the furthest available stage explicitly. Reject unavailable requested endpoints rather than claiming full success.
 
 Each component returns its own useful counts and item diagnostics. An optional lightweight callback publishes batched progress using the same counters. Workers reduce local counts before publishing. The application stores a small snapshot, refreshes the display a few times a second and posts a final update on stage completion. No core code renders text, waits for a UI or reads a report. Closing the dashboard requests cooperative cancellation at safe batch boundaries, joins the worker and then releases the session.
 

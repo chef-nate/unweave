@@ -24,6 +24,47 @@ Use the same preset name for all three commands.
 Each build has its own `build/<preset>/` directory and compilation database.
 Pass `-DBUILD_TESTING=OFF` at configure time to omit tests. Use `-DUNWEAVE_BUILD_ASSET=OFF` to omit the asset library, CLI and .NET requirement. Windows and macOS builds remain unverified.
 
+## Dashboard preview
+
+On a fresh configure, the dashboard defaults to the same setting as
+`UNWEAVE_BUILD_ASSET`. Use `-DUNWEAVE_BUILD_DASHBOARD=OFF` for headless builds.
+CMake fetches the pinned FTXUI 6.1.9 archive and verifies its SHA-256 on
+first use. For an offline build, set `FETCHCONTENT_SOURCE_DIR_FTXUI` to
+the absolute path of an unpacked copy of that release.
+
+For the preview alone, configure a separate build without .NET or game data.
+
+```sh
+cmake --preset clang-debug -B build/preview -DUNWEAVE_BUILD_ASSET=OFF -DUNWEAVE_BUILD_DASHBOARD=ON
+cmake --build build/preview
+ctest --test-dir build/preview --output-on-failure
+build/preview/apps/dashboard/unweave-dashboard
+```
+
+With the normal Debug preset, launch
+`build/clang-debug/apps/dashboard/unweave-dashboard` instead.
+Use a UTF-8 terminal with true colour for the Slate palette. The minimum
+is 80 columns by 24 rows. Below that size the preview waits for a resize.
+
+**All pages show deterministic sample data.** The dashboard opens no
+asset session and writes no files. The initial shader view shows 28 of 97
+illustrative issues. Clear the filters to see the other causes.
+
+| Where | Keys | Action |
+| --- | --- | --- |
+| Navigation | `1` to `5`, `v`, ↑ ↓ | Open Overview, Assets, Shaders, Materials or Package. Focus Views with `v` and change pages with the arrows. |
+| Focus | Tab, Shift+Tab | Cycle available panes. On Assets, select a component to narrow its events. |
+| Summaries | Enter, `/`, `c` | Open Materials from Overview, focus Components on Assets or open Issues on Shaders. Filter events with `/` and clear with `c`. |
+| Shader summary and issues | `s`, Shift+S | Cycle sort column or reverse direction. The summary sorts causes by name or record count. |
+| Issues | `i`, ↑ ↓, PgUp, PgDn, Home, End | Open the table from any page and move through the results. The wheel also moves the selection. |
+| Inspector | Enter, `d`, Esc | Toggle details from the table or click a row to inspect it. Esc closes details, then returns to the shader summary. |
+| Filters | `f`, ↑ ↓, Enter, `+`, Delete | Focus and select a rule, edit it, add a rule or remove the selected rule. |
+| Matching | `m`, `/`, `c` | Switch All/Any, search within matching records or clear rules and search together. |
+| Rule editor | Tab, ← →, ↑ ↓, Space | Move between field, operator and values. Change field or operator with ← →. Choose categorical values with ↑ ↓ and toggle with Space. Type numbers or text directly in the value field. |
+| Editing | Enter, Esc | Apply or cancel the draft. |
+| Export preview | `e`, ← →, Esc | Review the matching count and sort order, switch CSV/JSON or dismiss. Writing requires live diagnostics. |
+| Help and exit | `?`, `q`, Ctrl+C | Open help, quit while browsing or exit from any mode. |
+
 ## Managed build
 
 Install a stable .NET 10 SDK in the 10.0.1xx feature band as selected by

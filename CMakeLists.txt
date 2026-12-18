@@ -17,6 +17,11 @@ if(UNWEAVE_BUILD_ASSET)
     add_subdirectory(apps/extract)
 endif()
 
+option(UNWEAVE_BUILD_DASHBOARD "Build the interactive dashboard" ${UNWEAVE_BUILD_ASSET})
+if(UNWEAVE_BUILD_DASHBOARD)
+    add_subdirectory(apps/dashboard)
+endif()
+
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
