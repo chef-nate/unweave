@@ -78,3 +78,18 @@ Read selectively. Avoid loading unrelated documentation into context.
 - Do not rewrite history, discard changes, remove worktrees or force-push
   without explicit permission.
 - Leave each commit in a coherent, buildable state wherever practical.
+
+## Build hygiene
+
+- Use the existing CMake presets and their designated build directories.
+- Prefer incremental builds during normal development.
+- Reuse existing build directories rather than creating additional
+  directories for individual tasks or experiments.
+- Perform a clean rebuild when changing toolchains, dependencies,
+  build configuration or when stale artifacts are suspected.
+- Before milestone sign-off, verify the primary Release preset from
+  a clean build.
+- Remove temporary build directories and obsolete generated artifacts
+  created during the task.
+- Do not delete unrelated build directories, dependency caches,
+  local assets or user-generated data.
