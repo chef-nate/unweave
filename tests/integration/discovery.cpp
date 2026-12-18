@@ -1,8 +1,10 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_set>
 #include <unweave/asset.hpp>
 
 using namespace unweave::asset;
@@ -114,6 +116,74 @@ Inventory scan(const Inputs& inputs) {
     return std::move(*result);
 }
 
+bool check_scene(const Inputs& inputs) {
+    constexpr auto world = "/Game/Maps/Ascent/Ascent.Ascent";
+    auto session = Session::open(inputs);
+    if (!session)
+        throw std::runtime_error(session.error().message);
+    if ((*session)->read_scene("/Game/Maps/Ascent/Ascent.Ascent:PersistentLevel"))
+        throw std::runtime_error("Accepted a subobject as a world");
+
+    const auto root = (*session)->read_scene(world);
+    if (!root)
+        throw std::runtime_error(root.error().message);
+    if (root->levels.size() != 1 || root->levels.front().streams.size() != 43 ||
+        std::ranges::any_of(root->levels.front().streams,
+                            [](auto& s) { return s.level.has_value(); }))
+        throw std::runtime_error("Unexpected persistent scope");
+
+    const auto scene = (*session)->read_scene(world, Scope::referenced);
+    if (!scene)
+        throw std::runtime_error(scene.error().message);
+    session->reset(); // All graph records must remain usable after close.
+    std::size_t actors = 0, components = 0, attachments = 0;
+    bool scaffold = false, decal = false, shared = false;
+    for (const auto& level : scene->levels) {
+        if (!level.issues.empty())
+            throw std::runtime_error(level.world.path + " " + level.issues.front());
+        for (const auto& stream : level.streams) {
+            const auto& target = scene->levels.at(stream.level.value());
+            if (target.world.path != stream.world)
+                throw std::runtime_error("Incorrect streamed world");
+            shared |= stream.world.ends_with("/AuxiliaryZones.AuxiliaryZones");
+        }
+        std::unordered_set<int> owners, exports;
+        for (const auto& a : level.actors)
+            owners.insert(a.identity.export_index);
+        for (const auto& c : level.components)
+            exports.insert(c.identity.export_index);
+        if (owners.size() != level.actors.size() || exports.size() != level.components.size())
+            throw std::runtime_error("Duplicate actor or component");
+        for (const auto& a : level.actors)
+            if (a.root_export && !exports.contains(*a.root_export))
+                throw std::runtime_error(a.identity.path);
+        actors += owners.size();
+        components += exports.size();
+        for (const auto& c : level.components) {
+            if (!owners.contains(c.actor_export) ||
+                (c.parent_export && !exports.contains(*c.parent_export)) ||
+                c.relative.has_value() != c.world.has_value())
+                throw std::runtime_error(c.identity.path);
+            attachments += c.parent_export.has_value();
+            if (c.identity.path.ends_with(".AScaffold_3_ConcreteWallB_5.InstancedStaticMesh")) {
+                const auto& pos = c.world.value().translation;
+                scaffold = c.identity.export_index == 201 && std::abs(pos[0] - 6400) < 0.01f &&
+                           std::abs(pos[1] + 7800) < 0.01f && std::abs(pos[2] - 475) < 0.01f;
+            }
+            if (c.identity.path.ends_with(".DomeSpawnMarker_Attacker.Decal1")) {
+                // -5 local Y, parent Y scale 75 and rotation to -Z, then the actor root.
+                const auto& pos = c.world.value().translation;
+                decal = c.parent_export == 573 && std::abs(pos[0] + 2595.64f) < 0.01f &&
+                        std::abs(pos[1] + 4750) < 0.01f && std::abs(pos[2] - 472.834f) < 0.01f;
+            }
+        }
+    }
+    std::cout << scene->levels.size() << " levels, " << actors << " actors, " << components
+              << " components, " << attachments << " attachments\n";
+    return scene->levels.size() == 44 && actors == 7099 && components == 9621 &&
+           attachments == 1481 && scaffold && decal && shared;
+}
+
 bool check_cook(const Inputs& inputs) {
     auto invalid = inputs;
     invalid.mappings = __FILE__;
@@ -181,6 +251,8 @@ int main(int argc, char** argv) try {
                   setting("UNWEAVE_MAPPINGS"), setting("UNWEAVE_OODLE"), setting("UNWEAVE_ZLIB")};
     if (inputs.containers.empty())
         return 77;
+    if (std::string_view(argv[1]) == "scene")
+        return check_scene(inputs) ? 0 : 1;
     return check_cook(inputs) ? 0 : 1;
 } catch (const std::exception& ex) {
     std::cerr << ex.what() << '\n';

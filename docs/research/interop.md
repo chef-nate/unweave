@@ -4,7 +4,7 @@ The asset library hosts framework-dependent .NET 10 in process. See
 [local discovery](../development/setup.md#local-discovery) for inputs and commands.
 
 1. `libs/asset/src/host.cpp` uses nethost to locate hostfxr and resolves the
-   four Cdecl bridge entry points once per process using the bridge runtime
+   five Cdecl bridge entry points once per process using the bridge runtime
    configuration and `load_assembly_and_get_function_pointer`.
 2. `Session::open` passes UTF-8 path views to `libs/cue4parse-bridge/Bridge.cs`.
    A managed handle owns the provider until the native session closes.
@@ -90,6 +90,49 @@ tables can dominate. [IoPackage.ImportedPackages](https://github.com/FabianFG/CU
 can load all direct imports on first use. For scene traversal, keep a level
 package live during its batch and walk its existing indices. Repeating
 `read` per component would reload that package and rescan its exports.
+
+### Ascent scene traversal
+
+`Session::read_scene` accepts a virtual world export. The default returns
+its persistent level and outgoing stream records. `Scope::referenced` visits
+each stream depth first. The active ancestor list guards cycles. Separate
+branches can place the same world independently. A failed root returns an
+error. Check each level's `issues` for partial results, including unreadable
+actors, components and streams or unresolved attachments.
+
+C++ controls scope and retains the graph. Each serialized `ReadLevel` call
+loads one world package, follows its persistent level, reads the actor slots
+and scans export metadata for components directly owned by those actors.
+Ownership and attachment are separate. Actor root and component parent
+indices are zero-based within that occurrence. The bridge uses the original
+indices internally and returns batches of up to 256 records with a shared
+UTF-8 buffer. Managed package references stay local to the call.
+
+`Level.cs` searches templates independently for each relative transform
+channel and falls back to zero translation/rotation and unit scale. The
+stream placement applies to unattached actor roots. Attached components
+compose with the parent's cached world transform through any static mesh
+socket, then replace absolute channels. See UE 5.3.2
+`Engine/Private/LevelUtils.cpp::ApplyLevelTransform`,
+`Components/SceneComponent.cpp::CalcNewComponentToWorld_GeneralCase` and
+[CUE4Parse FTransform multiplication](https://github.com/FabianFG/CUE4Parse/blob/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Objects/Core/Math/FTransform.cs#L345-L381).
+The returned transform uses reader float precision in UE centimetres.
+
+On 13.11.00.6022148 the root had 43 outgoing streams. Following them yielded
+44 occurrences including the shared AuxiliaryZones world outside the Ascent
+directory. The Linux test found 7,099 actors, 9,621 components, 1,481
+attachments and no reported issues. The retained scaffold origin matched
+(6400, −7800, 475) cm within 0.01 cm. The gameplay attacker decal's local
+−5 Y becomes +375 Z through its scaled, rotated parent before root placement.
+No named socket or absolute channel was observed in this sample. Runtime
+spawns, script modifications and visibility decisions are outside this graph.
+
+Three Release runs took 2.04–2.14 s (median 2.07 s, peak RSS 546 MiB)
+for the entire scene test including opening,
+persistent and referenced reads, closing and native checks. Work per
+occurrence scales with the export table, actor slots, component metadata,
+template depth and payloads loaded through imports. The native graph
+retains each occurrence. Repeated occurrences reread the package.
 
 ### Discovery costs and ownership
 

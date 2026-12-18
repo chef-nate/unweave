@@ -74,6 +74,13 @@ following paths select progressively narrower scopes.
 | `/Game/Maps/Ascent/Ascent.Ascent` | World export and its persistent level reference |
 | `/Game/Maps/Ascent/Ascent.Ascent:PersistentLevel` | Level export |
 
+Use `Session::read_scene("/Game/Maps/Ascent/Ascent.Ascent")` for the
+persistent level and its stream links. Pass `Scope::referenced` as the
+second argument to follow every serialized stream. Read `Level::issues`
+before relying on a partial scene. The `ascent_scene` test exercises both
+scopes with the same local inputs and checks results after session close.
+See [Ascent scene traversal](../research/interop.md#ascent-scene-traversal).
+
 The host currently loads its bridge from the configured build directory.
 Keep that directory in place when running the executable. See the
 [hosting and discovery results](../research/interop.md#linux-discovery-results).
