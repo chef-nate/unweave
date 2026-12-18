@@ -1,6 +1,6 @@
-#include "sample.hpp"
 #include <dashboard/dashboard.hpp>
 #include <dashboard/live.hpp>
+#include <dashboard/sample.hpp>
 #include <ftxui/dom/node.hpp>
 #include <ftxui/screen/screen.hpp>
 #include <iostream>

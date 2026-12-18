@@ -1,4 +1,4 @@
-add_executable(toolchain_smoke smoke.cpp)
+add_executable(toolchain_smoke unit/smoke.cpp)
 add_test(NAME toolchain_smoke COMMAND toolchain_smoke)
 
 if(TARGET unweave_asset)
@@ -13,7 +13,8 @@ if(TARGET unweave_asset)
 endif()
 
 if(TARGET unweave_dashboard)
-    add_executable(dashboard_checks dashboard.cpp sample.cpp)
+    add_executable(dashboard_checks unit/dashboard.cpp fixtures/dashboard/sample.cpp)
+    target_include_directories(dashboard_checks PRIVATE fixtures)
     target_link_libraries(dashboard_checks PRIVATE unweave_dashboard)
     add_test(NAME dashboard_controls COMMAND dashboard_checks)
 endif()
