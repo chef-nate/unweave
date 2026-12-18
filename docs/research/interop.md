@@ -91,6 +91,23 @@ can load all direct imports on first use. For scene traversal, keep a level
 package live during its batch and walk its existing indices. Repeating
 `read` per component would reload that package and rescan its exports.
 
+### Repeated package loads
+
+`CookProvider.LoadPackage(GameFile)` reuses packages still alive in the same
+session, keyed by mounted file object identity. Both direct requests and
+IoStore imports reach this override under serialized provider access.
+The dictionary retains one weak handle per touched file until close. It
+does not root package graphs, cache failures to open or require eviction
+ordering. Native results remain independent of collection.
+
+Temporary counters on the original two-pass geometry cohort measured
+245,675 package constructions for 24,553 distinct mounted files. Weak
+reuse reduced constructions to 181,317. Geometry took 8.41 and 7.41 s
+versus the original 10.01 and 9.44 s, with identical result counts.
+Reader-thread mesh allocations fell from 15.2 to about 10.5 GiB per pass.
+Peak RSS was 1,705 MiB. Collection timing varies, including between
+baseline runs. These figures precede template reference recovery.
+
 ### Ascent scene traversal
 
 `Session::read_scene` accepts a virtual world export. The default returns

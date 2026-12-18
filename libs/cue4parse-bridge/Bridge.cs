@@ -7,6 +7,7 @@ using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
 using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Texture;
 using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
@@ -26,6 +27,21 @@ public static unsafe partial class Bridge
         new VersionContainer(EGame.GAME_Valorant, ETexturePlatform.DesktopMobile),
         StringComparer.OrdinalIgnoreCase)
     {
+        // Imports and direct requests use the same mounted file. Reuse live
+        // packages without keeping their lazy export and dependency graphs alive.
+        private readonly Dictionary<GameFile, WeakReference<IPackage>> packages =
+            new(ReferenceEqualityComparer.Instance);
+
+        public override IPackage LoadPackage(GameFile file)
+        {
+            if (packages.TryGetValue(file, out var weak) && weak.TryGetTarget(out var existing))
+                return existing;
+            var package = base.LoadPackage(file);
+            if (weak == null) packages.Add(file, new(package));
+            else weak.SetTarget(package);
+            return package;
+        }
+
         private bool virtualPathsLoaded;
 
         public void EnsureVirtualPaths()
