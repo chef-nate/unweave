@@ -1,2 +1,10 @@
 add_executable(toolchain_smoke smoke.cpp)
 add_test(NAME toolchain_smoke COMMAND toolchain_smoke)
+
+if(TARGET unweave_asset)
+    add_executable(asset_discovery integration/discovery.cpp)
+    target_link_libraries(asset_discovery PRIVATE unweave_asset)
+    add_test(NAME asset_inputs COMMAND asset_discovery inputs)
+    add_test(NAME valorant_13_11 COMMAND asset_discovery cook)
+    set_tests_properties(valorant_13_11 PROPERTIES SKIP_RETURN_CODE 77)
+endif()

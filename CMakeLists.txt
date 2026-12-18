@@ -11,6 +11,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(CTest)
+option(UNWEAVE_BUILD_ASSET "Build asset extraction and the managed bridge" ON)
+if(UNWEAVE_BUILD_ASSET)
+    add_subdirectory(libs/asset)
+    add_subdirectory(apps/extract)
+endif()
 
 if(BUILD_TESTING)
     add_subdirectory(tests)

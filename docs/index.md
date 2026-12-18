@@ -1,8 +1,8 @@
 # Unweave
 
-Unweave is a fresh implementation of Val-Viz-Lab. The current repository
-verifies the native and managed toolchains. The planned libraries will work
-directly in memory and expose thin command-line entry points.
+Unweave is a fresh implementation of Val-Viz-Lab. The asset library and
+[discovery CLI](development/setup.md#local-discovery) mount a local cook
+and enumerate packages and maps in memory.
 
 ## Start here
 

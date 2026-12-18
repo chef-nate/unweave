@@ -3,7 +3,7 @@
 ## Native build
 
 Run from the repository root. Use CMake 3.24 or newer, Ninja, and Clang with
-a C++23 standard library that includes `std::byteswap`. On Arch Linux the
+a C++23 standard library with `std::expected` and the .NET SDK described below. On Arch Linux the
 sanitizer preset also needs the Clang sanitizer runtimes (`compiler-rt`).
 
 ```sh
@@ -22,20 +22,50 @@ Use the same preset name for all three commands.
 | `gcc-debug` | Debug with GCC on Linux |
 
 Each build has its own `build/<preset>/` directory and compilation database.
-Pass `-DBUILD_TESTING=OFF` at configure time to omit tests. The smoke test
-is currently the only native target. Windows and macOS builds remain unverified.
+Pass `-DBUILD_TESTING=OFF` at configure time to omit tests. Use `-DUNWEAVE_BUILD_ASSET=OFF` to omit the asset library, CLI and .NET requirement. Windows and macOS builds remain unverified.
 
 ## Managed build
 
 Install a stable .NET 10 SDK in the 10.0.1xx feature band as selected by
-`global.json`. The first build may need NuGet access for framework references.
+`global.json`. CMake locates the SDK host pack and builds the bridge with locked NuGet dependencies. The first restore may need network access. To build the managed project independently, run
 
 ```sh
 dotnet build libs/cue4parse-bridge
 ```
 
-The C# class library builds independently of CMake. See the
-[interop investigation](../research/interop.md) for the proposed first experiment.
+## Local discovery
+
+Supply absolute paths to a Windows cook stored locally and a trusted native
+Oodle library built for the host. Use the directory directly containing the
+PAKs, UTOCs and UCAS files, including the global pair. The key file contains
+64 hexadecimal digits with an optional `0x` prefix. Keep it outside Git.
+
+```sh
+export UNWEAVE_CONTAINERS=/path/to/containers
+export UNWEAVE_KEY=/path/to/key-file
+export UNWEAVE_MAPPINGS=/path/to/matching.usmap
+export UNWEAVE_OODLE=/path/to/liboodle-data-shared.so
+
+cmake --preset clang-release
+cmake --build --preset clang-release
+build/clang-release/apps/extract/unweave-extract "$UNWEAVE_CONTAINERS" "$UNWEAVE_KEY" "$UNWEAVE_MAPPINGS" "$UNWEAVE_OODLE"
+ctest --preset clang-release
+```
+
+An optional fifth argument supplies a local zlib-ng library. Set `UNWEAVE_ZLIB`
+for the same option in CTest. Keep codec paths stable across sessions in one
+process. The CLI uses positional paths. The test reads the environment and
+skips the snapshot check when `UNWEAVE_CONTAINERS` is unset.
+
+The `valorant_13_11` test expects the complete 13.11.00.6022148 snapshot.
+It compares two independent opens, including package IDs and origins.
+Discovery reports physical package entries and unique game map paths,
+including streamed sublevels. A successful scan checks that mappings parse.
+Verifying that they match individual exports requires object reads.
+
+The host currently loads its bridge from the configured build directory.
+Keep that directory in place when running the executable. See the
+[hosting and discovery results](../research/interop.md#linux-discovery-results).
 
 ## Python tooling
 

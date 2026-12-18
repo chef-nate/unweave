@@ -1,23 +1,52 @@
 # C++ and C# interoperability
 
-Start with framework-dependent .NET 10 hosting in the native process.
-This lets the asset library call managed code while the standalone shader
-library stays independent of .NET.
+The asset library hosts framework-dependent .NET 10 in process. See
+[local discovery](../development/setup.md#local-discovery) for inputs and commands.
 
-1. Use `nethost` to locate `hostfxr`. Initialize the runtime from the bridge's
-   runtime configuration. Enable `GenerateRuntimeConfigurationFiles` on the
-   class library when adding the host.
-2. Use `load_assembly_and_get_function_pointer` to resolve a static
-   `[UnmanagedCallersOnly]` method. Start with a round trip over a caller-owned
-   byte buffer before introducing CUE4Parse.
-3. Specify the calling convention, buffer lifetime, lengths and error reporting.
-   Catch managed exceptions inside the bridge. Keep managed objects on the
-   managed side and pass data directly in memory.
+1. `libs/asset/src/host.cpp` uses nethost to locate hostfxr and resolves the
+   three Cdecl bridge entry points once per process using the bridge runtime
+   configuration and `load_assembly_and_get_function_pointer`.
+2. `Session::open` passes UTF-8 path views to `libs/cue4parse-bridge/Bridge.cs`.
+   A managed handle owns the provider until the native session closes.
+   Open, discovery callbacks and close are serialized. Errors carry a stage
+   and a message. Codec instances persist across sessions.
+3. `Session::discover` receives one synchronous batch per mounted reader.
+   The first row names the container. Subsequent rows describe package paths
+   and optional IoStore IDs. Only native copies survive callback return.
+   Native sorting and map selection run after releasing the provider lock.
+   The CLI prints the same inventory, counts and durations available to a UI.
 
 [Microsoft's native hosting guide](https://learn.microsoft.com/en-us/dotnet/core/tutorials/netcore-hosting)
 describes the SDK headers and runtime initialization. This path requires a
 compatible installed runtime. The Arch SDK here includes the hosting headers
-and libraries. Loading the runtime from C++ remains untested.
+and libraries. The Linux test exercises this path even without a cook.
+
+## Linux discovery results
+
+Five Clang Release invocations in separate processes with the local 13.11.00.6022148
+cook, .NET 10.0.16, native Oodle and zlib-ng produced identical container counts
+and map listings. The OS file cache was warm. Times exclude printing and shutdown.
+
+| Operation | Median ms | Range ms |
+| --- | ---: | ---: |
+| Locate runtime and resolve bridge | 35.46 | 34.06–37.56 |
+| Validate inputs, initialize codecs, mappings and provider, register containers | 169.76 | 164.15–176.22 |
+| Submit key, mount, verify globals and readers, load virtual paths | 591.60 | 589.59–628.35 |
+| Enumerate, transfer, sort and discover maps | 193.60 | 189.13–195.47 |
+| Sum per invocation | 993.87 | 988.58–1024.10 |
+
+The provider read global data separately and mounted 14 PAK and 14 IoStore
+indices. All 293,241 UE package entries were in IoStore. Of 925 unique
+`.umap` paths under `ShooterGame/Content/Maps/`, 43 were under Ascent.
+This includes sublevels and menu maps. No world was loaded to infer active levels.
+The integration test compares every package path and ID by origin after
+closing and reopening in one process and checks the BasaltB package identity.
+
+Clang ASan and UBSan passed with leak checking disabled. A separate
+LeakSanitizer run of the input error test reported 58,546 bytes across
+83 allocations at exit with .NET and ICU allocation frames. That test never
+mounts a provider. It cannot establish per-session leakage or leak freedom.
+No suppression is built into the project.
 
 If distribution requires a self-contained shared library, evaluate
 [Native AOT exports](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/libraries).

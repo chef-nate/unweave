@@ -1,7 +1,9 @@
 # Unweave
 
-A fresh implementation of Val-Viz-Lab. The current build verifies the toolchains.
-There are no application commands or CUE4Parse dependencies yet.
+Unweave opens a local Valorant cook and enumerates packages and map paths.
+Use [unweave-extract](docs/development/setup.md#local-discovery) or call the
+[C++ asset library](libs/asset/include/unweave/asset.hpp) directly. Scene
+extraction is planned.
 
 [Development setup, builds and tests](docs/development/setup.md) · [Documentation index](docs/index.md) · [Knowledge recovery](docs/research/legacy-knowledge-recovery.md)
 
