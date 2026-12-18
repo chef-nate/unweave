@@ -80,6 +80,20 @@ public static unsafe partial class Bridge
         public override string ToString() => Length == 0 ? "" : Encoding.UTF8.GetString(Data, Length);
     }
 
+    // Views point into the caller's pinned UTF-8 buffer for one callback.
+    private ref struct TextBuffer(byte* start, int capacity)
+    {
+        private int used;
+
+        public PathView Put(string value)
+        {
+            var dest = start + used;
+            int length = Encoding.UTF8.GetBytes(value, new Span<byte>(dest, capacity - used));
+            used += length;
+            return new PathView { Data = dest, Length = length };
+        }
+    }
+
     public enum RowKind { Pak, IoStore, Container }
 
     [StructLayout(LayoutKind.Sequential)]

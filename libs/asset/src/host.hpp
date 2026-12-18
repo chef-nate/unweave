@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 #include <unweave/asset.hpp>
 
 namespace unweave::asset {
@@ -8,6 +9,9 @@ struct PathView {
     const char8_t* data;
     std::int32_t length;
 };
+inline std::string copy_text(PathView view) {
+    return {reinterpret_cast<const char*>(view.data), static_cast<size_t>(view.length)};
+}
 enum class RowKind : std::int32_t { pak, io_store, container };
 struct Row {
     std::uint64_t id;
@@ -49,12 +53,35 @@ struct SceneRow {
 };
 using ReceiveScene = int (*)(void*, const char*, int, const SceneRow*, int);
 
+struct MeshInfo {
+    PathView path, type, container, slot;
+    int index, link, has_bounds, shared, collision, lightmap, has_lightmap;
+    std::uint32_t nanite;
+    Bounds bounds;
+};
+struct LodData {
+    int sections, positions, basis, channels, colors;
+    int indices[6];
+    int full, high, has_screen;
+    float screen, deviation;
+    Section* section_data;
+    Vector3* position_data;
+    PackedBasis* basis_data;
+    std::array<float, 2>* uv_data;
+    Color* color_data;
+    std::uint32_t* index_data[6];
+};
+using ReceiveMesh = int (*)(void*, const MeshInfo*);
+using ReserveLod = int (*)(void*, LodData*);
+extern std::mutex provider_mutex;
 struct Bridge {
     void* (*open)(const PathView*, int, std::int64_t*, char*, int);
     int (*discover)(void*, int, void*, Receive, char*, int);
     int (*read)(void*, const PathView*, int, void*, ReceiveRead, char*, int);
     int (*level)(void*, const PathView*, const Transform*, int, Coverage*, int, void*, ReceiveScene,
                  char*, int);
+    int (*mesh)(void*, const PathView*, int, int, void*, ReceiveMesh, ReserveLod, std::uint64_t*,
+                char*, int);
     void (*close)(void*);
 };
 const Bridge& bridge();

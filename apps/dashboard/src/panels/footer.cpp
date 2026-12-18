@@ -59,7 +59,8 @@ Element footer(View d) {
         } else if (d.state.pane == Pane::table && d.state.page == Page::shaders) {
             if (!d.state.causes.empty())
                 key("Enter", "Edit cause", Event::Return);
-        } else if (d.state.pane == Pane::views && d.state.page == Page::shaders)
+        } else if (d.state.pane == Pane::views && d.state.page == Page::shaders &&
+                   d.state.has_table())
             key("Enter", d.state.browsing ? "Summary" : "Issues", Event::Return);
         else if (d.state.pane == Pane::views && d.state.page == Page::assets)
             key("Enter", "Parts", Event::Return);

@@ -73,15 +73,14 @@ Element sidebar(View d) {
                 {l.narrow && !phase.short_name.empty() ? phase.short_name : phase.name});
         d.hit.components.resize(parts_menu.size());
         auto parts = navigation(parts_menu, d.state.component, d.hit.components, full);
-        side.push_back(
-            d.panel(Pane::sub, "Components", std::move(parts), full ? 10 : 7, secondary));
+        const int height = full ? 10 : l.small ? int(parts.size()) + 2 : 7;
+        side.push_back(d.panel(Pane::sub, "Components", std::move(parts), height, secondary));
         side.push_back(blank());
-        side.push_back(d.panel(
-            Pane::stats, l.narrow ? "Scene" : "Scene summary",
-            {metric(l.narrow ? "Levels" : "Levels", grouped(report.levels)),
-             metric("Actors", grouped(report.actors)),
-             metric(report.counts.empty() ? "Instances" : "Components", grouped(report.instances))},
-            0, info));
+        side.push_back(d.panel(Pane::stats, l.narrow ? "Scene" : "Scene summary",
+                               {metric("Levels", grouped(report.levels)),
+                                metric("Actors", grouped(report.actors)),
+                                metric("Instances", grouped(report.instances))},
+                               0, info));
     } else if (d.state.page == Page::shaders) {
         const std::array items{
             Tab{"Summary"},

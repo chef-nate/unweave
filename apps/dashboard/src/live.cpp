@@ -1,0 +1,66 @@
+#include <dashboard/live.hpp>
+#include <dashboard/widgets/report.hpp>
+namespace dashboard {
+Report report(const unweave::Progress& p, const std::string& map, const unweave::Run* run) {
+    Report r;
+    r.scope = map.empty() ? "Discovery" : map.substr(map.rfind('/') + 1);
+    if (auto dot = r.scope.find('.'); dot != std::string::npos)
+        r.scope.resize(dot);
+    r.activity = p.phase_name();
+    r.workers = 1;
+    r.levels = p.levels;
+    r.actors = p.actors;
+    r.instances = p.instances;
+    r.warnings = p.warnings;
+    r.errors = p.meshes.failed;
+    for (auto& s : r.stages)
+        s.result = Result::unavailable;
+    auto& a = r.stages[int(Page::assets)];
+    constexpr std::array states{Result::running, Result::complete, Result::partial,
+                                Result::cancelled, Result::failed};
+    a.result = states[int(p.status)];
+    a.elapsed = p.elapsed;
+    a.phases = {{"Open", p.opening, ""}};
+    if (map.empty()) {
+        a.phases.push_back({"Discover", p.discovery, ""});
+        r.counts = {{"Containers", style::grouped(p.containers)},
+                    {"Packages", style::grouped(p.packages)},
+                    {"Maps", style::grouped(p.maps)}};
+    } else {
+        a.phases.push_back({"Levels", p.traversal, ""});
+        a.phases.push_back({"Meshes", p.geometry, ""});
+        auto& m = p.meshes;
+        r.counts = {{"Levels / actors / components",
+                     std::format("{} / {} / {}", p.levels, p.actors, p.components)},
+                    {"Placements / instances", std::format("{} / {}", p.placements, p.instances)},
+                    {"Unassigned components", style::grouped(p.unassigned)},
+                    {"Meshes done / partial / total",
+                     std::format("{} / {} / {}", m.complete, m.partial, m.requested)},
+                    {"LODs / sections / triangles",
+                     std::format("{} / {} / {}", m.lods, m.sections, m.triangles)}};
+    }
+    a.diagnostic_summary = std::format("{} warnings", p.warnings);
+    auto time = style::seconds(p.elapsed);
+    if (!map.empty() && p.meshes.requested)
+        a.events.push_back({time,
+                            std::format("{} vertices across {} available LODs",
+                                        style::grouped(p.meshes.vertices), p.meshes.lods),
+                            false, 3});
+    auto component = [](unweave::Phase phase) {
+        return phase == unweave::Phase::open ? 1 : phase == unweave::Phase::meshes ? 3 : 2;
+    };
+    if (run) {
+        if (run->error) {
+            ++r.errors;
+            a.events.push_back(
+                {time, r.activity + ": " + run->error->message, true, component(p.phase), true});
+        }
+        for (auto& issue : run->diagnostics)
+            a.events.push_back({time, issue.message, true, component(issue.phase), issue.error});
+    }
+    a.events.push_back(
+        {time, r.activity + " · " + style::result_text(a.result), false, component(p.phase)});
+    r.stages[0] = a;
+    return r;
+}
+} // namespace dashboard

@@ -106,7 +106,7 @@ void Dashboard::activate() {
             state.show(state.page);
         else if (state.page == Page::assets)
             state.pane = Pane::sub;
-        else if (state.page == Page::shaders)
+        else if (state.page == Page::shaders && state.has_table())
             state.show(Page::shaders, true);
         else
             state.focus_content();

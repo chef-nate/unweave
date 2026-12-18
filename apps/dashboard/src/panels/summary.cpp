@@ -82,7 +82,7 @@ Elements package_results(View d) {
     rows.push_back(blank());
     rows.push_back(ends(label(grouped(report.surfaces.missing()) + " surfaces omitted", warning),
                         label(grouped(report.surfaces.total) + " total", muted)));
-    rows.push_back(label("Omission details unavailable in preview", disabled));
+    rows.push_back(label("Omission details unavailable", disabled));
     return rows;
 }
 } // namespace

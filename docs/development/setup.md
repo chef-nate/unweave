@@ -61,7 +61,7 @@ focus. Hovering gently lightens a panel’s border without moving focus.
 The wheel acts on the list under the pointer. Click outside a dialog to cancel it. The bottom-right
 `? Keys` opens the shortcut guide.
 
-The grey ticks on the extraction and material timelines mark phase ends.
+The grey ticks on the extraction timeline mark phase ends.
 Each label below a tick is elapsed time since the start of that stage.
 The legend shows individual durations. At narrow widths, the scale omits
 endpoints that would overlap a boundary label. The total remains above
@@ -132,9 +132,28 @@ before relying on a partial scene. The `ascent_scene` test exercises both
 scopes with the same local inputs and checks results after session close.
 See [Ascent scene traversal](../research/interop.md#ascent-scene-traversal).
 
+For conventional meshes, `Session::read_mesh` accepts an exact virtual
+mesh export path. Pass a scene to `Session::read_meshes` for one result
+per resolved mesh path. Check each expected result, its LOD issues and
+the [placement records](../research/interop.md#static-mesh-placements).
+The CLI and dashboard perform both steps when given a world.
+
+With the environment above, compare a sublevel and its complete map.
+
+```sh
+build/clang-release/apps/extract/unweave-extract --map /Game/Maps/Ascent/Ascent_Art_A
+build/clang-release/apps/extract/unweave-extract --map /Game/Maps/Ascent/Ascent
+build/clang-release/apps/dashboard/unweave-dashboard
+```
+
+The application reports partial results for LODs with section records
+but no render buffers. Ascent has 204 such LODs in this snapshot.
+Use `application_run` and `ascent_meshes` in CTest for the shared pipeline,
+cancellation, paint, instancing and geometry checks.
+
 For the optional [full map cohort](../research/interop.md#full-map-cohort),
 use the same environment after the Release build. This command runs two
-passes in one session, prints per-world checks and timings to the terminal
+passes in one session, prints per-world scene and mesh checks, allocations and timings to the terminal
 and uses Linux `/proc/self/status` for RSS. It runs separately from CTest.
 Six skeletal attachment diagnostics are expected for this snapshot.
 

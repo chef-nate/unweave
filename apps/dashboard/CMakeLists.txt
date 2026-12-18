@@ -9,6 +9,7 @@ FetchContent_MakeAvailable(ftxui)
 
 add_library(unweave_dashboard STATIC
     src/explorer.cpp
+    src/live.cpp
     src/input/editor.cpp
     src/input/keyboard.cpp
     src/input/mouse.cpp
@@ -25,10 +26,10 @@ add_library(unweave_dashboard STATIC
     src/widgets/charts.cpp
 )
 target_include_directories(unweave_dashboard PUBLIC include)
-target_link_libraries(unweave_dashboard PUBLIC ftxui::component)
+target_link_libraries(unweave_dashboard PUBLIC ftxui::component unweave_run)
 if(MSVC)
     target_compile_options(unweave_dashboard PUBLIC /utf-8)
 endif()
 
 add_executable(unweave-dashboard src/main.cpp)
-target_link_libraries(unweave-dashboard PRIVATE unweave_dashboard unweave_run)
+target_link_libraries(unweave-dashboard PRIVATE unweave_dashboard)

@@ -35,7 +35,10 @@ void State::filter_events() {
             continue;
         auto& item = all[i];
         if (contains_text(item.message, log_search) ||
-            contains_text(item.warning ? "WARN" : "INFO", log_search) ||
+            contains_text(item.error     ? "ERROR"
+                          : item.warning ? "WARN"
+                                         : "INFO",
+                          log_search) ||
             contains_text(item.time, log_search))
             events.push_back(i);
     }

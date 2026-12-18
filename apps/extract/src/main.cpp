@@ -11,7 +11,7 @@ int main(int argc, char** argv) {
     auto result = unweave::run(*request);
     auto& p = result.progress;
     if (result.error) {
-        std::cerr << p.phase << " failed: " << result.error->message << '\n';
+        std::cerr << p.phase_name() << " failed: " << result.error->message << '\n';
         return 1;
     }
     if (request->world.empty()) {
@@ -25,18 +25,20 @@ int main(int argc, char** argv) {
         std::cout << std::format("Host {}, initialize {}, mount {}, discover {}\n", t.hosting,
                                  t.initialization, t.mounting, t.discovery);
     } else {
-        for (auto& l : result.scene.levels)
-            for (auto& issue : l.issues)
-                std::cerr << l.world.path << ": " << issue << '\n';
-        for (auto& l : result.scene.levels)
-            for (auto& m : l.meshes)
-                for (auto& issue : m.issues)
-                    std::cerr << l.components[m.component].identity.path << ": " << issue << '\n';
+        for (auto& issue : result.diagnostics)
+            std::cerr << issue.message << '\n';
+        auto& m = p.meshes;
+        std::cout << std::format(
+            "{} meshes ({} complete, {} partial, {} failed), {} LODs, {} sections, {} vertices, {} "
+            "triangles, {} MiB managed mesh allocations\n",
+            m.requested, m.complete, m.partial, m.failed, m.lods, m.sections, m.vertices,
+            m.triangles, m.allocated_bytes >> 20);
         std::cout << std::format("{} placements, {} source instances, {} unassigned components\n",
                                  p.placements, p.instances, p.unassigned);
         std::cout << std::format("{} levels, {} actors, {} components, {} warnings\n", p.levels,
                                  p.actors, p.components, p.warnings);
     }
-    std::cout << std::format("Open {:.3f}s, discover {:.3f}s, levels {:.3f}s, total {:.3f}s\n",
-                             p.opening, p.discovery, p.traversal, p.elapsed);
+    std::cout << std::format(
+        "Open {:.3f}s, discover {:.3f}s, levels {:.3f}s, meshes {:.3f}s, total {:.3f}s\n",
+        p.opening, p.discovery, p.traversal, p.geometry, p.elapsed);
 }

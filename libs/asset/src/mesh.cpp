@@ -1,0 +1,223 @@
+#include "host.hpp"
+#include <algorithm>
+#include <format>
+#include <unordered_set>
+
+namespace unweave::asset {
+namespace {
+static_assert(sizeof(Section) == 40 && sizeof(PackedBasis) == 8 && sizeof(Vector3) == 12 &&
+              sizeof(Color) == 4);
+
+int metadata(void* context, const MeshInfo* info) noexcept {
+    try {
+        auto& mesh = *static_cast<StaticMesh*>(context);
+        ObjectIdentity id{copy_text(info->path), copy_text(info->type), copy_text(info->container),
+                          info->index};
+        if (mesh.identity.path.empty()) {
+            if (id.path.empty() || id.export_index < 0)
+                return -1;
+            mesh.identity = std::move(id);
+            if (info->has_bounds)
+                mesh.bounds = info->bounds;
+            mesh.shared_lighting = info->shared;
+            mesh.nanite_triangles = info->nanite;
+            mesh.collision_lod = info->collision;
+            if (info->has_lightmap)
+                mesh.lightmap_coordinate = info->lightmap;
+        } else {
+            auto& slot = mesh.materials.emplace_back();
+            slot.name = copy_text(info->slot);
+            slot.material.package_index = info->link;
+            if (info->index >= 0)
+                slot.material.target = std::move(id);
+            else if (info->link)
+                mesh.issues.push_back("Unresolved material slot " + slot.name);
+        }
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+std::array<IndexBuffer*, 6> buffers(MeshLOD& l) {
+    return {&l.indices, &l.reversed, &l.depth, &l.reversed_depth, &l.wireframe, &l.adjacency};
+}
+int reserve_lod(void* context, LodData* data) noexcept {
+    try {
+        auto& l = static_cast<StaticMesh*>(context)->lods.emplace_back();
+        if (data->channels < 0 || data->channels > 8 || data->basis < 0 ||
+            data->basis > INT32_MAX / std::max(2, data->channels) || data->sections < 0 ||
+            data->sections > INT32_MAX / 10 || data->positions < 0 || data->colors < 0)
+            return -1;
+        l.uv_channels = data->channels;
+        l.full_precision_uvs = data->full;
+        l.high_precision_tangents = data->high;
+        l.max_deviation = data->deviation;
+        if (data->has_screen)
+            l.screen_size = data->screen;
+        auto assign = [](auto& values, int count) {
+            values.resize(count);
+            return values.data();
+        };
+        data->section_data = assign(l.sections, data->sections);
+        data->basis_data = assign(l.basis, data->basis);
+        data->uv_data = assign(l.uvs, data->basis * data->channels);
+        data->color_data = assign(l.colors, data->colors);
+        data->position_data = assign(l.positions, data->positions);
+        int i = 0;
+        for (auto* buffer : buffers(l)) {
+            if (data->indices[i] < 0)
+                return -1;
+            data->index_data[i] = assign(buffer->values, data->indices[i]);
+            ++i;
+        }
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+void validate(StaticMesh& mesh) {
+    if (mesh.nanite_triangles)
+        mesh.issues.emplace_back("Nanite representation unavailable");
+    if (mesh.lods.empty())
+        mesh.issues.emplace_back("No conventional LODs");
+    for (auto& l : mesh.lods) {
+        for (auto* b : buffers(l))
+            if (std::ranges::any_of(b->values, [](auto v) { return v > UINT16_MAX; }))
+                b->source_bits = 32;
+        if (l.high_precision_tangents)
+            l.issues.emplace_back("Reader quantized high precision tangent basis to 8 bits");
+        if (!l.available()) {
+            l.issues.emplace_back(l.positions.empty() && l.basis.empty() && l.indices.values.empty()
+                                      ? "No render buffers"
+                                      : "Inconsistent render streams");
+            continue;
+        }
+        if (!l.colors.empty() && l.colors.size() != l.positions.size())
+            l.issues.emplace_back("Color count differs from vertex count");
+        auto& indices = l.indices.values;
+        for (size_t i = 0; i < l.sections.size(); ++i) {
+            auto& s = l.sections[i];
+            if (size_t(s.material_slot) >= mesh.materials.size())
+                l.issues.push_back(std::format("Section {} invalid slot {}", i, s.material_slot));
+            if (s.first_index < 0 || s.triangles < 0 || size_t(s.first_index) > indices.size() ||
+                size_t(s.triangles) > (indices.size() - s.first_index) / 3) {
+                l.issues.push_back(std::format("Section {} invalid index range", i));
+                continue;
+            }
+            if (s.min_vertex < 0 || s.max_vertex < s.min_vertex ||
+                size_t(s.max_vertex) >= l.positions.size() ||
+                std::any_of(
+                    indices.begin() + s.first_index,
+                    indices.begin() + s.first_index + 3LL * s.triangles,
+                    [&](auto v) {
+                        return v < unsigned(s.min_vertex) || v > unsigned(s.max_vertex);
+                    }))
+                l.issues.push_back(std::format("Section {} invalid vertex range", i));
+        }
+    }
+}
+} // namespace
+const ObjectLink& StaticMesh::material_for(const MeshComponent& component,
+                                           const Section& section) const {
+    const auto slot = static_cast<size_t>(section.material_slot);
+    if (slot < component.overrides.size() && component.overrides[slot].package_index != 0)
+        return component.overrides[slot];
+    return materials.at(slot).material;
+}
+bool MeshLOD::accepts_paint(const ComponentLOD& component) const {
+    return available() && std::ranges::all_of(sections, [&](auto& section) {
+               return size_t(section.max_vertex) < component.override_colors.size();
+           });
+}
+bool MeshLOD::available() const {
+    return !sections.empty() && !indices.values.empty() && !positions.empty() &&
+           positions.size() == basis.size() && uvs.size() == basis.size() * uv_channels;
+}
+TangentFrame PackedBasis::unpack() const {
+    auto lane = [](uint32_t word, int i) {
+        return float(static_cast<int8_t>(word >> (8 * i))) / 127.f;
+    };
+    TangentFrame f{};
+    for (int i = 0; i < 3; ++i) {
+        f.x[i] = lane(x, i);
+        f.z[i] = lane(z, i);
+    }
+    f.sign = lane(z, 3);
+    for (int i = 0; i < 3; ++i) {
+        int j = (i + 1) % 3, k = (i + 2) % 3;
+        f.y[i] = (f.z[j] * f.x[k] - f.z[k] * f.x[j]) * f.sign;
+    }
+    return f;
+}
+std::expected<StaticMesh, Error> Session::load_mesh(std::string_view path, uint64_t& allocated) {
+    if (path.empty() || path.size() > INT32_MAX || path.contains('\0'))
+        return std::unexpected(Error{Stage::reading, "Invalid mesh path"});
+    PathView view{reinterpret_cast<const char8_t*>(path.data()), static_cast<int>(path.size())};
+    StaticMesh mesh{};
+    std::array<char, 2048> error{};
+    {
+        std::lock_guard guard(provider_mutex);
+        if (bridge().mesh(handle_, &view, sizeof(MeshInfo), sizeof(LodData), &mesh, metadata,
+                          reserve_lod, &allocated, error.data(), error.size()))
+            return std::unexpected(Error{Stage::reading, error.data()});
+    }
+    validate(mesh);
+    return mesh;
+}
+std::expected<StaticMesh, Error> Session::read_mesh(std::string_view path) {
+    uint64_t allocated{};
+    return load_mesh(path, allocated);
+}
+Geometry Session::read_meshes(const Scene& scene, std::stop_token stop,
+                              const std::function<void(const MeshProgress&)>& progress) {
+    Geometry result;
+    MeshProgress p;
+    std::vector<const ObjectIdentity*> requests;
+    std::unordered_set<std::string_view> seen;
+    for (auto& level : scene.levels)
+        for (auto& m : level.meshes)
+            if (m.mesh.target && seen.insert(m.mesh.target->path).second)
+                requests.push_back(&*m.mesh.target);
+    p.requested = requests.size();
+    result.reserve(p.requested);
+    if (progress)
+        progress(p);
+    for (auto* id : requests) {
+        if (stop.stop_requested()) {
+            if (progress && result.size() % 32)
+                progress(p);
+            break;
+        }
+        uint64_t allocated{};
+        auto& mesh = result.emplace(id->path, load_mesh(id->path, allocated)).first->second;
+        p.allocated_bytes += allocated;
+        if (mesh && (mesh->identity.container != id->container ||
+                     mesh->identity.export_index != id->export_index))
+            mesh =
+                std::unexpected(Error{Stage::reading, "Resolved mesh origin changed: " + id->path});
+        if (!mesh)
+            ++p.failed;
+        else {
+            bool partial = !mesh->issues.empty();
+            for (auto& l : mesh->lods) {
+                partial |= !l.issues.empty();
+                if (!l.available())
+                    continue;
+                ++p.lods;
+                p.sections += l.sections.size();
+                p.vertices += l.positions.size();
+                for (auto& s : l.sections)
+                    if (s.triangles > 0)
+                        p.triangles += s.triangles;
+            }
+            if (partial)
+                ++p.partial;
+            else
+                ++p.complete;
+        }
+        if (progress && (result.size() % 32 == 0 || result.size() == p.requested))
+            progress(p);
+    }
+    return result;
+}
+} // namespace unweave::asset

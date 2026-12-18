@@ -10,9 +10,10 @@
 #include <unweave/asset.hpp>
 
 namespace unweave::asset {
+std::mutex provider_mutex;
 namespace {
 using Clock = std::chrono::steady_clock;
-std::mutex provider_mutex;
+
 using Buffer = std::array<char, 2048>;
 static_assert(sizeof(Color) == 4 && sizeof(PaintedVertex) == 32 && sizeof(Matrix) == 64);
 static_assert(sizeof(Row) == 16 && sizeof(int) == 4);
@@ -45,10 +46,6 @@ int receive(void* context, const char* bytes, int size, const Row* rows, int cou
     } catch (...) {
         return -1;
     }
-}
-
-std::string copy_text(PathView view) {
-    return {reinterpret_cast<const char*>(view.data), static_cast<size_t>(view.length)};
 }
 
 int receive_read(void* context, const ReadResult* row) noexcept {
@@ -228,6 +225,14 @@ int receive_scene(void* context, const char* bytes, int size, const SceneRow* ro
     }
 }
 } // namespace
+
+std::optional<std::span<const float>> MeshComponent::custom_values(size_t source) const {
+    const auto stride = custom_stride.value_or(0);
+    if (source >= instances.size() || stride <= 0 ||
+        custom_data.size() != instances.size() * stride)
+        return {};
+    return std::span(custom_data).subspan(source * stride, stride);
+}
 
 size_t MeshComponent::placement_count() const {
     if (!mesh.target || kind == MeshKind::spline)

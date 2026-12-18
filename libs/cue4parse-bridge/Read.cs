@@ -135,22 +135,16 @@ public static unsafe partial class Bridge
         var bytes = new byte[Encoding.UTF8.GetMaxByteCount(chars)];
         fixed (byte* data = bytes)
         {
-            int used = 0;
-            PathView Put(string value, byte* start)
-            {
-                int offset = used;
-                used += Encoding.UTF8.GetBytes(value, bytes.AsSpan(offset));
-                return new PathView { Data = start + offset, Length = used - offset };
-            }
-            row.File = Put(file.Path, data);
-            row.Name = Put(package.Name, data);
-            row.Container = Put(container, data);
-            row.Object = Put(objectPath, data);
-            row.Type = Put(type, data);
-            row.Field = Put(field, data);
-            row.Target = Put(targetPath, data);
-            row.TargetType = Put(targetType, data);
-            row.TargetContainer = Put(origin, data);
+            var text = new TextBuffer(data, bytes.Length);
+            row.File = text.Put(file.Path);
+            row.Name = text.Put(package.Name);
+            row.Container = text.Put(container);
+            row.Object = text.Put(objectPath);
+            row.Type = text.Put(type);
+            row.Field = text.Put(field);
+            row.Target = text.Put(targetPath);
+            row.TargetType = text.Put(targetType);
+            row.TargetContainer = text.Put(origin);
             if (receive(context, &row) != 0) throw new InvalidDataException("Native caller rejected read result");
         }
     }

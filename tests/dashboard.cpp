@@ -1,5 +1,6 @@
 #include "sample.hpp"
 #include <dashboard/dashboard.hpp>
+#include <dashboard/live.hpp>
 #include <ftxui/dom/node.hpp>
 #include <ftxui/screen/screen.hpp>
 #include <iostream>
@@ -169,6 +170,23 @@ int main() try {
     check_navigation();
     Dashboard live({{}, {}});
     live.layout = {100, 30};
+    unweave::Progress progress{.phase = unweave::Phase::meshes};
+    progress.meshes.requested = 100;
+    progress.meshes.complete = 32;
+    progress.instances = 6136;
+    live.state.report = report(progress, "/Game/Maps/Ascent/Ascent.Ascent");
+    live.state.show(Page::assets);
+    ftxui::Screen compact(80, 24);
+    ftxui::Render(compact, live.render({80, 24}));
+    check(compact.ToString().contains("6,136"), "instance count fits the smallest sidebar");
+    live.handle(Event::Character("x"));
+    check(live.state.cancel && live.state.running() &&
+              live.state.report[Page::shaders].result == Result::unavailable,
+          "cancel live run and disable shader stage");
+    progress.status = unweave::Status::cancelled;
+    live.state.report = report(progress, "/Game/Maps/Ascent/Ascent.Ascent");
+    check(!live.state.running() && live.state.report[Page::assets].result == Result::cancelled,
+          "cancelled report");
     live.state.maps = {"Ascent/Ascent.umap", "Summit/Summit.umap"};
     live.handle(Event::Character("m"));
     live.handle(Event::Character("s"));

@@ -180,8 +180,95 @@ Spline deformation is unavailable. Counts describe serialized placements,
 independent of visibility. The full Ascent selection yielded 8,968 placements
 including 6,136 source instances, with 1,097 unassigned components.
 
+### Conventional mesh geometry
+
+`Session::read_mesh` loads one exact export. `Session::read_meshes` uses
+the resolved scene paths in first-use order and checks container and export
+index on load. A fresh call reads each resource once, including any failures.
+The path-keyed native result survives session close. For each LOD the bridge
+reserves native arrays once and fills them while the CUE4Parse object is
+live. Calls into the provider stay serialized. Cancellation is checked per
+mesh and progress is published every 32 resources and at completion.
+
+Keep LOD and section order. `MeshLOD::available()` checks for the conventional
+streams. Inspect `issues` for invalid ranges or unsupported data. An unavailable
+LOD can still carry sections and screen size. The main index buffer addresses
+the original vertices. Reversed, depth, reversed depth, wireframe and adjacency
+buffers are separate. The [stock width limitation](#source-index-width)
+applies to each. A value above 65,535 establishes 32 bits for this cook.
+Otherwise `source_bits` stays empty. No second parser or reader fork is used.
+
+Positions are local centimetres. UVs are vertex-major floats with the channel
+count and source precision recorded. For this cook the bridge reverses the
+reader's unsigned bias on packed tangent X and normal Z. `PackedBasis::unpack`
+uses signed lanes divided by 127 and computes Y as cross(Z, X) times Z.w.
+See UE 5.3.2 `RenderCore/Public/PackedNormal.h::GetVectorRegister` and
+`LocalVertexFactory.ush`. Stock high-precision tangents would already have
+been reduced to eight bits and trigger an issue. No such LOD was observed.
+`StaticMesh::material_for` follows the section slot and preserves an unresolved
+non-null override. `MeshLOD::accepts_paint` checks all section maxima as in
+`StaticMeshRender.cpp:2257–2272`. Empty source colours remain empty.
+
+On Ascent the scaffold wall had 12 vertices, 18 indices, two UV sets and
+one section. Its five placements share the Concrete mesh slot and use
+StoneBrickWall_B_M0_MI. The first source translation (432.64, −712.536, 0)
+became (6832.64, −8512.536, 475) cm. The roof check counted 248 unique
+BGRA combinations and 242 alpha values. The foundation's 958 paint entries
+differed from the 958 mesh colours.
+
+HURM_Helix_ART_Background contained the populated custom stream on
+Boat_0_LongThaiA2.InstancedStaticMesh. The 13 source entries each had
+three floats. The first float was 0.630757 and the last 0.337164.
+`MeshComponent::custom_values(i)` returns a view only when the source
+index and total length agree with the stored stride.
+
+### Mesh validation and cost
+
+Linux Clang Release on 13.11.00.6022148. Run the [cohort command](../development/setup.md#local-discovery)
+with one session and one live selection at a time. Counts include all
+serialized streams. Resources are unique **within** a selection.
+Paint counts component LOD colour overrides. Available LODs contribute
+triangles once each, independent of instance count.
+
+| Selection | Placements | Source instances | HISM components | Paint | Meshes | Partial meshes | Available LODs | Triangles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ascent | 8,968 | 6,136 | 7 | 682 | 1,226 | 204 | 1,239 | 852,455 |
+| Summit (Plummet) | 8,733 | 5,508 | 1,126 | 160 | 1,351 | 6 | 1,356 | 1,132,542 |
+| Corrode (Rook) | 8,375 | 3,356 | 945 | 1,111 | 1,198 | 21 | 1,198 | 1,212,722 |
+| Split (Bonsai) | 9,561 | 5,666 | 43 | 353 | 1,234 | 52 | 1,234 | 698,411 |
+
+Both passes covered all 927 world packages in 32 selections. Every
+selection repeated its counts. Each pass returned 176,221 placements
+including 108,509 source instances and 11,418 component LOD paint buffers.
+There were 23,538 mesh reads, zero failures and 1,004 partial resources.
+The 1,007 unavailable LODs retained sections but lacked positions, tangent
+bases and main indices. The 23,644 available LODs held 36,500 sections,
+21,326,456 vertices and 16,679,553 triangles. One NPEV2 main index buffer
+proved 32-bit. Six skeletal attachment issues remained per pass.
+
+Geometry alone took 10.01 and 9.44 s across the cohort, about 2,350 and
+2,490 mesh reads/s. Ascent took 570 and 503 ms for geometry. Its 1,226
+resource reads served 8,968 placements. A separate cold Ascent_Art_A run
+read 142 resources for 420 placements in 180 ms of mesh time.
+Reader-thread managed allocations during mesh calls totalled about
+15.2 GiB per pass, including CUE4Parse decoding. These cumulative figures
+exclude native arrays and allocations on other threads. Process peak RSS
+was 2,150 MiB. RSS after releasing the last selection was 1,210 and
+1,202 MiB respectively without forced collection. The native result owns
+the buffers and the application retains no mesh cache across runs.
+
+Three alternating fresh processes per front end read Ascent with
+`--map`. Application timings were 4.16, 4.14 and 3.97 s headless and
+4.19, 3.93 and 3.91 s in a 140×38 pseudo-terminal. Counts matched and
+the difference was within run-to-run variation. In another session the
+dashboard discovered maps, selected Ascent, switched pages during geometry
+in 8 ms, showed cancellation after 38 ms, repeated successfully in 2.55 s
+and quit during another open. These are observations, not latency bounds.
+A single synchronous provider operation can delay cancellation.
+
 ### Full map cohort
 
+The following traversal baseline predates mesh extraction.
 [Optional Linux check](../development/setup.md#local-discovery), Clang Release,
 13.11.00.6022148, project-local Paks. One session, two sequential passes,
 one native scene at a time. Start with the conventional root worlds, then

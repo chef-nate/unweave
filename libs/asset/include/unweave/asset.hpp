@@ -8,9 +8,11 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace unweave::asset {
@@ -138,6 +140,7 @@ struct MeshComponent {
     std::vector<int> sorted_instances, reorder;
     std::vector<std::string> issues;
     std::size_t placement_count() const;
+    std::optional<std::span<const float>> custom_values(std::size_t source) const;
 };
 struct Coverage {
     int actor_slots, null_actors, duplicate_actors, stream_slots, null_streams;
@@ -160,6 +163,65 @@ struct Scene {
     std::vector<Level> levels; // Root first, one entry per loaded occurrence.
 };
 
+struct MaterialSlot {
+    std::string name;
+    ObjectLink material;
+};
+using Vector3 = std::array<float, 3>;
+struct Bounds {
+    Vector3 origin, extent;
+    float radius;
+};
+struct Section {
+    int material_slot, first_index, triangles, min_vertex, max_vertex;
+    int collision, cast_shadow, force_opaque, ray_tracing, distance_field;
+};
+struct TangentFrame {
+    Vector3 x, y, z;
+    float sign;
+};
+struct PackedBasis {
+    std::uint32_t x, z; // Signed bytes XYZW, Z.w holds handedness.
+    TangentFrame unpack() const;
+};
+struct IndexBuffer {
+    std::vector<std::uint32_t> values;
+    std::optional<int> source_bits;
+};
+struct MeshLOD {
+    std::optional<float> screen_size;
+    float max_deviation{};
+    int uv_channels{};
+    bool full_precision_uvs{}, high_precision_tangents{};
+    std::vector<Section> sections;
+    std::vector<Vector3> positions;
+    std::vector<PackedBasis> basis;
+    std::vector<std::array<float, 2>> uvs; // Vertex-major, then channel.
+    std::vector<Color> colors;
+    IndexBuffer indices, reversed, depth, reversed_depth, wireframe, adjacency;
+    std::vector<std::string> issues;
+    bool available() const;
+    bool accepts_paint(const ComponentLOD&) const;
+};
+struct StaticMesh {
+    ObjectIdentity identity;
+    std::optional<Bounds> bounds;
+    std::optional<int> lightmap_coordinate;
+    int collision_lod{};
+    bool shared_lighting{};
+    std::uint32_t nanite_triangles{};
+    std::vector<MaterialSlot> materials;
+    std::vector<MeshLOD> lods;
+    const ObjectLink& material_for(const MeshComponent&, const Section&) const;
+    std::vector<std::string> issues;
+};
+using Geometry = std::unordered_map<std::string, std::expected<StaticMesh, Error>>;
+struct MeshProgress {
+    std::size_t requested{}, complete{}, partial{}, failed{}, lods{}, sections{}, vertices{},
+        triangles{};
+    std::uint64_t allocated_bytes{}; // Managed allocation on the reader thread.
+};
+
 class Session {
   public:
     static std::expected<std::unique_ptr<Session>, Error> open(const Inputs&);
@@ -172,12 +234,18 @@ class Session {
     // Package-only reads leave selected empty. Discovery is independent.
     std::expected<PackageInfo, Error> read(std::string_view path);
 
+    std::expected<StaticMesh, Error> read_mesh(std::string_view path);
+    // Keys are exact resolved export paths. Cancelled batches contain only attempted resources.
+    Geometry read_meshes(const Scene&, std::stop_token stop = {},
+                         const std::function<void(const MeshProgress&)>& progress = {});
+
     // Select a virtual world export. Referenced streams do not imply runtime visibility.
     std::expected<Scene, Error> read_scene(std::string_view world, Scope scope = Scope::persistent,
                                            std::stop_token stop = {},
                                            const std::function<void(const Level&)>& progress = {});
 
   private:
+    std::expected<StaticMesh, Error> load_mesh(std::string_view path, std::uint64_t& allocated);
     Session() = default;
     void* handle_ = nullptr;
     Timings elapsed_{};

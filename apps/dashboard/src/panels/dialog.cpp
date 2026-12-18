@@ -11,22 +11,20 @@ Element shortcuts() {
     auto key = [](std::string keys, std::string action) {
         return hbox({cell(label(std::move(keys), primary, true), 14), label(std::move(action))});
     };
-    auto navigation = vbox(
-        {section("Navigation"), key("1–5", "Switch page"), key("v", "Focus Views"),
-         key("i", "Open shader issues"), key("Tab", "Next pane"), key("Shift+Tab", "Previous pane"),
-         key("← / →", "Switch column"), key("Ctrl+↑ / ↓", "Move between panes"), blank(),
-         section("Selection"), key("↑ / ↓", "Select row"), key("PgUp / PgDn", "Scroll one page"),
-         key("Home / End", "First / last row"), key("Enter", "Open selection"),
-         key("Esc", "Go back"), blank(), key("?", "Show or hide keys"),
-         key("q", "Quit dashboard")});
+    auto navigation =
+        vbox({section("Navigation"), key("1–5", "Switch page"), key("v", "Focus Views"),
+              key("m", "Choose map"), key("Tab", "Next pane"), key("Shift+Tab", "Previous pane"),
+              key("← / →", "Switch column"), key("Ctrl+↑ / ↓", "Move between panes"), blank(),
+              section("Selection"), key("↑ / ↓", "Select row"),
+              key("PgUp / PgDn", "Scroll one page"), key("Home / End", "First / last row"),
+              key("Enter", "Open selection"), key("Esc", "Go back"), blank(),
+              key("?", "Show or hide keys"), key("q", "Quit dashboard")});
     auto actions = vbox(
-        {section("Issues and diagnostics"), key("/", "Search or filter"),
-         key("s / Shift+S", "Sort / reverse"), key("d", "Toggle inspector"),
-         key("e", "Preview export"), key("c", "Clear filters"), blank(), section("Issue filters"),
-         key("f", "Focus filters"), key("m", "Match all / any"), key("+ / a", "Add rule"),
-         key("Enter / Del", "Edit / remove rule"), blank(), section("Editing a rule"),
-         key("Tab", "Next field"), key("← → / ↑ ↓", "Change / choose"),
-         key("Space", "Toggle value"), key("Enter / Esc", "Apply / cancel")});
+        {section("Extraction"), key("r", "Repeat request"), key("x", "Cancel run"), blank(),
+         section("Map selection"), key("Type", "Narrow paths"), key("↑ / ↓", "Select map"),
+         key("Enter", "Run map"), key("Esc", "Close picker"), blank(), section("Diagnostics"),
+         key("/", "Filter events"), key("c", "Clear filter"), key("Enter / Esc", "Apply / cancel"),
+         blank(), section("Unavailable"), label("Shaders, materials and packaging", disabled)});
     return hbox({navigation | flex, separatorLight() | color(outline), text("  "), actions | flex});
 }
 } // namespace

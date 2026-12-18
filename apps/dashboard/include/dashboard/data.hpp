@@ -18,6 +18,7 @@ struct Diagnostic {
     std::string time, message;
     bool warning = false;
     int component = 0;
+    bool error = false;
 };
 enum class Result { complete, partial, running, cancelled, failed, unavailable };
 struct Stage {

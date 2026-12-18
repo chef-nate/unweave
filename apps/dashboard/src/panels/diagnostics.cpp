@@ -27,7 +27,9 @@ Element diagnostics(View d, int height) {
         bool selected = d.state.focused(Pane::logs) && i == d.state.log.selected;
         visible.push_back(
             hbox({selectable(event.time, selected, muted),
-                  event.warning ? label("  WARN   ", warning) : label("  INFO   ", info),
+                  event.error     ? label("  ERROR  ", failure)
+                  : event.warning ? label("  WARN   ", warning)
+                                  : label("  INFO   ", info),
                   label(clipped(event.message, l.content - 17), selected ? selection : fg)}));
     }
     if (visible.empty())

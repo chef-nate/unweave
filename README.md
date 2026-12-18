@@ -1,8 +1,9 @@
 # Unweave
 
-Unweave opens a local Valorant cook and enumerates packages and map paths.
+Unweave opens a local Valorant cook, enumerates packages and maps, and
+extracts streamed scenes, static mesh placements and conventional geometry.
 Use [unweave-extract](docs/development/setup.md#local-discovery) or call the
-[C++ asset library](libs/asset/include/unweave/asset.hpp) directly. Read persistent or streamed scenes in memory.
+[C++ asset library](libs/asset/include/unweave/asset.hpp) directly.
 
 [Development setup, builds and tests](docs/development/setup.md) · [Documentation index](docs/index.md) · [Knowledge recovery](docs/research/legacy-knowledge-recovery.md)
 
@@ -24,6 +25,7 @@ sources arrive. Keep CLI entry points thin so callers can use libraries directly
 | `libs/shader` | Standalone compiled shader analysis and computational tracing |
 | `libs/material` | Material resolution and shader resource binding |
 | `libs/package` | Asset packaging and export |
+| `apps/run` | Shared application execution, progress and timings |
 | `apps/dashboard` | Interactive FTXUI dashboard |
 | `apps/{extract,shader,pack}` | CLI entry points |
 | `tests/` | Toolchain smoke test, unit, integration and regression tests, shared fixtures |

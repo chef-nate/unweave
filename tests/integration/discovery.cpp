@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -161,6 +162,75 @@ void check_exceptions(Session& session) {
         throw std::runtime_error("Incorrect absolute channels on Port snowflakes");
 }
 
+bool check_meshes(const Inputs& inputs) {
+    auto session = Session::open(inputs);
+    if (!session)
+        throw std::runtime_error(session.error().message);
+    auto& s = **session;
+    const auto path = "/Game/Environment/Ascent/Asset/Props/AScaffold/3/"
+                      "AScaffold_3_ConcreteWallB.AScaffold_3_ConcreteWallB";
+    auto mesh = s.read_mesh(path);
+    if (!mesh)
+        throw std::runtime_error(mesh.error().message);
+    if (s.read_mesh("/Game/Maps/Ascent/Ascent.Ascent"))
+        throw std::runtime_error("Accepted a world as mesh");
+    auto scene = s.read_scene("/Game/Maps/Ascent/Ascent_Art_A.Ascent_Art_A");
+    if (!scene)
+        throw std::runtime_error(scene.error().message);
+    auto boats = s.read_scene(
+        "/Game/Maps/HURM/HURM_Helix/HURM_Helix_ART_Background.HURM_Helix_ART_Background");
+    if (!boats)
+        throw std::runtime_error(boats.error().message);
+    auto& background = boats->levels.front();
+    auto boat = std::ranges::find_if(background.meshes, [&](auto& m) {
+        return background.components.at(m.component)
+            .identity.path.ends_with(".Boat_0_LongThaiA2.InstancedStaticMesh");
+    });
+    if (boat == background.meshes.end() || boat->instances.size() != 13 ||
+        boat->custom_stride != 3 || boat->custom_values(13) ||
+        std::abs(boat->custom_values(0).value().front() - .630757f) > .000001f ||
+        std::abs(boat->custom_values(12).value().back() - .337164f) > .000001f)
+        throw std::runtime_error("Unexpected boat custom data");
+    std::stop_source stop;
+    MeshProgress stats;
+    auto partial = s.read_meshes(*scene, stop.get_token(), [&](auto& current) {
+        stats = current;
+        if (current.complete + current.partial >= 32)
+            stop.request_stop();
+    });
+    if (partial.size() != 32 || stats.requested != 142 || stats.failed)
+        throw std::runtime_error("Mesh cancellation");
+    session->reset();
+    const auto& l = mesh->lods.at(0);
+    auto& section = l.sections.at(0);
+    auto& material = mesh->materials.at(section.material_slot);
+    auto frame = l.basis.at(0).unpack();
+    ComponentLOD paint;
+    paint.override_colors.resize(11);
+    if (l.accepts_paint(paint))
+        throw std::runtime_error("Accepted undersized paint");
+    paint.override_colors.resize(12);
+    if (!l.accepts_paint(paint))
+        throw std::runtime_error("Rejected compatible paint");
+    MeshComponent component{};
+    component.overrides.resize(1);
+    if (&mesh->material_for(component, section) != &material.material)
+        throw std::runtime_error("Null override hid base material");
+    component.overrides.front().package_index = -1;
+    if (&mesh->material_for(component, section) != &component.overrides.front())
+        throw std::runtime_error("Unresolved override hidden");
+    std::cout << material.name << " " << material.material.target.value().path << " " << frame.z[0]
+              << " " << frame.z[1] << " " << frame.z[2] << " " << frame.sign << '\n';
+    return mesh->identity.path == path && mesh->bounds && mesh->lods.size() == 1 &&
+           mesh->issues.empty() && l.available() && l.issues.empty() && l.positions.size() == 12 &&
+           l.indices.values.size() == 18 && !l.indices.source_bits && l.uv_channels == 2 &&
+           l.uvs.size() == 24 && !l.full_precision_uvs && !l.high_precision_tangents &&
+           l.colors.empty() && l.sections.size() == 1 && section.material_slot == 0 &&
+           section.first_index == 0 && section.triangles == 6 && section.min_vertex == 0 &&
+           section.max_vertex == 11 && material.material.target->path.contains("Concrete") &&
+           frame.z == Vector3{0, 1, 0} && frame.sign == 1 && material.name == "lambert1";
+}
+
 bool check_scene(const Inputs& inputs) {
     constexpr auto world = "/Game/Maps/Ascent/Ascent.Ascent";
     auto session = Session::open(inputs);
@@ -245,11 +315,11 @@ bool check_scene(const Inputs& inputs) {
            attachments == 1481 && instances && scaffold && decal && shared;
 }
 
-int rss() {
+int rss(std::string_view field = "VmRSS:") {
     std::ifstream status("/proc/self/status");
     std::string key;
     while (status >> key) {
-        if (key == "VmRSS:") {
+        if (key == field) {
             int kb = 0;
             status >> kb;
             return kb / 1024;
@@ -303,19 +373,95 @@ bool cohort(const Inputs& inputs) {
     bool ok = true;
     for (int pass = 0; pass < 2; ++pass) {
         std::unordered_set<std::string> seen;
+        std::cout << "mesh name placed instances hism custom paint null requested partial failed "
+                     "available unavailable wide sections vertices triangles ms "
+                     "allocated_MiB RSS_MiB peak_MiB\n";
         std::cout << "world unique occurrences streams actors components links depth sockets "
                      "absolute moved nested cross issues nulls other models ms RSS_MiB\n";
         auto run = [&](const std::string& path) {
             auto start = Clock::now();
             auto scene = (*session)->read_scene(path, Scope::referenced);
             auto ms = std::chrono::duration<double, std::milli>(Clock::now() - start);
-            int memory = rss();
+
             if (!scene) {
                 std::cerr << scene.error().message << '\n';
                 ok = false;
                 return;
             }
+            MeshProgress stats;
+            auto before = Clock::now();
+            auto geometry = (*session)->read_meshes(*scene, {}, [&](auto& p) { stats = p; });
+            auto mesh_ms = std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+            auto memory = rss();
             auto name = path.substr(path.rfind('.') + 1);
+            size_t placed = 0, instances = 0, hism = 0, custom = 0, paint = 0, missing_mesh = 0,
+                   unavailable = 0, wide = 0;
+            for (auto& l : scene->levels)
+                for (auto& m : l.meshes) {
+                    placed += m.placement_count();
+                    instances += m.instances.size();
+                    hism += m.kind == MeshKind::hierarchical;
+                    custom += m.custom_data.size();
+                    ok &= m.issues.empty();
+                    if (!m.custom_data.empty()) {
+                        for (size_t i = 0; i < m.instances.size(); ++i) {
+                            auto values = m.custom_values(i).value();
+                            ok &= values.data() == m.custom_data.data() + i * values.size();
+                            ok &= std::ranges::all_of(values,
+                                                      [](float v) { return std::isfinite(v); });
+                        }
+                        std::cout << "custom " << l.components.at(m.component).identity.path
+                                  << " instances " << m.instances.size() << " stride "
+                                  << m.custom_stride.value() << " first " << m.custom_data.front()
+                                  << " last " << m.custom_data.back() << '\n';
+                    }
+                    for (auto& instance : m.instances)
+                        ok &= instance.world.has_value() ==
+                              l.components.at(m.component).world.has_value();
+                    missing_mesh += m.mesh.package_index == 0;
+                    for (auto& lod : m.lods)
+                        paint += !lod.override_colors.empty();
+                    for (auto& issue : m.issues)
+                        std::cerr << name << " " << l.components.at(m.component).identity.path
+                                  << " " << issue << '\n';
+                    if (m.mesh.target && !geometry.contains(m.mesh.target->path))
+                        ok = false;
+                }
+            for (auto& [key, mesh] : geometry) {
+                if (!mesh) {
+                    std::cerr << mesh.error().message << '\n';
+                    ok = false;
+                    continue;
+                }
+                if (mesh->identity.path != key || !mesh->issues.empty())
+                    ok = false;
+                for (auto& issue : mesh->issues)
+                    std::cerr << name << " " << key << " " << issue << '\n';
+                for (auto& lod : mesh->lods) {
+                    wide += lod.indices.source_bits.has_value();
+                    if (lod.indices.source_bits)
+                        ok &= *lod.indices.source_bits == 32 &&
+                              std::ranges::max(lod.indices.values) > 65535;
+                    if (lod.available())
+                        ok &= lod.issues.empty();
+                    else
+                        ok &= lod.positions.empty() && lod.basis.empty() &&
+                              lod.indices.values.empty() && !lod.sections.empty() &&
+                              !lod.issues.empty();
+                    if (!lod.available())
+                        ++unavailable;
+                    if (lod.available())
+                        for (auto& issue : lod.issues)
+                            std::cerr << name << " " << key << " " << issue << '\n';
+                }
+            }
+            std::cout << "mesh " << name << " " << placed << " " << instances << " " << hism << " "
+                      << custom << " " << paint << " " << missing_mesh << " " << stats.requested
+                      << " " << stats.partial << " " << stats.failed << " " << stats.lods << " "
+                      << unavailable << " " << wide << " " << stats.sections << " "
+                      << stats.vertices << " " << stats.triangles << " " << mesh_ms << " "
+                      << (stats.allocated_bytes >> 20) << " " << memory << " " << rss("VmHWM:")
+                      << std::endl;
             int nulls = 0, others = 0, models = 0, missing = 0;
             int streams = 0, actors = 0, components = 0, links = 0, deep = 0, sockets = 0,
                 absolute = 0, moved = 0, issues = 0, cross = 0, nested = 0;
@@ -405,6 +551,16 @@ bool cohort(const Inputs& inputs) {
                         }
                 ok &= caches == 2;
             }
+            if (name == "HURM_Helix")
+                ok &= custom == 39;
+            if (name == "NPEV2")
+                ok &= wide == 1;
+            if (name == "Rook")
+                ok &= placed == 8375 && paint == 1111 && stats.requested == 1198;
+            if (name == "Bonsai")
+                ok &= placed == 9561 && paint == 353 && stats.requested == 1234;
+            if (name == "Plummet")
+                ok &= placed == 8733 && hism == 1126 && stats.requested == 1351;
             if (name == "Rook")
                 ok &= models == 6 && deep == 4 && cross == 1;
             if (name == "Bonsai")
@@ -529,7 +685,56 @@ int main(int argc, char** argv) try {
         auto result = unweave::run(request);
         auto& p = result.progress;
         if (result.error || p.levels != 44 || p.actors != 7099 || p.components != 9621 ||
-            p.traversal <= 0 || p.opening <= 0)
+            p.traversal <= 0 || p.opening <= 0 || p.geometry <= 0 || p.placements != 8968 ||
+            p.instances != 6136 || p.meshes.complete != 1022 || p.meshes.partial != 204 ||
+            p.meshes.failed || p.meshes.lods != 1239 || p.meshes.vertices != 1097536 ||
+            p.meshes.triangles != 852455 || result.geometry.size() != 1226 ||
+            p.status != unweave::Status::partial)
+            return 1;
+        size_t painted = 0, overrides = 0;
+        bool roof = false, tree = false, foundation = false;
+        for (auto& l : result.scene.levels)
+            for (auto& m : l.meshes) {
+                if (!m.mesh.target)
+                    continue;
+                auto& mesh = result.geometry.at(m.mesh.target->path).value();
+                auto& lod = mesh.lods.at(0);
+                if (mesh.identity.path.ends_with(".Roof_1_GalleryModularRoofA")) {
+                    std::unordered_set<int> alpha;
+                    std::unordered_set<uint32_t> colors;
+                    for (auto c : lod.colors) {
+                        alpha.insert(c.a);
+                        colors.insert(std::bit_cast<uint32_t>(c));
+                    }
+                    roof = lod.colors.size() == 1185 && alpha.size() == 242 && colors.size() == 248;
+                }
+                if (mesh.identity.path.ends_with(".Shell_1_AtkSpawnBFoundation")) {
+                    auto& paint = m.lods.at(0);
+                    if (!lod.accepts_paint(paint) || lod.colors.size() != 958 ||
+                        paint.override_colors.size() != 958 ||
+                        std::ranges::equal(lod.colors, paint.override_colors, {}, &Color::a,
+                                           &Color::a) ||
+                        !std::ranges::any_of(lod.colors, [](auto c) {
+                            return c.r == 128 && c.g == 140 && c.b == 128 && c.a == 0;
+                        }))
+                        throw std::runtime_error("Unexpected foundation paint");
+                    foundation = true;
+                }
+                if (mesh.identity.path.ends_with(".Tree_2_ArborvitaeLeaves"))
+                    tree = lod.uv_channels >= 3;
+                if (!m.lods.empty() && !m.lods.front().override_colors.empty() &&
+                    lod.accepts_paint(m.lods.front()))
+                    ++painted;
+                if (l.components.at(m.component)
+                        .identity.path.ends_with(
+                            ".AScaffold_3_ConcreteWallB_5.InstancedStaticMesh"))
+                    overrides += mesh.material_for(m, lod.sections.at(0))
+                                     .target.value()
+                                     .path.contains("StoneBrickWall_B_M0_MI");
+            }
+        std::cout << "Ascent paint " << painted << " overrides " << overrides << " roof " << roof
+                  << " tree " << tree << '\n';
+        if (!roof || !tree || !foundation || painted != 593 || overrides != 1)
             return 1;
         request.world = "/Game/Missing.Missing";
         auto failure = unweave::run(request);
@@ -538,6 +743,8 @@ int main(int argc, char** argv) try {
                    ? 0
                    : 1;
     }
+    if (std::string_view(argv[1]) == "meshes")
+        return check_meshes(inputs) ? 0 : 1;
     if (std::string_view(argv[1]) == "scene")
         return check_scene(inputs) ? 0 : 1;
     if (std::string_view(argv[1]) == "cohort")

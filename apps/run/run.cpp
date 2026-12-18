@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <format>
 #include <unweave/run.hpp>
 namespace unweave {
 std::string world_path(std::string map) {
@@ -39,10 +40,12 @@ std::expected<Request, std::string> arguments(int argc, char** argv) {
 }
 void Progress::tick(double seconds) {
     elapsed = seconds;
-    if (phase == "Open")
+    if (phase == Phase::open)
         opening = elapsed;
-    else if (phase == "Discover")
+    else if (phase == Phase::discover)
         discovery = elapsed - opening;
+    else if (phase == Phase::meshes)
+        geometry = elapsed - opening - traversal;
     else
         traversal = elapsed - opening;
 }
@@ -57,57 +60,108 @@ Run run(const Request& request, std::stop_token stop,
         if (publish)
             publish(p);
     };
-    p.phase = "Open";
-    update();
-    if (!stop.stop_requested()) {
+    auto execute = [&] {
+        update();
+        if (stop.stop_requested())
+            return;
         auto session = asset::Session::open(request.inputs);
         update();
-        if (!session)
+        if (!session) {
             out.error = session.error();
-        else if (!stop.stop_requested()) {
-            if (request.world.empty()) {
-                p.phase = "Discover";
-                update();
-                auto inventory = (*session)->discover();
-                if (!inventory)
-                    out.error = inventory.error();
-                else {
-                    out.inventory = std::move(*inventory);
-                    p.containers = out.inventory.containers.size();
-                    p.packages = out.inventory.package_count;
-                    p.maps = out.inventory.maps.size();
-                }
-            } else {
-                p.phase = "Levels";
-                update();
-                auto scene = (*session)->read_scene(request.world, asset::Scope::referenced, stop,
-                                                    [&](const asset::Level& l) {
-                                                        ++p.levels;
-                                                        p.actors += l.actors.size();
-                                                        p.components += l.components.size();
-                                                        for (auto& m : l.meshes) {
-                                                            p.placements += m.placement_count();
-                                                            p.instances += m.instances.size();
-                                                            p.unassigned += !m.mesh.package_index;
-                                                            p.warnings += m.issues.size();
-                                                        }
-                                                        update();
-                                                    });
-                if (!scene)
-                    out.error = scene.error();
-                else {
-                    out.scene = std::move(*scene);
-                    for (auto& l : out.scene.levels)
-                        p.warnings += l.issues.size();
+            return;
+        }
+        if (stop.stop_requested())
+            return;
+        if (request.world.empty()) {
+            p.phase = Phase::discover;
+            update();
+            auto inventory = (*session)->discover();
+            if (!inventory) {
+                out.error = inventory.error();
+                return;
+            }
+            out.inventory = std::move(*inventory);
+            p.containers = out.inventory.containers.size();
+            p.packages = out.inventory.package_count;
+            p.maps = out.inventory.maps.size();
+            return;
+        }
+        p.phase = Phase::levels;
+        update();
+        auto scene = (*session)->read_scene(request.world, asset::Scope::referenced, stop,
+                                            [&](const asset::Level& l) {
+                                                ++p.levels;
+                                                p.actors += l.actors.size();
+                                                p.components += l.components.size();
+                                                for (auto& m : l.meshes) {
+                                                    p.placements += m.placement_count();
+                                                    p.instances += m.instances.size();
+                                                    p.unassigned += !m.mesh.package_index;
+                                                }
+                                                update();
+                                            });
+        if (!scene) {
+            out.error = scene.error();
+            return;
+        }
+        out.scene = std::move(*scene);
+        auto warn = [&](std::string message) {
+            out.diagnostics.push_back({p.phase, std::move(message)});
+            ++p.warnings;
+        };
+        for (auto& l : out.scene.levels) {
+            for (auto& issue : l.issues)
+                warn(issue + " · " + l.world.path);
+            for (auto& m : l.meshes)
+                for (auto& issue : m.issues)
+                    warn(issue + " · " + l.components[m.component].identity.path);
+        }
+        update();
+        if (stop.stop_requested())
+            return;
+        p.phase = Phase::meshes;
+        out.geometry = (*session)->read_meshes(out.scene, stop, [&](auto& stats) {
+            p.meshes = stats;
+            update();
+        });
+        for (auto& [path, mesh] : out.geometry) {
+            if (!mesh) {
+                out.diagnostics.push_back({p.phase, mesh.error().message, true});
+                continue;
+            }
+            for (auto& issue : mesh->issues)
+                warn(issue + " · " + path);
+            for (size_t i = 0; i < mesh->lods.size(); ++i)
+                for (auto& issue : mesh->lods[i].issues)
+                    warn(std::format("LOD {} {} · {} ({})", i, issue,
+                                     path.substr(path.rfind('.') + 1), path));
+        }
+        for (auto& l : out.scene.levels)
+            for (auto& m : l.meshes) {
+                if (!m.mesh.target)
+                    continue;
+                auto it = out.geometry.find(m.mesh.target->path);
+                if (it == out.geometry.end() || !it->second)
+                    continue;
+                auto& lods = it->second->lods;
+                for (size_t i = 0; i < m.lods.size(); ++i) {
+                    if (m.lods[i].override_colors.empty())
+                        continue;
+                    if (i >= lods.size() ||
+                        (lods[i].available() && !lods[i].accepts_paint(m.lods[i])))
+                        warn(std::format("LOD {} incompatible paint · {}", i,
+                                         l.components[m.component].identity.path));
                 }
             }
-        }
-    }
+    };
+    execute();
     if (stop.stop_requested()) {
         p.status = Status::cancelled;
         out.error.reset();
     } else
-        p.status = out.error ? Status::failed : p.warnings ? Status::partial : Status::complete;
+        p.status = out.error                         ? Status::failed
+                   : (p.warnings || p.meshes.failed) ? Status::partial
+                                                     : Status::complete;
     update();
     return out;
 }
