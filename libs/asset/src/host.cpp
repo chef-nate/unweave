@@ -75,6 +75,7 @@ Bridge initialize() {
     };
     return {reinterpret_cast<decltype(Bridge::open)>(resolve("Open")),
             reinterpret_cast<decltype(Bridge::discover)>(resolve("Discover")),
+            reinterpret_cast<decltype(Bridge::read)>(resolve("Read")),
             reinterpret_cast<decltype(Bridge::close)>(resolve("Close"))};
 }
 } // namespace

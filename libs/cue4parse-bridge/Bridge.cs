@@ -17,7 +17,7 @@ using CUE4Parse.UE4.Versions;
 
 namespace Unweave;
 
-public static unsafe class Bridge
+public static unsafe partial class Bridge
 {
     // The pinned IoStoreReader disposes its partitions but not the index archive.
     // Keep ownership of each TOC and any streams whose reader failed to construct.
@@ -26,6 +26,15 @@ public static unsafe class Bridge
         new VersionContainer(EGame.GAME_Valorant, ETexturePlatform.DesktopMobile),
         StringComparer.OrdinalIgnoreCase)
     {
+        private bool virtualPathsLoaded;
+
+        public void EnsureVirtualPaths()
+        {
+            if (virtualPathsLoaded) return;
+            LoadVirtualPaths();
+            virtualPathsLoaded = true;
+        }
+
         private readonly List<FArchive> owned = [];
 
         private FArchive OpenArchive(string path)
@@ -134,6 +143,8 @@ public static unsafe class Bridge
             provider = new CookProvider(directory);
             provider.MappingsContainer = mappings;
             provider.ReadShaderMaps = true;
+            // Otherwise a failed Deserialize can return a partially populated object.
+            CUE4Parse.Globals.FatalObjectSerializationErrors = true;
             provider.Initialize();
             if (!provider.UnloadedVfs.Any(r => r.Name.Equals("global.utoc", StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("Missing global.utoc and companion global.ucas");

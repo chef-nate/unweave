@@ -41,6 +41,37 @@ int receive(void* context, const char* bytes, int size, const Row* rows, int cou
         return -1;
     }
 }
+
+std::string copy_text(PathView view) {
+    return {reinterpret_cast<const char*>(view.data), static_cast<size_t>(view.length)};
+}
+
+int receive_read(void* context, const ReadResult* row) noexcept {
+    try {
+        auto& result = *static_cast<PackageInfo*>(context);
+        result.package.path = copy_text(row->file);
+        if (row->has_id)
+            result.package.id = row->id;
+        result.name = copy_text(row->name);
+        result.container = copy_text(row->container);
+        result.export_count = row->exports;
+        result.import_count = row->imports;
+        if (row->index >= 0) {
+            auto& selected = result.selected.emplace();
+            selected.identity = {copy_text(row->object), copy_text(row->type), result.container,
+                                 row->index};
+            selected.property_count = row->properties;
+            if (row->target_index >= 0)
+                selected.reference =
+                    Reference{copy_text(row->field),
+                              {copy_text(row->target), copy_text(row->target_type),
+                               copy_text(row->target_container), row->target_index}};
+        }
+        return 0;
+    } catch (...) {
+        return -1;
+    }
+}
 } // namespace
 
 std::expected<std::unique_ptr<Session>, Error> Session::open(const Inputs& inputs) {
@@ -109,6 +140,19 @@ std::expected<Inventory, Error> Session::discover() {
     result.maps.erase(std::unique(result.maps.begin(), result.maps.end()), result.maps.end());
     result.elapsed = elapsed_;
     result.elapsed.discovery = Clock::now() - start;
+    return result;
+}
+
+std::expected<PackageInfo, Error> Session::read(std::string_view path) {
+    if (path.empty() || path.size() > INT32_MAX || path.contains('\0'))
+        return std::unexpected(Error{Stage::reading, "Invalid package or object path"});
+    PathView view{reinterpret_cast<const char8_t*>(path.data()), static_cast<int>(path.size())};
+    PackageInfo result{};
+    Buffer error{};
+    std::lock_guard guard(provider_mutex);
+    if (bridge().read(handle_, &view, sizeof(ReadResult), &result, receive_read, error.data(),
+                      error.size()))
+        return std::unexpected(Error{Stage::reading, error.data()});
     return result;
 }
 } // namespace unweave::asset
