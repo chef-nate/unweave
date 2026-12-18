@@ -29,8 +29,10 @@ Elements pipeline(View d) {
         auto title =
             selectable(labels_for(page).title, d.state.focused(Pane::table) && i == d.state.stage);
         stages_list.push_back(
-            hbox({cell(title, name), cell(result_label(stage.result), result),
-                  cell(label(seconds(stage.elapsed)), 7, true), text("  "),
+            hbox({cell(title, name), cell(result_label(stage.result, l.narrow), result),
+                  cell(label(stage.result == Result::unavailable ? "—" : seconds(stage.elapsed)), 7,
+                       true),
+                  text("  "),
                   bar(width, longest ? stage.elapsed / longest : 0, series[i % series.size()])}));
     }
     rows.push_back(vbox(std::move(stages_list)) | reflect(d.hit.summary_rows));
@@ -99,12 +101,20 @@ Element summary(View d) {
             --remaining;
         }
     };
-    if (d.state.page == Page::overview) {
+    Elements counts;
+    for (auto& [key, value] : report.counts)
+        counts.push_back(metric(key, value));
+    if (stage.result == Result::unavailable) {
+        block(Pane::results, labels_for(d.state.page).title, {label("Unavailable", disabled)}, 5);
+    } else if (d.state.page == Page::overview) {
         block(Pane::table, "Pipeline", pipeline(d), l.roomy ? 10 : 7);
-        block(Pane::results, "Coverage",
-              coverage(l, {report.meshes, report.textures, report.shaders, report.bindings,
-                           report.surfaces}),
-              l.roomy ? 11 : 8);
+        if (!counts.empty())
+            block(Pane::results, "Extraction", std::move(counts), 8);
+        else
+            block(Pane::results, "Coverage",
+                  coverage(l, {report.meshes, report.textures, report.shaders, report.bindings,
+                               report.surfaces}),
+                  l.roomy ? 11 : 8);
     } else {
         auto timing = timeline(l, stage, d.state.page == Page::shaders ? secondary : warning);
         int height =
@@ -125,8 +135,12 @@ Element summary(View d) {
                 block(Pane::extraction, "Extraction summary", std::move(lines), l.roomy ? 4 : 3,
                       info);
             }
-            block(Pane::results, "Extraction results",
-                  coverage(l, {report.meshes, report.textures, report.archives}), l.roomy ? 8 : 6);
+            if (!counts.empty())
+                block(Pane::results, "Extraction results", std::move(counts), 7);
+            else
+                block(Pane::results, "Extraction results",
+                      coverage(l, {report.meshes, report.textures, report.archives}),
+                      l.roomy ? 8 : 6);
         } else if (d.state.page == Page::shaders) {
             int h = l.roomy ? 15 : l.small ? 10 : 11;
             block(Pane::table, "Shader analysis results", shader_results(d), h);

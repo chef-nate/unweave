@@ -24,7 +24,7 @@ Use the same preset name for all three commands.
 Each build has its own `build/<preset>/` directory and compilation database.
 Pass `-DBUILD_TESTING=OFF` at configure time to omit tests. Use `-DUNWEAVE_BUILD_ASSET=OFF` to omit the asset library, CLI and .NET requirement. Windows and macOS builds remain unverified.
 
-## Dashboard preview
+## Dashboard
 
 On a fresh configure, the dashboard defaults to the same setting as
 `UNWEAVE_BUILD_ASSET`. Use `-DUNWEAVE_BUILD_DASHBOARD=OFF` for headless builds.
@@ -41,23 +41,23 @@ ctest --preset clang-debug -R dashboard_controls
 build/clang-debug/apps/dashboard/unweave-dashboard
 ```
 
-For a preview without .NET or game data, append
-`-DUNWEAVE_BUILD_ASSET=OFF -DUNWEAVE_BUILD_DASHBOARD=ON` to the configure
-command. CMake caches these options. Configure again with
-`-DUNWEAVE_BUILD_ASSET=ON` to restore the asset targets.
+Use a UTF-8 terminal of at least 80 columns by 24 rows. Configure the
+[local inputs](#local-discovery) before launching. Both executables accept
+the environment or positional paths and an optional leading
+`--map /Game/Maps/Ascent/Ascent` to run a world directly with all serialized streams.
+A physical game map path from discovery also works.
 
-Use a UTF-8 terminal with true colour for the Slate palette. The minimum
-is 80 columns by 24 rows. Below that size the preview waits for a resize.
+Without a map both applications discover packages. In the dashboard press
+**m** after discovery, type part of a path, select with ↑ ↓ and press Enter
+to run. **r** repeats the last request, **x** cancels and **q** quits.
+Cancellation waits for the current provider operation. The dashboard keeps
+the map list and report between runs. Each run reopens the cook.
+Shader, material and packaging views are unavailable.
 
-**All pages show deterministic sample data.** The dashboard opens no
-asset session and writes no files. The initial shader view shows 28 of 97
-illustrative issues. Clear the filters to see the other causes.
-
-Click a view, component, rule, sortable column header or footer shortcut
+Click a view, component or footer shortcut
 to use it directly. Every panel accepts click focus, including
 read-only summaries and timelines. A blue outline and title marker show
 focus. Hovering gently lightens a panel’s border without moving focus.
-After clicking a Shader view tab, press Right or Enter to focus its content.
 The wheel acts on the list under the pointer. Click outside a dialog to cancel it. The bottom-right
 `? Keys` opens the shortcut guide.
 
@@ -72,15 +72,7 @@ the timeline.
 | Navigation | `1` to `5`, `v`, ↑ ↓ | Open Overview, Assets, Shaders, Materials or Package. Focus Views with `v` and change pages with the arrows. |
 | Focus | ← →, Ctrl+↑, Ctrl+↓ | Move between columns or between panes in the same column. Use Tab and Shift+Tab to cycle interactive panes. |
 | Selection | ↑ ↓, Enter | Select within the focused list and activate the selection. On Overview, focus Pipeline to open a stage. On Assets, select a component to narrow its events. |
-| Summaries | Enter, `/`, `c` | From Views, Enter focuses Pipeline on Overview, Components on Assets or opens Issues on Shaders. Filter diagnostics with `/` and clear with `c`. |
-| Shader summary and issues | `s`, Shift+S | Cycle sort column or reverse direction. The summary sorts causes by name or record count. Press Enter on a cause to review a draft filter without discarding other rules. |
-| Issues | `i`, ↑ ↓, PgUp, PgDn, Home, End | Open the table from any page and move through the results. Click a column header again to reverse the sort. |
-| Inspector | Enter, `d`, Esc | Toggle details from the table or click a row to inspect it. Esc closes details, then returns to the shader summary. |
-| Filters | `f`, ↑ ↓, Enter, `+`, Delete | Focus and select a rule, edit it, add a rule or remove the selected rule. |
-| Matching | `m`, `/`, `c` | Switch All/Any, search within matching records or clear rules and search together. |
-| Rule editor | Tab, ← →, ↑ ↓, Space | Move between field, operator and values. Change field or operator with ← →. Choose categorical values with ↑ ↓ and toggle with Space. Type numbers or text directly in the value field. |
-| Editing | Enter, Esc | Apply or cancel the draft. |
-| Export preview | `e`, ← →, Esc | Review the matching count and sort order, switch CSV/JSON or dismiss. Writing requires live diagnostics. |
+| Summaries | Enter, `/`, `c` | From Views, Enter focuses Pipeline on Overview, Components on Assets. Filter diagnostics with `/` and clear with `c`. |
 | Help and exit | `?`, `q`, Ctrl+C | Open help, quit while browsing or exit from any mode. |
 
 ## Managed build
@@ -113,7 +105,7 @@ ctest --preset clang-release
 
 An optional fifth argument supplies a local zlib-ng library. Set `UNWEAVE_ZLIB`
 for the same option in CTest. Keep codec paths stable across sessions in one
-process. The CLI uses positional paths. The test reads the environment and
+process. Positional paths override the environment as a group. The test reads the environment and
 skips the snapshot check when `UNWEAVE_CONTAINERS` is unset.
 
 The `valorant_13_11` test expects the complete 13.11.00.6022148 snapshot.

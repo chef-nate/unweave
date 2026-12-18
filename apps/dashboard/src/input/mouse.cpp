@@ -52,6 +52,18 @@ bool Dashboard::mouse(Event e) {
             }
         }
     }
+    if (state.mode == Mode::maps) {
+        if (!over(hit.dialog))
+            return editor(Event::Escape);
+        if (wheel)
+            return editor(wheel > 0 ? Event::ArrowDown : Event::ArrowUp);
+        for (int i = 0; i < int(hit.choices.size()); ++i)
+            if (over(hit.choices[i])) {
+                state.choice = std::max(0, state.choice - 4) + i;
+                return editor(Event::Return);
+            }
+        return true;
+    }
     if (state.mode == Mode::rule || state.mode == Mode::export_view || state.mode == Mode::help) {
         if (!over(hit.dialog)) {
             if (!wheel)

@@ -12,9 +12,16 @@ State::State(Report data, Explorer list) : report(std::move(data)), issues(std::
     causes.assign(counts.begin(), counts.end());
     std::ranges::stable_sort(causes, std::greater{}, &std::pair<std::string, int>::second);
 }
+void State::match_maps() {
+    matches.clear();
+    choice = 0;
+    for (int i = 0; i < int(maps.size()); ++i)
+        if (contains_text(maps[i], query))
+            matches.push_back(i);
+}
 void State::show(Page index, bool list) {
     page = index;
-    browsing = list && page == Page::shaders;
+    browsing = list && page == Page::shaders && report[page].result != Result::unavailable;
     pane = browsing ? Pane::table : Pane::views;
     log_search.clear();
     filter_events();

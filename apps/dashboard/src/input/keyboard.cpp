@@ -10,6 +10,19 @@ bool Dashboard::handle(Event e) {
     state.hovered.reset();
     if (state.mode != Mode::browse)
         return editor(e);
+    if (e == Event::Character("x"))
+        state.cancel = state.running();
+    if (!state.running()) {
+        if (e == Event::Character("r"))
+            state.start = true;
+        if (e == Event::Character("m") && !state.maps.empty()) {
+            state.mode = Mode::maps;
+            state.query.clear();
+            state.match_maps();
+            edit(state.query);
+            return true;
+        }
+    }
     auto& x = state.issues;
     if (e == Event::Character("?"))
         state.mode = Mode::help;

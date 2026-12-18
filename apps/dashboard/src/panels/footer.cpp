@@ -11,7 +11,7 @@ Element footer(View d) {
         keys.push_back(d.hit.link(hbox({label(k, primary, true), label(" " + action, muted)}), e));
         keys.push_back(text("  "));
     };
-    if (d.state.mode == Mode::search || d.state.mode == Mode::rule) {
+    if (d.state.mode == Mode::search || d.state.mode == Mode::maps || d.state.mode == Mode::rule) {
         if (d.state.mode == Mode::rule) {
             key("Tab", "Next", Event::Tab);
             if (d.state.editor.control < Control::value)
@@ -19,13 +19,22 @@ Element footer(View d) {
             else if (d.state.editor.draft.categorical())
                 key("Space", "Toggle", Event::Character(" "));
         }
-        if (d.state.mode == Mode::search || d.state.editor.draft.valid())
+        if (d.state.mode == Mode::search || d.state.mode == Mode::maps ||
+            d.state.editor.draft.valid())
             key("Enter", "Apply", Event::Return);
         key("Esc", "Cancel", Event::Escape);
     } else if (d.state.mode != Mode::browse)
         key("Esc", "Close", Event::Escape);
     else {
-        key("Tab", "Pane", Event::Tab);
+        if (d.state.running())
+            key("x", "Cancel", Event::Character("x"));
+        else {
+            if (!d.state.maps.empty())
+                key("m", "Maps", Event::Character("m"));
+            key("r", "Run", Event::Character("r"));
+        }
+        if (!d.layout.narrow)
+            key("Tab", "Pane", Event::Tab);
         keys.push_back(d.hit.link(label("←", primary), Event::ArrowLeft));
         key("→", "Focus", Event::ArrowRight);
         if (!pointer_only(d.state.pane)) {
@@ -66,7 +75,7 @@ Element footer(View d) {
     auto result = d.state.report[Page::overview].result;
     auto status = d.layout.narrow
                       ? hbox({result_label(result), label("  ", result_color(result))})
-                      : label("Sample run: " + result_text(result) + "   ", result_color(result));
+                      : label("Run: " + result_text(result) + "   ", result_color(result));
     return ends(hbox(std::move(keys)), hbox({status, right}));
 }
 } // namespace dashboard

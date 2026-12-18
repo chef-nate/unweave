@@ -22,6 +22,20 @@ bool Dashboard::editor(Event e) {
         state.mode = Mode::browse;
         return true;
     }
+    if (state.mode == Mode::maps) {
+        if (e == Event::Return) {
+            if (!state.matches.empty()) {
+                state.selected_map = state.maps[state.matches[state.choice]];
+                state.start = true;
+                state.mode = Mode::browse;
+            }
+        } else if (e == Event::ArrowDown || e == Event::ArrowUp)
+            state.choice = std::clamp(state.choice + (e == Event::ArrowDown ? 1 : -1), 0,
+                                      std::max(0, int(state.matches.size()) - 1));
+        else if (input->OnEvent(e))
+            state.match_maps();
+        return true;
+    }
     if (state.mode == Mode::help) {
         if (e == Event::Character("?") || e == Event::Return || e == Event::Character("q"))
             state.mode = Mode::browse;

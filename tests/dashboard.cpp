@@ -1,5 +1,5 @@
+#include "sample.hpp"
 #include <dashboard/dashboard.hpp>
-#include <dashboard/sample.hpp>
 #include <ftxui/dom/node.hpp>
 #include <ftxui/screen/screen.hpp>
 #include <iostream>
@@ -167,6 +167,16 @@ void check_report() {
 int main() try {
     check_report();
     check_navigation();
+    Dashboard live({{}, {}});
+    live.layout = {100, 30};
+    live.state.maps = {"Ascent/Ascent.umap", "Summit/Summit.umap"};
+    live.handle(Event::Character("m"));
+    live.handle(Event::Character("s"));
+    live.handle(Event::Character("u"));
+    live.handle(Event::Character("m"));
+    live.handle(Event::Return);
+    check(live.state.start && live.state.selected_map == "Summit/Summit.umap",
+          "select map by substring");
     Dashboard app({sample::report(), sample::issues()});
     auto& x = app.state.issues;
     auto key = [&](char c) { app.handle(Event::Character(c)); };

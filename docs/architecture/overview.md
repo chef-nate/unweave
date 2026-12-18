@@ -93,9 +93,9 @@ Measure a focused object, one representative sublevel and a full map in Release.
 
 ## Terminal dashboard and diagnostics
 
-The [milestone 1 preview](../development/setup.md#dashboard-preview) lives in `apps/dashboard`. The executable and its tests link the same application target, `unweave_dashboard`. Only the dashboard uses [FTXUI](https://github.com/ArthurSonzogni/FTXUI). The extraction CLI and production libraries remain independent.
+The [dashboard](../development/setup.md#dashboard) lives in `apps/dashboard`. The executable and its tests link the same application target, `unweave_dashboard`. Only the dashboard uses [FTXUI](https://github.com/ArthurSonzogni/FTXUI). The extraction CLI and production libraries remain independent.
 
-Application headers live under `include/dashboard/` and implementations under `src/`. The main thread owns the terminal and constructs the preview with deterministic fixtures from `src/sample.cpp`. It opens no asset session.
+Application headers live under `include/dashboard/` and implementations under `src/`. The main thread owns the terminal and polls a small snapshot every 100 ms during a run. Only tests use the fixtures in `tests/sample.cpp`.
 
 | Responsibility | Where to change it |
 | --- | --- |
@@ -107,7 +107,7 @@ Application headers live under `include/dashboard/` and implementations under `s
 
 To add a read-only panel, compose existing widgets into rows, pass them to `style::panel` and place the result in the relevant page. For a focusable panel, use `View::panel` with a `Pane` identifier so focus styling and mouse geometry stay together. Include a new focus destination in the navigation order and handle its selection and activation in `src/input/`. Use `Targets::link` for actions that already have keyboard shortcuts. Keep one-off formatting local to the panel. Extract a widget when multiple panels need the same presentation or behaviour.
 
-For live integration, one application worker will call the same synchronous run function used for non-interactive operation. The worker processes the requested scope and stops after extraction, analysis, resolution or packaging. A full run means through packaging. Until that exists, show the furthest available stage explicitly. Reject unavailable requested endpoints rather than claiming full success.
+One application worker calls the synchronous `unweave::run` in `apps/run` shared with the extraction CLI. Each request opens its own session. Stop requests take effect between provider operations and levels. The worker processes the requested scope and stops after extraction, analysis, resolution or packaging. A full run means through packaging. Until that exists, show the furthest available stage explicitly. Reject unavailable requested endpoints rather than claiming full success.
 
 Each component returns its own useful counts and item diagnostics. An optional lightweight callback publishes batched progress using the same counters. Workers reduce local counts before publishing. The application stores a small snapshot, refreshes the display a few times a second and posts a final update on stage completion. No core code renders text, waits for a UI or reads a report. Closing the dashboard requests cooperative cancellation at safe batch boundaries, joins the worker and then releases the session.
 

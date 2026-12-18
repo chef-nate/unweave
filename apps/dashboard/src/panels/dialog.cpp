@@ -35,11 +35,26 @@ Element dialog(View d) {
     Elements lines{blank()};
     std::string title;
     int height = 15;
-    if (d.state.mode == Mode::help) {
+    if (d.state.mode == Mode::maps) {
+        title = "Select map";
+        lines = {hbox({label("Find  ", muted), d.input->Render() | flex}), blank()};
+        int first = std::max(0, d.state.choice - 4);
+        int count = std::min(8, int(d.state.matches.size()) - first);
+        d.hit.choices.resize(count);
+        for (int i = 0; i < count; ++i) {
+            auto& path = d.state.maps[d.state.matches[first + i]];
+            lines.push_back(selectable(clipped(path, 60), first + i == d.state.choice) |
+                            reflect(d.hit.choices[i]));
+        }
+        lines.push_back(filler());
+        lines.push_back(label(std::format("{} matches    ↑ ↓ Select    Enter Run    Esc Close",
+                                          d.state.matches.size()),
+                              info));
+    } else if (d.state.mode == Mode::help) {
         title = "Keyboard shortcuts";
         height = 22;
         lines = {shortcuts(), separatorLight() | color(outline),
-                 ends(label("Click a column header to sort", muted),
+                 ends(label("m Maps   r Run   x Cancel", muted),
                       d.hit.link(label("Esc Close", primary, true), Event::Escape))};
     } else if (d.state.mode == Mode::export_view) {
         title = "Export filtered view";
@@ -59,7 +74,7 @@ Element dialog(View d) {
         lines.push_back(
             label(d.state.json ? "  ./shader-issues.json" : "  ./shader-issues.csv", muted));
         lines.push_back(blank());
-        lines.push_back(ends(label("Export disabled for sample data", warning),
+        lines.push_back(ends(label("Export unavailable", warning),
                              d.hit.link(label("Esc Cancel", muted), Event::Escape)));
     } else {
         title = d.state.editor.adding ? "Add filter rule" : "Edit filter rule";

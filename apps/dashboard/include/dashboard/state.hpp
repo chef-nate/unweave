@@ -24,7 +24,7 @@ inline bool pointer_only(Pane pane) {
     return pane == Pane::stats || pane == Pane::extra || pane == Pane::timing ||
            pane == Pane::extraction || pane == Pane::results;
 }
-enum class Mode { browse, search, rule, help, export_view };
+enum class Mode { browse, search, rule, help, export_view, maps };
 enum class Control { field, op, value, count };
 struct RuleEditor {
     Rule draft;
@@ -36,6 +36,13 @@ struct RuleEditor {
 struct State {
     State(Report report, Explorer issues);
     Report report;
+    std::vector<std::string> maps;
+    std::vector<int> matches;
+    int choice = 0;
+    bool start = false, cancel = false;
+    std::string selected_map;
+    void match_maps();
+    bool running() const { return report[Page::overview].result == Result::running; }
     Explorer issues;
     std::vector<std::pair<std::string, int>> causes;
     Page page = Page::overview;
@@ -54,8 +61,14 @@ struct State {
     void filter_events();
     void sort_table(Field field);
     void sort_causes(bool counts);
-    bool has_submenu() const { return page == Page::assets || page == Page::shaders; }
-    bool has_table() const { return page == Page::overview || page == Page::shaders; }
+    bool has_submenu() const {
+        return page == Page::assets ||
+               (page == Page::shaders && report[page].result != Result::unavailable);
+    }
+    bool has_table() const {
+        return page == Page::overview ||
+               (page == Page::shaders && report[page].result != Result::unavailable);
+    }
     void focus_content();
     bool focused(Pane p) const {
         return pane == p && (mode == Mode::browse || mode == Mode::search);

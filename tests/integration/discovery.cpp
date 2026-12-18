@@ -8,7 +8,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
-#include <unweave/asset.hpp>
+#include <unweave/run.hpp>
 
 using namespace unweave::asset;
 
@@ -500,6 +500,29 @@ int main(int argc, char** argv) try {
                   setting("UNWEAVE_MAPPINGS"), setting("UNWEAVE_OODLE"), setting("UNWEAVE_ZLIB")};
     if (inputs.containers.empty())
         return 77;
+    if (std::string_view(argv[1]) == "run") {
+        unweave::Request request{
+            inputs, unweave::world_path("ShooterGame/Content/Maps/Ascent/Ascent.umap")};
+        std::stop_source stop;
+        auto interrupted = unweave::run(request, stop.get_token(), [&](auto& p) {
+            if (p.levels == 2)
+                stop.request_stop();
+        });
+        if (interrupted.progress.status != unweave::Status::cancelled || interrupted.error ||
+            interrupted.progress.levels != 2)
+            return 1;
+        auto result = unweave::run(request);
+        auto& p = result.progress;
+        if (result.error || p.levels != 44 || p.actors != 7099 || p.components != 9621 ||
+            p.traversal <= 0 || p.opening <= 0)
+            return 1;
+        request.world = "/Game/Missing.Missing";
+        auto failure = unweave::run(request);
+        return failure.progress.status == unweave::Status::failed &&
+                       failure.error->message.contains(request.world)
+                   ? 0
+                   : 1;
+    }
     if (std::string_view(argv[1]) == "scene")
         return check_scene(inputs) ? 0 : 1;
     if (std::string_view(argv[1]) == "cohort")

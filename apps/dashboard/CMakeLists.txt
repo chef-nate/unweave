@@ -20,7 +20,6 @@ add_library(unweave_dashboard STATIC
     src/panels/issues.cpp
     src/panels/sidebar.cpp
     src/panels/summary.cpp
-    src/sample.cpp
     src/state.cpp
     src/view.cpp
     src/widgets/charts.cpp
@@ -32,4 +31,4 @@ if(MSVC)
 endif()
 
 add_executable(unweave-dashboard src/main.cpp)
-target_link_libraries(unweave-dashboard PRIVATE unweave_dashboard)
+target_link_libraries(unweave-dashboard PRIVATE unweave_dashboard unweave_run)

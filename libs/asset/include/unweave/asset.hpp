@@ -5,8 +5,10 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -133,7 +135,9 @@ class Session {
     std::expected<PackageInfo, Error> read(std::string_view path);
 
     // Select a virtual world export. Referenced streams do not imply runtime visibility.
-    std::expected<Scene, Error> read_scene(std::string_view world, Scope scope = Scope::persistent);
+    std::expected<Scene, Error> read_scene(std::string_view world, Scope scope = Scope::persistent,
+                                           std::stop_token stop = {},
+                                           const std::function<void(const Level&)>& progress = {});
 
   private:
     Session() = default;

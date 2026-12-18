@@ -52,11 +52,11 @@ Element sidebar(View d) {
                       metric("Warnings", grouped(report.warnings), warning),
                       metric("Errors", grouped(report.errors), error_color(report.errors)),
                       result});
-        if (!full)
+        if (!full && report.counts.empty())
             stats.push_back(metric("Materials", grouped(report.bindings.missing()), warning));
         side.push_back(d.panel(Pane::stats, l.narrow ? "Run" : "Run summary", std::move(stats),
                                full ? 10 : 0, info));
-        if (full) {
+        if (full && report.counts.empty()) {
             side.push_back(blank());
             side.push_back(d.panel(
                 Pane::extra, "Unresolved",
@@ -64,6 +64,8 @@ Element sidebar(View d) {
                  d.hit.link(label("Open Materials", primary), Event::Character("4"))},
                 0, secondary));
         }
+    } else if (stage.result == Result::unavailable) {
+        side.push_back(d.panel(Pane::stats, "Stage", {result_label(stage.result)}, 0, disabled));
     } else if (d.state.page == Page::assets) {
         std::vector<Tab> parts_menu{{l.narrow ? "All" : "All components"}};
         for (const auto& phase : stage.phases)
@@ -74,12 +76,12 @@ Element sidebar(View d) {
         side.push_back(
             d.panel(Pane::sub, "Components", std::move(parts), full ? 10 : 7, secondary));
         side.push_back(blank());
-        side.push_back(
-            d.panel(Pane::stats, l.narrow ? "Scene" : "Scene summary",
-                    {metric(l.narrow ? "Levels" : "Streamed levels", grouped(report.levels)),
-                     metric("Actors", grouped(report.actors)),
-                     metric(l.narrow ? "Instances" : "Mesh instances", grouped(report.instances))},
-                    0, info));
+        side.push_back(d.panel(
+            Pane::stats, l.narrow ? "Scene" : "Scene summary",
+            {metric(l.narrow ? "Levels" : "Levels", grouped(report.levels)),
+             metric("Actors", grouped(report.actors)),
+             metric(report.counts.empty() ? "Instances" : "Components", grouped(report.instances))},
+            0, info));
     } else if (d.state.page == Page::shaders) {
         const std::array items{
             Tab{"Summary"},
@@ -120,7 +122,7 @@ Element sidebar(View d) {
                                mat ? (l.narrow ? "Materials" : "Material summary")
                                    : (l.narrow ? "Package" : "Package summary"),
                                std::move(stats), full ? 10 : 0, info));
-        if (full) {
+        if (full && report.counts.empty()) {
             side.push_back(blank());
             side.push_back(d.panel(
                 Pane::extra, "Inspect",

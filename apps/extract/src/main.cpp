@@ -1,33 +1,36 @@
-#include <iomanip>
+#include <format>
 #include <iostream>
-#include <unweave/asset.hpp>
-
-using namespace unweave::asset;
+#include <unweave/run.hpp>
 
 int main(int argc, char** argv) {
-    if (argc != 5 && argc != 6) {
-        std::cerr << "Usage: unweave-extract CONTAINERS KEY_FILE USMAP OODLE [ZLIB]\n";
+    auto request = unweave::arguments(argc, argv);
+    if (!request) {
+        std::cerr << request.error() << '\n';
         return 2;
     }
-    auto session = Session::open({argv[1], argv[2], argv[3], argv[4], argc == 6 ? argv[5] : ""});
-    if (!session) {
-        std::cerr << "Open failed: " << session.error().message << '\n';
+    auto result = unweave::run(*request);
+    auto& p = result.progress;
+    if (result.error) {
+        std::cerr << p.phase << " failed: " << result.error->message << '\n';
         return 1;
     }
-    auto result = (*session)->discover();
-    if (!result) {
-        std::cerr << "Discovery failed: " << result.error().message << '\n';
-        return 1;
+    if (request->world.empty()) {
+        for (auto& c : result.inventory.containers)
+            std::cout << c.name << " " << c.packages.size() << " packages\n";
+        for (auto& m : result.inventory.maps)
+            std::cout << m << '\n';
+        std::cout << std::format("{} mounted containers, {} packages, {} game map packages\n",
+                                 p.containers, p.packages, p.maps);
+        const auto& t = result.inventory.elapsed;
+        std::cout << std::format("Host {}, initialize {}, mount {}, discover {}\n", t.hosting,
+                                 t.initialization, t.mounting, t.discovery);
+    } else {
+        for (auto& l : result.scene.levels)
+            for (auto& issue : l.issues)
+                std::cerr << l.world.path << ": " << issue << '\n';
+        std::cout << std::format("{} levels, {} actors, {} components, {} warnings\n", p.levels,
+                                 p.actors, p.components, p.warnings);
     }
-    for (auto& container : result->containers)
-        std::cout << container.name << " " << container.packages.size() << " packages\n";
-    for (auto& map : result->maps)
-        std::cout << map << '\n';
-    const auto& t = result->elapsed;
-    auto ms = [](auto time) { return std::chrono::duration<double, std::milli>(time).count(); };
-    std::cout << result->containers.size() << " mounted containers, " << result->package_count
-              << " packages, " << result->maps.size() << " game map packages\n"
-              << std::fixed << std::setprecision(2) << "Host " << ms(t.hosting)
-              << " ms, initialize " << ms(t.initialization) << " ms, mount " << ms(t.mounting)
-              << " ms, discover " << ms(t.discovery) << " ms\n";
+    std::cout << std::format("Open {:.3f}s, discover {:.3f}s, levels {:.3f}s, total {:.3f}s\n",
+                             p.opening, p.discovery, p.traversal, p.elapsed);
 }

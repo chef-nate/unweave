@@ -215,12 +215,17 @@ std::expected<PackageInfo, Error> Session::read(std::string_view path) {
     return result;
 }
 
-std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope scope) {
+std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope scope,
+                                                std::stop_token stop,
+                                                const std::function<void(const Level&)>& progress) {
     Scene scene;
+    const Error cancelled{Stage::reading, "Cancelled"};
     std::vector<std::size_t> ancestry;
     std::unordered_map<std::string, std::size_t> leaves;
     auto visit = [&](auto&& self, std::string_view path,
                      Transform placement) -> std::expected<std::size_t, Error> {
+        if (stop.stop_requested())
+            return std::unexpected(cancelled);
         if (path.empty() || path.size() > INT32_MAX || path.contains('\0'))
             return std::unexpected(Error{Stage::reading, "Invalid world path"});
         PathView view{reinterpret_cast<const char8_t*>(path.data()), static_cast<int>(path.size())};
@@ -238,12 +243,16 @@ std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope sc
             return std::unexpected(Error{Stage::reading, "Streaming cycle at " + level.world.path});
         const auto index = scene.levels.size();
         scene.levels.push_back(std::move(level));
+        if (progress)
+            progress(scene.levels.back());
         if (scope == Scope::referenced) {
             if (scene.levels[index].streams.empty() && scene.levels[index].issues.empty())
                 leaves.emplace(scene.levels[index].world.path, index);
             ancestry.push_back(index);
             // Child visits may move the levels vector. Retain only indices across visits.
             for (size_t i = 0; i < scene.levels[index].streams.size(); ++i) {
+                if (stop.stop_requested())
+                    return std::unexpected(cancelled);
                 const auto& stream = scene.levels[index].streams[i];
                 // Reuse a detached leaf only at the exact same placement. Each stream
                 // still gets its own occurrence and no managed packages are retained.
@@ -252,6 +261,8 @@ std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope sc
                     scene.levels[prior->second].placement == stream.world_transform) {
                     const auto next = scene.levels.size();
                     scene.levels.push_back(scene.levels[prior->second]);
+                    if (progress)
+                        progress(scene.levels.back());
                     scene.levels[index].streams[i].level = next;
                     continue;
                 }
@@ -266,6 +277,8 @@ std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope sc
         return index;
     };
     auto root = visit(visit, world, Transform{});
+    if (stop.stop_requested())
+        return std::unexpected(cancelled);
     if (!root)
         return std::unexpected(root.error());
     return scene;
