@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <expected>
@@ -67,6 +68,51 @@ struct PackageInfo {
     std::optional<ExportInfo> selected;
 };
 
+// Unreal coordinates, centimetres, Z up. Quaternion order is XYZW.
+struct Transform {
+    std::array<float, 3> translation{};
+    std::array<float, 4> rotation{0, 0, 0, 1};
+    std::array<float, 3> scale{1, 1, 1};
+};
+
+struct Stream {
+    ObjectIdentity source;
+    int slot;
+    std::string world;
+    Transform relative, world_transform;
+    std::optional<std::size_t> level; // Index into Scene::levels when followed.
+};
+
+struct Actor {
+    ObjectIdentity identity;
+    int slot;
+    std::optional<int> root_export;
+};
+
+struct Component {
+    ObjectIdentity identity;
+    int actor_export;
+    std::optional<int> parent_export;
+    std::string socket;
+    bool absolute_location, absolute_rotation, absolute_scale;
+    // Non-spatial components have neither transform. Broken attachments lack world.
+    std::optional<Transform> relative, world;
+};
+
+struct Level {
+    ObjectIdentity world, persistent_level;
+    Transform placement;
+    std::vector<Stream> streams;
+    std::vector<Actor> actors;
+    std::vector<Component> components;
+    std::vector<std::string> issues;
+};
+
+enum class Scope { persistent, referenced };
+struct Scene {
+    std::vector<Level> levels; // Root first, one entry per loaded occurrence.
+};
+
 class Session {
   public:
     static std::expected<std::unique_ptr<Session>, Error> open(const Inputs&);
@@ -78,6 +124,9 @@ class Session {
     // Physical package filename or /Root/Package[.Export[:Child.Nested]] in UTF-8.
     // Package-only reads leave selected empty. Discovery is independent.
     std::expected<PackageInfo, Error> read(std::string_view path);
+
+    // Select a virtual world export. Referenced streams do not imply runtime visibility.
+    std::expected<Scene, Error> read_scene(std::string_view world, Scope scope = Scope::persistent);
 
   private:
     Session() = default;

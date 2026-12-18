@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <unweave/asset.hpp>
 
 namespace unweave::asset {
 struct PathView {
@@ -22,10 +23,20 @@ struct ReadResult {
 };
 using ReceiveRead = int (*)(void*, const ReadResult*);
 
+enum class SceneKind : int { world, level, stream, actor, component, issue };
+struct SceneRow {
+    Transform relative, world;
+    SceneKind kind;
+    int index, slot, link, flags;
+    int path_size, type_size, extra_size;
+};
+using ReceiveScene = int (*)(void*, const char*, int, const SceneRow*, int);
+
 struct Bridge {
     void* (*open)(const PathView*, int, std::int64_t*, char*, int);
     int (*discover)(void*, int, void*, Receive, char*, int);
     int (*read)(void*, const PathView*, int, void*, ReceiveRead, char*, int);
+    int (*level)(void*, const PathView*, const Transform*, int, void*, ReceiveScene, char*, int);
     void (*close)(void*);
 };
 const Bridge& bridge();

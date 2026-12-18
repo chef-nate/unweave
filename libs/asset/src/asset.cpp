@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <mutex>
+#include <stdexcept>
 
 #include <unweave/asset.hpp>
 
@@ -68,6 +69,62 @@ int receive_read(void* context, const ReadResult* row) noexcept {
                                copy_text(row->target_container), row->target_index}};
         }
         return 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+int receive_scene(void* context, const char* bytes, int size, const SceneRow* rows,
+                  int count) noexcept {
+    try {
+        auto& level = *static_cast<Level*>(context);
+        auto take = [&](int length) {
+            if (length < 0 || length > size)
+                throw std::runtime_error("Invalid scene row");
+            std::string result(bytes, length);
+            bytes += length;
+            size -= length;
+            return result;
+        };
+        for (int i = 0; i < count; ++i) {
+            const auto& row = rows[i];
+            auto path = take(row.path_size);
+            auto type = take(row.type_size);
+            auto extra = take(row.extra_size);
+            if (row.kind == SceneKind::issue) {
+                level.issues.push_back(std::move(path));
+                continue;
+            }
+            ObjectIdentity id{std::move(path), std::move(type),
+                              row.kind == SceneKind::world ? extra : level.world.container,
+                              row.index};
+            auto link = row.link < 0 ? std::nullopt : std::optional(row.link);
+            switch (row.kind) {
+            case SceneKind::world:
+                level.world = std::move(id);
+                break;
+            case SceneKind::level:
+                level.persistent_level = std::move(id);
+                break;
+            case SceneKind::stream:
+                level.streams.push_back(
+                    {std::move(id), row.slot, std::move(extra), row.relative, row.world, {}});
+                break;
+            case SceneKind::actor:
+                level.actors.push_back({std::move(id), row.slot, link});
+                break;
+            case SceneKind::component:
+                level.components.push_back(
+                    {std::move(id), row.slot, link, std::move(extra), bool(row.flags & 1),
+                     bool(row.flags & 2), bool(row.flags & 4),
+                     row.flags & 8 ? std::optional(row.relative) : std::nullopt,
+                     row.flags & 16 ? std::optional(row.world) : std::nullopt});
+                break;
+            default:
+                return -1;
+            }
+        }
+        return size == 0 ? 0 : -1;
     } catch (...) {
         return -1;
     }
@@ -154,5 +211,48 @@ std::expected<PackageInfo, Error> Session::read(std::string_view path) {
                       error.size()))
         return std::unexpected(Error{Stage::reading, error.data()});
     return result;
+}
+
+std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope scope) {
+    Scene scene;
+    std::vector<std::size_t> ancestry;
+    auto visit = [&](auto&& self, std::string_view path,
+                     Transform placement) -> std::expected<std::size_t, Error> {
+        if (path.empty() || path.size() > INT32_MAX || path.contains('\0'))
+            return std::unexpected(Error{Stage::reading, "Invalid world path"});
+        PathView view{reinterpret_cast<const char8_t*>(path.data()), static_cast<int>(path.size())};
+        Level level{};
+        level.placement = placement;
+        Buffer error{};
+        {
+            std::lock_guard guard(provider_mutex);
+            if (bridge().level(handle_, &view, &placement, sizeof(SceneRow), &level, receive_scene,
+                               error.data(), error.size()))
+                return std::unexpected(Error{Stage::reading, error.data()});
+        }
+        if (std::ranges::any_of(
+                ancestry, [&](auto i) { return scene.levels[i].world.path == level.world.path; }))
+            return std::unexpected(Error{Stage::reading, "Streaming cycle at " + level.world.path});
+        const auto index = scene.levels.size();
+        scene.levels.push_back(std::move(level));
+        if (scope == Scope::referenced) {
+            ancestry.push_back(index);
+            // Child visits may move the levels vector. Retain only indices across visits.
+            for (size_t i = 0; i < scene.levels[index].streams.size(); ++i) {
+                const auto& stream = scene.levels[index].streams[i];
+                auto child = self(self, stream.world, stream.world_transform);
+                if (child)
+                    scene.levels[index].streams[i].level = *child;
+                else
+                    scene.levels[index].issues.push_back(child.error().message);
+            }
+            ancestry.pop_back();
+        }
+        return index;
+    };
+    auto root = visit(visit, world, Transform{});
+    if (!root)
+        return std::unexpected(root.error());
+    return scene;
 }
 } // namespace unweave::asset
