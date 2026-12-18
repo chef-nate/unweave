@@ -25,17 +25,21 @@ bool Dashboard::mouse(Event e) {
         editor(Event::Escape);
         hit.background = 0;
     }
+    // Panel geometry and keyboard focus share the same Pane identifier.
+    bool inside = false;
+    if (state.mode == Mode::browse) {
+        for (int i = 0; i < int(Pane::count); ++i)
+            if (over(hit.panels[i])) {
+                state.pane = Pane(i);
+                inside = true;
+                break;
+            }
+    }
     // Modal controls take precedence over any links underneath them.
     if (!wheel) {
         for (int i = hit.background; i < int(hit.shortcuts.size()); ++i) {
             auto& [box, key] = hit.shortcuts[i];
             if (over(box)) {
-                if (state.mode == Mode::browse) {
-                    if (over(hit.filters))
-                        state.pane = Pane::filters;
-                    if (over(hit.table))
-                        state.pane = Pane::table;
-                }
                 return handle(key);
             }
         }
@@ -54,14 +58,14 @@ bool Dashboard::mouse(Event e) {
         }
         if (state.mode != Mode::rule)
             return true;
-        for (int i = 0; i < 2; i++)
+        for (int i = 0; i < int(hit.selectors.size()); i++)
             if (over(hit.selectors[i])) {
-                state.editor.control = i;
+                state.editor.control = Control(i);
                 return editor((wheel < 0 || over(hit.previous[i])) ? Event::ArrowLeft
                                                                    : Event::ArrowRight);
             }
         if (over(hit.value)) {
-            state.editor.control = 2;
+            state.editor.control = Control::value;
             if (!state.editor.draft.categorical())
                 input->OnEvent(e);
             else if (wheel && !state.editor.options.empty())
@@ -77,59 +81,46 @@ bool Dashboard::mouse(Event e) {
         }
         return true;
     }
-    if (over(hit.views)) {
-        state.pane = Pane::views;
-        if (wheel)
-            select_row(wheel);
-        else
-            for (int i = 0; i < int(pages.size()); i++)
-                if (over(hit.pages[i]))
-                    state.show(pages[i]);
-    } else if (over(hit.sub)) {
-        state.pane = Pane::sub;
-        if (wheel)
-            select_row(wheel);
-        else
-            for (int i = 0; i < int(hit.components.size()); i++)
-                if (over(hit.components[i])) {
-                    if (state.page == Page::assets) {
-                        state.component = i;
-                        state.filter_events();
-                    } else
-                        state.show(Page::shaders, i == 1);
-                }
-    } else if (over(hit.filters)) {
-        state.pane = Pane::filters;
-        if (wheel)
-            select_row(wheel);
-        else
-            for (auto& [box, index] : hit.rules)
-                if (over(box) && index < int(state.issues.rules.size())) {
-                    state.rule = index;
-                    activate();
-                    break;
-                }
-    } else if (over(hit.logs)) {
-        state.pane = Pane::logs;
-        if (wheel) {
+    if (!inside)
+        return true;
+    if (wheel) {
+        if (state.pane == Pane::logs)
             state.log.scroll(wheel, state.events.size(), hit.log_capacity);
-        } else if (over(hit.search))
+        else if ((state.pane == Pane::table || state.pane == Pane::inspector) && state.browsing)
+            state.issues.cursor.scroll(wheel * 3, state.issues.count(),
+                                       layout.capacity(state.issues.inspecting));
+        else
+            select_row(wheel);
+        return true;
+    }
+    if (state.pane == Pane::views) {
+        for (int i = 0; i < int(pages.size()); i++)
+            if (over(hit.pages[i]))
+                state.show(pages[i]);
+    } else if (state.pane == Pane::sub) {
+        for (int i = 0; i < int(hit.components.size()); i++)
+            if (over(hit.components[i])) {
+                if (state.page == Page::assets) {
+                    state.component = i;
+                    state.filter_events();
+                } else
+                    state.show(Page::shaders, i == 1);
+            }
+    } else if (state.pane == Pane::filters) {
+        for (auto& [box, index] : hit.rules)
+            if (over(box) && index < int(state.issues.rules.size())) {
+                state.rule = index;
+                activate();
+                break;
+            }
+    } else if (state.pane == Pane::logs) {
+        if (over(hit.search))
             return handle(Event::Character("/"));
         else if (over(hit.log_rows))
             state.log.selected =
                 state.log.first(state.events.size(), hit.log_capacity) + m.y - hit.log_rows.y_min;
-    } else if (over(hit.inspector)) {
-        state.pane = Pane::inspector;
-        if (wheel)
-            state.issues.cursor.scroll(wheel * 3, state.issues.count(), layout.capacity(true));
-    } else if (over(hit.table)) {
-        state.pane = Pane::table;
-        if (wheel && state.browsing)
-            state.issues.cursor.scroll(wheel * 3, state.issues.count(),
-                                       layout.capacity(state.issues.inspecting));
-        else if (wheel)
-            select_row(wheel);
-        else if (over(hit.search))
+    } else if (state.pane == Pane::table) {
+        if (over(hit.search))
             return handle(Event::Character("/"));
         else if (over(hit.rows)) {
             int capacity = layout.capacity(state.issues.inspecting);

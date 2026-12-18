@@ -32,17 +32,20 @@ CMake fetches the pinned FTXUI 6.1.9 archive and verifies its SHA-256 on
 first use. For an offline build, set `FETCHCONTENT_SOURCE_DIR_FTXUI` to
 the absolute path of an unpacked copy of that release.
 
-For the preview alone, configure a separate build without .NET or game data.
+To build and launch the dashboard with the normal Debug preset, run
 
 ```sh
-cmake --preset clang-debug -B build/preview -DUNWEAVE_BUILD_ASSET=OFF -DUNWEAVE_BUILD_DASHBOARD=ON
-cmake --build build/preview
-ctest --test-dir build/preview --output-on-failure
-build/preview/apps/dashboard/unweave-dashboard
+cmake --preset clang-debug
+cmake --build --preset clang-debug --target unweave-dashboard dashboard_checks
+ctest --preset clang-debug -R dashboard_controls
+build/clang-debug/apps/dashboard/unweave-dashboard
 ```
 
-With the normal Debug preset, launch
-`build/clang-debug/apps/dashboard/unweave-dashboard` instead.
+For a preview without .NET or game data, append
+`-DUNWEAVE_BUILD_ASSET=OFF -DUNWEAVE_BUILD_DASHBOARD=ON` to the configure
+command. CMake caches these options. Configure again with
+`-DUNWEAVE_BUILD_ASSET=ON` to restore the asset targets.
+
 Use a UTF-8 terminal with true colour for the Slate palette. The minimum
 is 80 columns by 24 rows. Below that size the preview waits for a resize.
 

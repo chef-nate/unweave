@@ -1,14 +1,17 @@
 #pragma once
 #include <dashboard/data.hpp>
 #include <dashboard/explorer.hpp>
+#include <utility>
 
 namespace dashboard {
-enum class Pane { views, sub, filters, table, logs, inspector };
+enum class Pane { views, sub, filters, table, logs, inspector, count };
 enum class Mode { browse, search, rule, help, export_view };
+enum class Control { field, op, value, count };
 struct RuleEditor {
     Rule draft;
     bool adding = false;
-    int control = 0, choice = 0;
+    Control control = Control::field;
+    int choice = 0;
     std::vector<std::string> options;
 };
 struct State {
@@ -31,6 +34,8 @@ struct State {
     void filter_events();
     void sort_table(Field field);
     void sort_causes(bool counts);
+    bool has_submenu() const { return page == Page::assets || page == Page::shaders; }
+    bool has_table() const { return page == Page::overview || page == Page::shaders; }
     void focus_content();
     bool focused(Pane p) const {
         return pane == p && (mode == Mode::browse || mode == Mode::search);

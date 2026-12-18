@@ -8,15 +8,22 @@ FetchContent_Declare(ftxui
 FetchContent_MakeAvailable(ftxui)
 
 add_library(unweave_dashboard STATIC
-    src/state.cpp
+    src/explorer.cpp
     src/input/editor.cpp
     src/input/keyboard.cpp
     src/input/mouse.cpp
     src/input/navigation.cpp
-    src/explorer.cpp
+    src/panels/diagnostics.cpp
+    src/panels/dialog.cpp
+    src/panels/filters.cpp
+    src/panels/footer.cpp
+    src/panels/issues.cpp
+    src/panels/sidebar.cpp
+    src/panels/summary.cpp
     src/sample.cpp
-    src/summary.cpp
+    src/state.cpp
     src/view.cpp
+    src/widgets/charts.cpp
 )
 target_include_directories(unweave_dashboard PUBLIC include)
 target_link_libraries(unweave_dashboard PUBLIC ftxui::component)

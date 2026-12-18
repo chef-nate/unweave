@@ -3,34 +3,29 @@
 namespace dashboard {
 using namespace ftxui;
 void Dashboard::navigate(Event e) {
-    bool sub = state.page == Page::assets || state.page == Page::shaders;
-    bool table = state.page == Page::overview || state.page == Page::shaders;
-    bool sidebar =
-        state.pane == Pane::views || state.pane == Pane::sub || state.pane == Pane::filters;
-    if (e == Event::ArrowLeft) {
-        if (!sidebar)
-            state.pane = state.browsing ? Pane::filters : sub ? Pane::sub : Pane::views;
-        return;
-    }
-    if (e == Event::ArrowRight) {
-        if (sidebar)
-            state.focus_content();
-        return;
-    }
-    std::array<Pane, 5> order{Pane::views};
+    std::array<Pane, int(Pane::count)> order{Pane::views};
     int n = 1;
-    if (sub)
+    if (state.has_submenu())
         order[n++] = Pane::sub;
     if (state.browsing)
         order[n++] = Pane::filters;
     int split = n;
-    if (table)
+    if (state.has_table())
         order[n++] = Pane::table;
     if (!state.browsing)
         order[n++] = Pane::logs;
     else if (state.issues.inspecting)
         order[n++] = Pane::inspector;
-    int i = std::ranges::find(order, state.pane) - order.begin();
+    auto visible = std::span(order).first(n);
+    int i = std::ranges::find(visible, state.pane) - visible.begin();
+    bool sidebar = i < split;
+    if (e == Event::ArrowLeft || e == Event::ArrowRight) {
+        if (sidebar && e == Event::ArrowRight)
+            state.pane = order[split];
+        if (!sidebar && e == Event::ArrowLeft)
+            state.pane = order[split - 1];
+        return;
+    }
     if (e == Event::Tab || e == Event::TabReverse)
         i = (i + (e == Event::Tab ? 1 : n - 1)) % n;
     else
@@ -44,6 +39,8 @@ void Dashboard::select_row(int step) {
         index = std::clamp(index + step, 0, std::max(0, count - 1));
     };
     switch (state.pane) {
+    case Pane::count:
+        break;
     case Pane::views: {
         int next = std::clamp(int(state.page) + step, 0, int(pages.size()) - 1);
         if (int(state.page) != next)
@@ -113,7 +110,7 @@ void Dashboard::activate() {
             state.rule = int(it - state.issues.rules.begin());
         edit_rule(it == state.issues.rules.end());
         set_field({Field::cause, 0, {state.causes[state.cause].first}});
-        state.editor.control = 2;
+        state.editor.control = Control::value;
         state.editor.choice =
             std::ranges::find(state.editor.options, state.causes[state.cause].first) -
             state.editor.options.begin();

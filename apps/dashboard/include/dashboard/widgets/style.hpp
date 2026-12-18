@@ -1,15 +1,11 @@
 #pragma once
+#include <dashboard/widgets/theme.hpp>
 #include <format>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/string.hpp>
 
 namespace dashboard::style {
 using namespace ftxui;
-inline Color rgb(unsigned n) { return Color::RGB(n >> 16, (n >> 8) & 255, n & 255); }
-inline const Color background = rgb(0x1c2030), fg = rgb(0xd6dbea), muted = rgb(0x8993ac),
-                   outline = rgb(0x56617a), active = rgb(0x8da8dc), blue = rgb(0x8db8f6),
-                   purple = rgb(0xbba9ed), teal = rgb(0x8bd5ca), green = rgb(0xa6d9a2),
-                   amber = rgb(0xedc486), red = rgb(0xea9a9c), track = rgb(0x353d54);
 inline std::string grouped(int n) {
     return n >= 1000 ? std::format("{},{:03}", grouped(n / 1000), n % 1000) : std::to_string(n);
 }
@@ -25,7 +21,7 @@ inline Element metric(std::string name, std::string value, Color c = fg) {
 inline Element cell(Element e, int width, bool right = false) {
     return (right ? hbox({filler(), e}) : hbox({e, filler()})) | size(WIDTH, EQUAL, width);
 }
-inline Element panel(std::string name, Elements lines, int height = 0, Color accent = blue,
+inline Element panel(std::string name, Elements lines, int height = 0, Color accent = primary,
                      bool focused = false) {
     auto body = hbox({text(" "), vbox(std::move(lines)) | flex, text(" ")});
     auto title =
@@ -33,8 +29,11 @@ inline Element panel(std::string name, Elements lines, int height = 0, Color acc
     auto p = window(title, body, LIGHT) | color(focused ? active : outline);
     return height ? p | size(HEIGHT, EQUAL, height) : p | flex;
 }
+inline Element selectable(std::string name, bool selected, Color normal = fg) {
+    return label(std::move(name), selected ? selection : normal, selected);
+}
 inline Element marker(std::string name, bool selected) {
-    return label((selected ? "› " : "  ") + name, selected ? blue : fg, selected);
+    return selectable((selected ? "› " : "  ") + name, selected);
 }
 inline std::string repeat(const char* glyph, int n) {
     std::string s;

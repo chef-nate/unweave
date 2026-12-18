@@ -54,14 +54,14 @@ void check_navigation() {
     click(app.hit.components[1]);
     check(app.state.browsing && app.state.pane == Pane::table, "click issues tab");
     draw(100, 32);
-    click(app.hit.filters, Mouse::WheelDown);
+    click(app.hit.panel(Pane::filters), Mouse::WheelDown);
     check(app.state.pane == Pane::filters && app.state.rule == 1 &&
               !app.state.issues.cursor.selected,
           "wheel targets filters");
     app.handle(Event::ArrowRight);
     check(app.state.pane == Pane::table && !app.state.issues.any,
           "focus without changing match logic");
-    click(app.hit.table, Mouse::WheelDown);
+    click(app.hit.panel(Pane::table), Mouse::WheelDown);
     check(app.state.issues.cursor.first(app.state.issues.count(), 22) == 3,
           "wheel scrolls viewport");
     draw(100, 32);
@@ -69,7 +69,7 @@ void check_navigation() {
     check(app.state.issues.cursor.selected == 4 && app.state.issues.inspecting,
           "select scrolled record");
     draw(80, 24);
-    click(app.hit.inspector);
+    click(app.hit.panel(Pane::inspector));
     check(app.state.pane == Pane::inspector, "inspector takes focus");
     app.handle(Event::ArrowUpCtrl);
     check(app.state.pane == Pane::table, "return to issue rows");
@@ -88,13 +88,19 @@ void check_navigation() {
     check(app.state.mode == Mode::rule, "click to edit");
     draw(140, 44);
     click(app.hit.choices[0]);
-    check(app.state.editor.draft.values.size() == 1 && app.state.editor.control == 2,
+    check(app.state.editor.draft.values.size() == 1 && app.state.editor.control == Control::value,
           "click toggles value");
     click(app.hit.pages[0]);
     check(app.state.browsing && app.state.mode == Mode::browse &&
               app.state.issues.rules[0].values.size() == 2,
           "outside click cancels without activating background");
     draw(88, 50);
+    check(app.hit.columns[int(Field::origin)].x_max <= 0 &&
+              app.hit.columns[int(Field::context)].x_max <= 0,
+          "compact columns lose their hit targets");
+    click(app.hit.columns[int(Field::cause)]);
+    check(app.state.issues.sort == Field::cause && app.state.issues.descending,
+          "same field sorts after compact reflow");
     click(app.hit.search);
     for (char c : std::string("ac"))
         app.handle(Event::Character(c));
@@ -111,7 +117,9 @@ void check_report() {
     assets.events = {{"1", "first", false, 1}, {"2", "second", false, 1}, {"3", "third", false, 2}};
     Dashboard app({std::move(data), {}});
     app.state.show(Page::assets);
-    app.render({100, 32});
+    ftxui::Screen screen(100, 32);
+    ftxui::Render(screen, app.render({100, 32}));
+    check(screen.ToString().contains("1.25s"), "render supplied phase timing");
     app.handle(Event::Return);
     app.handle(Event::ArrowDown);
     check(app.state.events == std::vector<int>{0, 1}, "filter all events for one phase");
@@ -119,6 +127,12 @@ void check_report() {
     app.state.focus_content();
     app.handle(Event::Return);
     check(!app.state.browsing, "empty categories have no drill-down");
+
+    Explorer issues;
+    issues.records = {{.cause = "rare"}, {.cause = "common"}, {.cause = "common"}};
+    State state({}, std::move(issues));
+    check(state.causes.front().first == "common" && state.causes.front().second == 2,
+          "initial count sort is independent of input order");
 }
 
 int main() try {

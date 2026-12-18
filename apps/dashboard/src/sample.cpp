@@ -6,6 +6,7 @@ namespace dashboard::sample {
 
 Report report() {
     Report data{.scope = "Ascent  /  13.11.00",
+                .configuration = "Release",
                 .workers = 8,
                 .warnings = 12,
                 .errors = 0,
@@ -22,6 +23,8 @@ Report report() {
                 .unresolved = {{"Shader selection", 85, 309},
                                {"Resource binding", 173, 309},
                                {"Unsupported expression", 51, 309}},
+                .short_labels = {{"Ambiguous variant", "Ambig. variant"},
+                                 {"LOD request missing", "LOD missing"}},
                 .stages = {}};
     data.stages[int(Page::overview)] = {12.21,
                                         Result::partial,
@@ -113,7 +116,7 @@ Explorer issues() {
     };
     for (auto request : requests)
         add(request.kind, request.id, request.mesh, request.lod, request.uses);
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < int(std::size(examples)); k++) {
         auto left =
             examples[k].count - std::ranges::count(data.records, examples[k].cause, &Issue::cause);
         for (int i = 0; i < left; i++)

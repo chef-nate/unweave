@@ -93,7 +93,19 @@ Measure a focused object, one representative sublevel and a full map in Release.
 
 ## Terminal dashboard and diagnostics
 
-The [milestone 1 preview](../development/setup.md#dashboard-preview) lives in `apps/dashboard`. Its main thread owns [FTXUI](https://github.com/ArthurSonzogni/FTXUI). The preview reads deterministic fixtures from `sample.hpp` and `sample.cpp` and runs without an asset session. The issue explorer keeps filtered, sorted indices into the records and renders only the visible range. Opening the bottom inspector reduces the viewport while retaining the selection. Neither production libraries nor the extraction CLI link FTXUI.
+The [milestone 1 preview](../development/setup.md#dashboard-preview) lives in `apps/dashboard`. The executable and its tests link the same application target, `unweave_dashboard`. Only the dashboard uses [FTXUI](https://github.com/ArthurSonzogni/FTXUI). The extraction CLI and production libraries remain independent.
+
+Application headers live under `include/dashboard/` and implementations under `src/`. The main thread owns the terminal and constructs the preview with deterministic fixtures from `src/sample.cpp`. It opens no asset session.
+
+| Responsibility | Where to change it |
+| --- | --- |
+| Presentation data | `data.hpp` describes the report, stage timings, counts and diagnostics. `explorer.hpp` holds issue records and filter rules. Both are independent of FTXUI. |
+| Selection and filtering | `State` owns the report, explorer, active page, focus and edits. The explorer sorts and filters indices. Issues and diagnostics use the same `Cursor` to keep selection visible while scrolling or resizing. |
+| Composition | `layout.hpp` calculates dimensions. `src/view.cpp` composes the frame, sidebar, content, footer and modal. Functions in `src/panels/` read a const view of state and build FTXUI elements for the visible rows. |
+| Shared visuals | `widgets/theme.hpp` defines semantic colours. The other widget headers provide panel borders, labels, markers, metrics, status formatting, sortable headings and charts. Chart implementations live in `src/widgets/`. |
+| Interaction | `src/input/` handles navigation, keyboard shortcuts, mouse events and editing. Each render rebuilds `Targets`. FTXUI fills the boxes with final screen coordinates during layout. Clickable shortcuts route through the keyboard handler. |
+
+To add a read-only panel, compose existing widgets into rows, pass them to `style::panel` and place the result in the relevant page. For a focusable panel, use `View::panel` with a `Pane` identifier so focus styling and mouse geometry stay together. Include a new focus destination in the navigation order and handle its selection and activation in `src/input/`. Use `Targets::link` for actions that already have keyboard shortcuts. Keep one-off formatting local to the panel. Extract a widget when multiple panels need the same presentation or behaviour.
 
 For live integration, one application worker will call the same synchronous run function used for non-interactive operation. The worker processes the requested scope and stops after extraction, analysis, resolution or packaging. A full run means through packaging. Until that exists, show the furthest available stage explicitly. Reject unavailable requested endpoints rather than claiming full success.
 

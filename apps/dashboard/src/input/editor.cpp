@@ -50,7 +50,7 @@ bool Dashboard::editor(Event e) {
     int delta = (e == Event::ArrowRight || e == Event::ArrowDown || e == Event::Tab) ? 1 : -1;
     if (e == Event::Return) {
         if (!state.editor.draft.valid()) {
-            state.editor.control = 2;
+            state.editor.control = Control::value;
             return true;
         }
         if (state.editor.adding) {
@@ -61,15 +61,17 @@ bool Dashboard::editor(Event e) {
         state.issues.refresh();
         state.mode = Mode::browse;
     } else if (e == Event::Tab || e == Event::TabReverse)
-        state.editor.control = (state.editor.control + delta + 3) % 3;
+        state.editor.control = Control((int(state.editor.control) + delta + int(Control::count)) %
+                                       int(Control::count));
     else if (e == Event::ArrowUp || e == Event::ArrowDown) {
-        if (state.editor.control == 2 && state.editor.draft.categorical() &&
+        if (state.editor.control == Control::value && state.editor.draft.categorical() &&
             !state.editor.options.empty() && (state.editor.choice > 0 || delta > 0))
             state.editor.choice =
                 std::min(state.editor.choice + delta, int(state.editor.options.size()) - 1);
         else
-            state.editor.control = std::clamp(state.editor.control + delta, 0, 2);
-    } else if (state.editor.control == 2) {
+            state.editor.control =
+                Control(std::clamp(int(state.editor.control) + delta, 0, int(Control::value)));
+    } else if (state.editor.control == Control::value) {
         if (!state.editor.draft.categorical())
             input->OnEvent(e);
         else if (!state.editor.options.empty() && e == Event::Character(" ")) {
@@ -78,7 +80,7 @@ bool Dashboard::editor(Event e) {
                 state.editor.draft.values.push_back(v);
         }
     } else if (e == Event::ArrowLeft || e == Event::ArrowRight) {
-        if (state.editor.control == 0)
+        if (state.editor.control == Control::field)
             set_field({Field((int(state.editor.draft.field) + delta + field_count) % field_count)});
         else {
             int n = state.editor.draft.operators().size();
@@ -91,7 +93,7 @@ void Dashboard::edit_rule(bool add) {
     state.pane = Pane::filters;
     state.editor.adding = add;
     set_field(state.editor.adding ? Rule{} : state.issues.rules[state.rule]);
-    state.editor.control = 0;
+    state.editor.control = Control::field;
     state.mode = Mode::rule;
 }
 

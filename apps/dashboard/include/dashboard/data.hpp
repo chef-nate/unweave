@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace dashboard {
@@ -22,7 +23,7 @@ enum class Result { complete, partial };
 struct Stage {
     double elapsed = 0;
     Result result = Result::complete;
-    std::string total;
+    std::string diagnostic_summary;
     std::vector<Phase> phases;
     std::vector<Diagnostic> events;
 };
@@ -35,11 +36,12 @@ struct Coverage {
 
 // Presentation values only. Asset records and their storage stay with the caller.
 struct Report {
-    std::string scope;
+    std::string scope, configuration;
     int workers = 0, warnings = 0, errors = 0, material_warnings = 0;
     int levels = 0, actors = 0, instances = 0;
     Coverage meshes, textures, archives, shaders, bindings, surfaces;
     std::vector<Coverage> unresolved;
+    std::vector<std::pair<std::string, std::string>> short_labels;
     std::array<Stage, pages.size()> stages;
     const Stage& operator[](Page page) const { return stages[static_cast<int>(page)]; }
 };

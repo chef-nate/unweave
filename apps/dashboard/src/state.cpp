@@ -1,16 +1,21 @@
 #include <algorithm>
 #include <dashboard/state.hpp>
+#include <functional>
+#include <map>
 namespace dashboard {
 State::State(Report data, Explorer list) : report(std::move(data)), issues(std::move(list)) {
     issues.refresh();
     filter_events();
-    for (auto& cause : issues.choices(Field::cause))
-        causes.emplace_back(cause, std::ranges::count(issues.records, cause, &Issue::cause));
+    std::map<std::string, int> counts;
+    for (const auto& issue : issues.records)
+        ++counts[issue.cause];
+    causes.assign(counts.begin(), counts.end());
+    std::ranges::stable_sort(causes, std::greater{}, &std::pair<std::string, int>::second);
 }
 void State::show(Page index, bool list) {
     page = index;
-    browsing = list;
-    pane = list ? Pane::table : Pane::views;
+    browsing = list && page == Page::shaders;
+    pane = browsing ? Pane::table : Pane::views;
     log_search.clear();
     filter_events();
 }
@@ -48,8 +53,6 @@ void State::sort_causes(bool counts) {
         std::ranges::find(causes, selected, &std::pair<std::string, int>::first) - causes.begin();
 }
 
-void State::focus_content() {
-    pane = browsing || page == Page::overview || page == Page::shaders ? Pane::table : Pane::logs;
-}
+void State::focus_content() { pane = has_table() ? Pane::table : Pane::logs; }
 
 } // namespace dashboard
