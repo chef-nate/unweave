@@ -147,7 +147,8 @@ build/clang-release/apps/dashboard/unweave-dashboard
 ```
 
 The application reports partial results for LODs with section records
-but no render buffers. Ascent has 204 such LODs in this snapshot.
+but no render buffers. Ascent has 205 such LODs in this snapshot after
+including template references. All affected meshes retain LOD0.
 Use `application_run` and `ascent_meshes` in CTest for the shared pipeline,
 cancellation, paint, instancing and geometry checks.
 

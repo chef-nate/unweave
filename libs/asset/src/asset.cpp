@@ -15,6 +15,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 using Buffer = std::array<char, 2048>;
+static_assert(sizeof(InstanceCluster) == 68);
 static_assert(sizeof(Color) == 4 && sizeof(PaintedVertex) == 32 && sizeof(Matrix) == 64);
 static_assert(sizeof(Row) == 16 && sizeof(int) == 4);
 
@@ -112,6 +113,32 @@ void placement(Level& level, const SceneRow& row, std::string path, std::string 
                                          std::string(data.data(), data.size()), row.index};
         break;
     }
+    case SceneKind::sources:
+        if (row.index)
+            m.mesh_source = std::move(path);
+        if (row.slot)
+            m.overrides_source = std::move(type);
+        break;
+    case SceneKind::visibility:
+        if (row.index >= 0)
+            m.visible = row.index != 0;
+        if (row.slot >= 0)
+            m.hidden_in_game = row.slot != 0;
+        if (row.link >= 0)
+            m.render_in_main_pass = row.link != 0;
+        break;
+    case SceneKind::cull:
+        if (row.link & 1)
+            m.start_cull_distance = row.index;
+        if (row.link & 2)
+            m.end_cull_distance = row.slot;
+        break;
+    case SceneKind::built:
+        m.built_instances = row.index;
+        break;
+    case SceneKind::clusters:
+        copy_array(m.clusters, data);
+        break;
     case SceneKind::lod:
         m.lods.emplace_back().build_id = std::move(path);
         break;

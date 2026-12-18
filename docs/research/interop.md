@@ -158,8 +158,8 @@ persistent and referenced reads, closing and native checks. Work per
 occurrence scales with the export table, actor slots, component metadata,
 template depth and payloads loaded through imports. The native graph
 retains each occurrence. Within a traversal, identical placements of the
-same issue-free leaf reuse a detached copy. Other occurrences reread the
-package. No managed level cache spans calls.
+same issue-free leaf reuse a detached copy. Other occurrences repeat traversal, with weak package reuse while the
+managed reader is still live.
 
 **Actor root cost.** Deserializing two Triad training actors just to read
 `RootComponent` expanded 100,698,627 and 297,712,339 byte exports containing
@@ -189,13 +189,30 @@ An omitted instance array can inherit from a template. A present empty
 array stays empty. The source path, custom float stream, stride and
 reorder tables refer to the same owner.
 
+Resolve StaticMesh and OverrideMaterials independently along the component
+template chain. A present null mesh or empty override list terminates that
+lookup. `mesh_source` and `overrides_source` distinguish absent tags, local
+tags (empty string) and inherited tags (template path). Signed link indices
+belong to that source package. Ascent's attacker spawn dome inherits
+Sphere_NormalFlip and one override from StaticMeshComponent_30. Its
+CompassPOI_Base sphere explicitly clears both properties. The targeted
+read and static socket lookup use the same mesh lookup.
+
+Optional visibility, hidden-in-game, main pass and instance cull settings
+reflect serialized component or template tags. They cannot establish final
+runtime visibility or whether a blocking volume should be drawn. Keep the
+HISM built count and cluster tree with the original sorted and reorder
+arrays. Node instance ranges refer to render ordering. Cluster bounds and
+optional scale ranges stay in source space. No AdditionalRandomSeeds tag
+appeared on the inspected instance data owners.
+
 A zero package index denotes a null link. A nonzero index with no target
 indicates failed resolution. Keep slot order including null overrides.
 Component LOD build IDs, BGRA override colours and painted vertices are
 separate from shared geometry. Check both level and mesh component issues.
 Spline deformation is unavailable. Counts describe serialized placements,
-independent of visibility. The full Ascent selection yielded 8,968 placements
-including 6,136 source instances, with 1,097 unassigned components.
+independent of visibility. The full Ascent selection yielded 9,983 placements
+including 6,136 source instances, with 82 unassigned components.
 
 ### Conventional mesh geometry
 
@@ -256,40 +273,40 @@ triangles once each, independent of instance count.
 
 | Selection | Placements | Source instances | HISM components | Paint | Meshes | Partial meshes | Available LODs | Triangles |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Ascent | 8,968 | 6,136 | 7 | 682 | 1,226 | 204 | 1,239 | 852,455 |
-| Summit (Plummet) | 8,733 | 5,508 | 1,126 | 160 | 1,351 | 6 | 1,356 | 1,132,542 |
-| Corrode (Rook) | 8,375 | 3,356 | 945 | 1,111 | 1,198 | 21 | 1,198 | 1,212,722 |
-| Split (Bonsai) | 9,561 | 5,666 | 43 | 353 | 1,234 | 52 | 1,234 | 698,411 |
+| Ascent | 9,983 | 6,136 | 7 | 682 | 1,237 | 205 | 1,250 | 860,640 |
+| Summit (Plummet) | 10,049 | 5,508 | 1,126 | 160 | 1,375 | 6 | 1,380 | 1,153,982 |
+| Corrode (Rook) | 9,633 | 3,356 | 945 | 1,111 | 1,215 | 21 | 1,215 | 1,244,113 |
+| Split (Bonsai) | 10,998 | 5,666 | 43 | 353 | 1,256 | 54 | 1,256 | 709,163 |
 
-Both passes covered all 927 world packages in 32 selections. Every
-selection repeated its counts. Each pass returned 176,221 placements
-including 108,509 source instances and 11,418 component LOD paint buffers.
-There were 23,538 mesh reads, zero failures and 1,004 partial resources.
-The 1,007 unavailable LODs retained sections but lacked positions, tangent
-bases and main indices. The 23,644 available LODs held 36,500 sections,
-21,326,456 vertices and 16,679,553 triangles. One NPEV2 main index buffer
-proved 32-bit. Six skeletal attachment issues remained per pass.
+Both passes covered 927 world packages in 32 selections. Each returned
+197,937 placements including 108,509 source instances and 11,418 component
+LOD paint buffers. Template recovery added 21,716 placements and 347 mesh
+reads to the original 176,221 placements and 23,538 reads. The expanded
+set had zero failed reads, 1,026 partial resources and 23,991 available
+LODs containing 36,957 sections, 21,622,282 vertices and 16,951,512
+triangles. There were 21,684 inherited non-null mesh links, 15,682
+nonempty inherited override arrays and 34,057 HISM cluster nodes.
+18 components had cull settings and 20,464 had visibility or main pass tags.
+One NPEV2 main index buffer proved 32-bit. Six skeletal
+attachment issues remained per pass.
 
 A one-off check matched the serialized section count, ordered section
 fields and MaxDeviation in each affected package and inspected the next
-two UE booleans. All 1,007 had bIsLODCookedOut and bInlined set on both
-passes. UE 5.3.2 `Engine/Private/StaticMesh.cpp:757–769` skips both inline
-and external buffer serialization in this case. There were 1,001 two-LOD
-mesh reads missing LOD1 and three three-LOD reads missing LOD1 and LOD2,
-covering 217 distinct paths. Every mesh had usable LOD0. The stock reader
+two UE booleans. All 1,007 original omissions and 22 additional occurrences
+had bIsLODCookedOut and bInlined set on both passes. UE 5.3.2
+`Engine/Private/StaticMesh.cpp:757–769` skips both inline and external
+buffer serialization in this case. There were 1,023 two-LOD mesh reads
+missing LOD1 and three three-LOD reads missing LOD1 and LOD2, covering
+217 distinct affected paths. Every mesh had usable LOD0. The stock reader
 discards these flags, so production reports the observed missing buffers
 without assuming that future missing payloads were cooked out.
 
-Geometry alone took 10.01 and 9.44 s across the cohort, about 2,350 and
-2,490 mesh reads/s. Ascent took 570 and 503 ms for geometry. Its 1,226
-resource reads served 8,968 placements. A separate cold Ascent_Art_A run
-read 142 resources for 420 placements in 180 ms of mesh time.
-Reader-thread managed allocations during mesh calls totalled about
-15.2 GiB per pass, including CUE4Parse decoding. These cumulative figures
-exclude native arrays and allocations on other threads. Process peak RSS
-was 2,150 MiB. RSS after releasing the last selection was 1,210 and
-1,202 MiB respectively without forced collection. The native result owns
-the buffers and the application retains no mesh cache across runs.
+**Original performance baseline.** Geometry took 10.01 and 9.44 s,
+about 2,350 and 2,490 mesh reads/s. Reader-thread managed allocations
+during mesh calls totalled about 15.2 GiB per pass, including CUE4Parse
+decoding. These cumulative figures exclude native arrays and allocations
+on other threads. Peak RSS was 2,150 MiB. RSS after releasing the last
+selection was 1,210 and 1,202 MiB without forced collection.
 
 Three alternating fresh processes per front end read Ascent with
 `--map`. Application timings were 4.16, 4.14 and 3.97 s headless and

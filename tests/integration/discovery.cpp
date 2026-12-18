@@ -100,6 +100,11 @@ void check_reads(Session& session) {
 
     constexpr auto component = "/Game/Maps/Ascent/Ascent_Art_A.Ascent_Art_A:PersistentLevel."
                                "AScaffold_3_ConcreteWallB_5.InstancedStaticMesh";
+    auto inherited =
+        read(session, "/Game/Maps/Ascent/Ascent_Greybox.Ascent_Greybox:PersistentLevel."
+                      "SpawnDomeAttacker_VisualOnly.StaticMesh1");
+    if (!inherited.selected.value().reference.value().target.path.ends_with(".Sphere_NormalFlip"))
+        throw std::runtime_error("Missing inherited static mesh");
     const auto art = read(session, component);
     const auto& mesh = art.selected.value();
     if (mesh.identity.path != component || mesh.identity.export_index != 201 ||
@@ -274,7 +279,7 @@ bool check_scene(const Inputs& inputs) {
         throw std::runtime_error(scene.error().message);
     session->reset(); // All graph records must remain usable after close.
     std::size_t actors = 0, components = 0, attachments = 0;
-    bool instances = false;
+    bool instances = false, inherited = false, cleared = false, hierarchy = false;
     bool scaffold = false, decal = false, shared = false;
     for (const auto& level : scene->levels) {
         if (!level.issues.empty())
@@ -297,6 +302,22 @@ bool check_scene(const Inputs& inputs) {
                 throw std::runtime_error(a.identity.path);
         for (auto& m : level.meshes) {
             auto& c = level.components.at(m.component);
+            if (c.identity.path.ends_with(".SpawnDomeAttacker_VisualOnly.StaticMesh1"))
+                inherited = m.mesh_source &&
+                            m.mesh_source->ends_with("SpawnDome_C:StaticMeshComponent_30") &&
+                            m.overrides_source == m.mesh_source && m.overrides.size() == 1 &&
+                            m.mesh.target.value().path.ends_with(".Sphere_NormalFlip");
+            if (c.identity.path.ends_with(".CompassPOI_Base.Sphere"))
+                cleared = m.mesh_source.value().empty() && !m.mesh.package_index &&
+                          m.overrides_source.value().empty() && m.overrides.empty();
+            if (c.identity.path.ends_with(
+                    ".ModernTech_10_PanelSquareLarge_4.HierarchicalInstancedStaticMesh")) {
+                const auto& root = m.clusters.at(0);
+                hierarchy = m.built_instances == 4 && m.instances.size() == 4 &&
+                            m.clusters.size() == 5 && m.sorted_instances.size() == 4 &&
+                            root.first_instance == 0 && root.last_instance == 3 &&
+                            root.first_child == 1 && root.last_child == 4 && root.has_scale;
+            }
             if (!c.identity.path.ends_with(".AScaffold_3_ConcreteWallB_5.InstancedStaticMesh"))
                 continue;
             auto& first = m.instances.at(0);
@@ -333,7 +354,8 @@ bool check_scene(const Inputs& inputs) {
     std::cout << scene->levels.size() << " levels, " << actors << " actors, " << components
               << " components, " << attachments << " attachments\n";
     return scene->levels.size() == 44 && actors == 7099 && components == 9621 &&
-           attachments == 1481 && instances && scaffold && decal && shared;
+           attachments == 1481 && inherited && cleared && hierarchy && instances && scaffold &&
+           decal && shared;
 }
 
 int rss(std::string_view field = "VmRSS:") {
@@ -394,6 +416,8 @@ bool cohort(const Inputs& inputs) {
     bool ok = true;
     for (int pass = 0; pass < 2; ++pass) {
         std::unordered_set<std::string> seen;
+        size_t inherited_meshes = 0, inherited_overrides = 0, clusters = 0, culls = 0,
+               visibility = 0;
         std::cout << "mesh name placed instances hism custom paint null requested partial failed "
                      "available unavailable wide sections vertices triangles ms "
                      "allocated_MiB RSS_MiB peak_MiB\n";
@@ -420,6 +444,12 @@ bool cohort(const Inputs& inputs) {
             for (auto& l : scene->levels)
                 for (auto& m : l.meshes) {
                     placed += m.placement_count();
+                    inherited_meshes += m.mesh_source && !m.mesh_source->empty() && m.mesh.target;
+                    inherited_overrides +=
+                        m.overrides_source && !m.overrides_source->empty() && !m.overrides.empty();
+                    clusters += m.clusters.size();
+                    culls += m.start_cull_distance || m.end_cull_distance;
+                    visibility += m.visible || m.hidden_in_game || m.render_in_main_pass;
                     instances += m.instances.size();
                     hism += m.kind == MeshKind::hierarchical;
                     custom += m.custom_data.size();
@@ -581,11 +611,11 @@ bool cohort(const Inputs& inputs) {
             if (name == "NPEV2")
                 ok &= wide == 1;
             if (name == "Rook")
-                ok &= placed == 8375 && paint == 1111 && stats.requested == 1198;
+                ok &= placed == 9633 && paint == 1111 && stats.requested == 1215;
             if (name == "Bonsai")
-                ok &= placed == 9561 && paint == 353 && stats.requested == 1234;
+                ok &= placed == 10998 && paint == 353 && stats.requested == 1256;
             if (name == "Plummet")
-                ok &= placed == 8733 && hism == 1126 && stats.requested == 1351;
+                ok &= placed == 10049 && hism == 1126 && stats.requested == 1375;
             if (name == "Rook")
                 ok &= models == 6 && deep == 4 && cross == 1;
             if (name == "Bonsai")
@@ -621,6 +651,11 @@ bool cohort(const Inputs& inputs) {
         for (auto& map : maps)
             if (!seen.contains(folded(map)))
                 run(map);
+        ok &= inherited_meshes == 21684 && inherited_overrides == 15682 && clusters == 34057 &&
+              culls == 18 && visibility == 20464;
+        std::cout << "inherited meshes " << inherited_meshes << " override arrays "
+                  << inherited_overrides << " cluster nodes " << clusters << " cull settings "
+                  << culls << " visibility settings " << visibility << '\n';
         std::cout << "covered " << seen.size() << " of " << maps.size() << " RSS after release "
                   << rss() << '\n';
         ok &= maps.size() == 927 &&
@@ -710,10 +745,10 @@ int main(int argc, char** argv) try {
         auto result = unweave::run(request);
         auto& p = result.progress;
         if (result.error || p.levels != 44 || p.actors != 7099 || p.components != 9621 ||
-            p.traversal <= 0 || p.opening <= 0 || p.geometry <= 0 || p.placements != 8968 ||
-            p.instances != 6136 || p.meshes.complete != 1022 || p.meshes.partial != 204 ||
-            p.meshes.failed || p.meshes.lods != 1239 || p.meshes.vertices != 1097536 ||
-            p.meshes.triangles != 852455 || result.geometry.size() != 1226 ||
+            p.traversal <= 0 || p.opening <= 0 || p.geometry <= 0 || p.placements != 9983 ||
+            p.instances != 6136 || p.meshes.complete != 1032 || p.meshes.partial != 205 ||
+            p.meshes.failed || p.meshes.lods != 1250 || p.meshes.vertices != 1106981 ||
+            p.meshes.triangles != 860640 || result.geometry.size() != 1237 ||
             p.status != unweave::Status::partial)
             return 1;
         size_t painted = 0, overrides = 0;

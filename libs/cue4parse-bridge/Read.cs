@@ -96,7 +96,7 @@ public static unsafe partial class Bridge
                 {
                     UMaterialInstance instance => ("Parent", instance.Parent),
                     UWorld world => ("PersistentLevel", world.PersistentLevel),
-                    UStaticMeshComponent component => ("StaticMesh", component.GetStaticMesh()),
+                    UStaticMeshComponent component => ("StaticMesh", MeshIndex(component)),
                     _ => ("", null)
                 };
                 if (link is { IsNull: false })

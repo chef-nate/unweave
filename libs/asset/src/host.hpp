@@ -43,7 +43,12 @@ enum class SceneKind : int {
     lod,
     colors,
     painted,
-    mesh_issue
+    mesh_issue,
+    sources,
+    cull,
+    built,
+    clusters,
+    visibility
 };
 struct SceneRow {
     Transform relative, world;

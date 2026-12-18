@@ -31,7 +31,12 @@ public static unsafe partial class Bridge
         public FTransform Transform => new(new FQuat(Qx, Qy, Qz, Qw), new FVector(X, Y, Z), new FVector(Sx, Sy, Sz));
     }
 
-    public enum SceneKind { World, Level, Stream, Actor, Component, Issue, Mesh, MaterialOverride, Instances, Custom, Sorted, Reorder, Lod, Colors, Painted, MeshIssue }
+    public enum SceneKind
+    {
+        World, Level, Stream, Actor, Component, Issue, Mesh, MaterialOverride, Instances,
+        Custom, Sorted, Reorder, Lod, Colors, Painted, MeshIssue, Sources, Cull, Built,
+        Clusters, Visibility
+    }
     [Flags]
     public enum Channels { Location = 1, Rotation = 2, Scale = 4, Relative = 8, World = 16 }
 
@@ -111,7 +116,8 @@ public static unsafe partial class Bridge
         string path = "";
         try
         {
-            if (sizeof(FColor) != 4 || sizeof(FPaintedVertex) != 32 || rowSize != sizeof(SceneRow) || coverageSize != sizeof(Coverage))
+            if (sizeof(Cluster) != 68 || sizeof(FColor) != 4 || sizeof(FPaintedVertex) != 32 ||
+                rowSize != sizeof(SceneRow) || coverageSize != sizeof(Coverage))
                 throw new InvalidDataException("Bridge level ABI mismatch");
             path = input->ToString();
             int dot = path.LastIndexOf('.');
@@ -368,7 +374,7 @@ public static unsafe partial class Bridge
         if (parent is USkinnedMeshComponent)
             throw new InvalidDataException($"Skeletal socket or bone '{name}' requires a pose");
         if (parent is UStaticMeshComponent component &&
-            component.GetStaticMesh().ResolvedObject?.Object?.Value is UStaticMesh mesh)
+            MeshIndex(component)?.ResolvedObject?.Object?.Value is UStaticMesh mesh)
             foreach (var index in mesh.Sockets ?? [])
                 if (index.ResolvedObject?.Object?.Value is UStaticMeshSocket socket &&
                     socket.SocketName.Text.Equals(name, StringComparison.OrdinalIgnoreCase))

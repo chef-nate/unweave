@@ -127,10 +127,22 @@ struct ComponentLOD {
     std::vector<Color> override_colors;
     std::vector<PaintedVertex> painted_vertices;
 };
+using Vector3 = std::array<float, 3>;
+struct InstanceCluster {
+    Vector3 min, max;
+    int first_child, last_child, first_instance, last_instance;
+    Vector3 min_scale, max_scale;
+    int has_scale;
+};
 struct MeshComponent {
     std::size_t component; // Level::components, including the single placement transform.
     MeshKind kind;
     ObjectLink mesh;
+    // Absent tag, empty for a local tag, otherwise the owning template path.
+    std::optional<std::string> mesh_source, overrides_source;
+    std::optional<bool> visible, hidden_in_game, render_in_main_pass;
+    std::optional<int> start_cull_distance, end_cull_distance, built_instances;
+    std::vector<InstanceCluster> clusters;
     std::vector<ObjectLink> overrides;
     std::vector<ComponentLOD> lods;
     std::string instance_source;
@@ -172,7 +184,6 @@ struct MaterialSlot {
     ObjectLink material;
     std::optional<UVChannelInfo> uv_info;
 };
-using Vector3 = std::array<float, 3>;
 struct Bounds {
     Vector3 origin, extent;
     float radius;
