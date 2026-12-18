@@ -158,6 +158,111 @@ walk. Both training actors had serialized root export 6. Their packages
 still need decompression. Triad traversal fell from 9.7–11.1 s to 0.39 s,
 with end-of-map RSS falling from about 4,200 MiB to 1,046 MiB.
 
+### Full map cohort
+
+[Optional Linux check](../development/setup.md#local-discovery), Clang Release,
+13.11.00.6022148, project-local Paks. One session, two sequential passes,
+one native scene at a time. Start with the conventional root worlds, then
+read each still-uncovered package separately. Engine Entry and
+Duality_Mode_Alt4 were the two standalone checks. The 925 packages in
+`Content/Maps`, Range's LiveStory world and Engine Entry account for all
+927 mounted `.umap` files. No assumption about runtime activation is required.
+
+Both passes produced the same counts across 32 selections. Per pass there
+were 962 level occurrences, 930 stream links, 147,323 actor records, 194,294
+components and 26,641 attachments. Totals include shared and repeated levels.
+Each selection's unique count uses the full world path.
+
+- **Streams** gives total, nested and cross-container edges. All serialized
+  stream transforms were identity. No cycle or missing target was found.
+- **Links** gives attachments and maximum depth in parent edges.
+  **Flags** gives components with absolute channels and named attachments.
+  Each named attachment lacked a world transform and produced one issue.
+  There were no other issues, unsupported actor types, missing roots referenced
+  by actors, broken parent links, duplicate actor indices or null stream slots.
+- **Excluded** gives null actor slots and directly actor-owned non-component
+  exports. The latter included models, bookmarks, navigation configuration,
+  attribute sets and sequence settings. They are excluded from component
+  totals. Unlisted actor exports inspected in the audit were class defaults.
+- **ms** and **MiB** give first/second pass traversal time and process RSS
+  just after the call with the result live. These are sequential samples,
+  not incremental memory per world. Measurements include lazy imports and JIT,
+  exclude result checks and use no forced collections.
+
+| Selection | Unique/occurrences | Streams | Actors | Components | Links | Flags | Excluded | ms | MiB |
+| --- | --- | --- | ---: | ---: | --- | --- | --- | --- | --- |
+| AbilityDraft | 69/69 | 68/0/0 | 5293 | 6073 | 745/2 | 0/0 | 89/264 | 886.1/288 | 568/1082 |
+| Ascent | 44/44 | 43/0/1 | 7099 | 9621 | 1481/3 | 0/0 | 81/381 | 955.3/350 | 584/1212 |
+| Split (Bonsai) | 51/51 | 50/0/1 | 8579 | 11795 | 1853/3 | 0/0 | 151/509 | 829.8/435.6 | 608/1314 |
+| Canyon | 35/35 | 34/0/1 | 6160 | 8252 | 1114/3 | 0/0 | 52/352 | 417.5/272 | 617/1207 |
+| Duality | 45/45 | 44/0/1 | 7174 | 9560 | 1464/3 | 0/0 | 90/589 | 366.6/248.6 | 598/1238 |
+| Skirmish_A | 13/13 | 12/0/0 | 569 | 669 | 60/2 | 0/0 | 19/43 | 43/46.8 | 598/936 |
+| Skirmish_B | 13/13 | 12/0/0 | 574 | 665 | 57/2 | 0/0 | 19/38 | 47.1/32.4 | 598/936 |
+| Skirmish_C | 13/13 | 12/0/0 | 621 | 712 | 57/2 | 0/0 | 19/41 | 43.6/34.2 | 614/936 |
+| Skirmish_E | 13/13 | 12/0/0 | 589 | 665 | 60/2 | 0/0 | 17/30 | 40.5/33.5 | 610/936 |
+| Skirmish_D | 13/13 | 12/0/0 | 580 | 655 | 41/2 | 0/0 | 17/34 | 37.6/36.8 | 627/936 |
+| Foxtrot | 38/38 | 37/0/1 | 6294 | 7804 | 860/3 | 0/0 | 81/389 | 191.8/125.7 | 629/936 |
+| HURM_Alley | 20/20 | 19/0/0 | 2916 | 3624 | 578/3 | 0/0 | 22/164 | 93.3/143.1 | 629/910 |
+| HURM_Bowl | 22/22 | 21/0/0 | 3507 | 4234 | 430/3 | 0/0 | 27/134 | 78.8/64.2 | 629/910 |
+| HURM_Helix | 23/23 | 22/0/0 | 3608 | 4314 | 409/3 | 0/0 | 42/109 | 183.2/157.5 | 675/936 |
+| HURM_HighTide | 22/22 | 21/0/0 | 3718 | 4561 | 512/3 | 1/0 | 29/176 | 241.4/240.4 | 645/887 |
+| HURM_Yard | 18/18 | 17/0/0 | 2893 | 3613 | 451/3 | 0/0 | 39/100 | 53.2/50.2 | 645/891 |
+| Infinity | 41/42 | 41/1/1 | 8055 | 10253 | 1176/3 | 0/0 | 52/238 | 305.1/296.5 | 653/849 |
+| Init | 1/1 | 0/0/0 | 3 | 2 | 0/0 | 0/0 | 2/2 | 0.1/0.1 | 653/849 |
+| Jam | 40/40 | 39/0/1 | 5973 | 8665 | 1593/3 | 0/0 | 58/223 | 251/254.8 | 618/805 |
+| Juliett | 42/42 | 41/0/1 | 7399 | 9614 | 1234/3 | 6/0 | 48/256 | 155.4/146.3 | 618/773 |
+| MainMenuV2 | 1/1 | 0/0/0 | 11 | 32 | 22/4 | 0/1 | 1/2 | 48.1/46.1 | 641/773 |
+| NPEV2 | 53/66 | 65/13/0 | 11061 | 14163 | 2065/3 | 3/3 | 175/1001 | 642/619.7 | 769/764 |
+| Pitt | 41/41 | 40/0/1 | 7787 | 9488 | 907/3 | 0/0 | 70/325 | 441.4/438.5 | 734/727 |
+| Summit (Plummet) | 37/37 | 36/0/1 | 8408 | 10866 | 1507/3 | 0/0 | 39/303 | 573.1/558.6 | 787/772 |
+| Port | 37/37 | 36/0/1 | 10072 | 11921 | 1134/3 | 16/0 | 300/397 | 338.6/333.2 | 715/700 |
+| Range | 45/45 | 44/0/0 | 6349 | 8490 | 1062/4 | 0/1 | 91/651 | 382.5/460.8 | 731/729 |
+| RangeV2 | 46/46 | 45/0/1 | 5448 | 7231 | 818/4 | 0/1 | 91/526 | 294.8/277.6 | 704/699 |
+| CharacterSelectPersistentLevel | 3/3 | 2/0/0 | 104 | 115 | 12/1 | 0/0 | 7/10 | 11.2/11.2 | 704/699 |
+| Corrode (Rook) | 55/55 | 54/0/1 | 8493 | 11355 | 1710/4 | 0/0 | 148/271 | 191.4/174.1 | 709/699 |
+| Triad | 52/52 | 51/0/1 | 7976 | 15227 | 3209/3 | 0/0 | 150/452 | 387.3/364.7 | 1046/1073 |
+| Entry | 1/1 | 0/0/0 | 3 | 7 | 0/0 | 0/0 | 2/1 | 0.2/0.2 | 1046/1073 |
+| Duality_Mode_Alt4 | 1/1 | 0/0/0 | 7 | 48 | 20/2 | 0/0 | 1/1 | 3.5/3.5 | 1046/1051 |
+
+**Timing and retention.** Hosting took 36 ms, provider initialization 166 ms,
+mounting 345 ms and discovery 97 ms. A first virtual Init package read
+took 287 ms before traversal. Instrumenting `LoadVirtualPaths` separately
+showed one call per session (274–294 ms across runs). The summed traversal
+times were 8.53 s and 6.54 s. RSS was 434 MiB after warm-up and 1,046/1,051
+MiB after releasing the last scene in each pass. Peak process RSS was
+1,350 MiB. The second pass rose to 1,314 MiB at Bonsai, then fell to
+699 MiB at Rook before Triad. In a separate run, `GC.GetTotalMemory(true)`
+before the final standalone check in each pass reported 247,280,008 and
+247,280,448 bytes. This suggests stable live managed storage after warm-up.
+Two passes do not establish a long-run memory bound.
+
+**Streaming and attachments.** Infinity repeats Infinity_Lighting and
+NPEV2 repeats 13 levels through nested references. Thirteen selections
+cross to AuxiliaryZones in chunk 10, including Plummet and Rook from
+chunk 1 and Bonsai from chunk 2. RangeV2 also crosses to the LiveStory
+world in chunk 1. Rook's AmbientAudio child actor in Rook_Art_VFX reaches
+four parent edges. Plummet's medical hologram beam and Bonsai's spawn
+barrier minimap each reach three. No unsupported or unresolved links
+occurred on those three maps.
+
+**Absolute flags.** All 26 flagged components retained their specified
+channels, following UE 5.3.2 `Engine/Private/Components/SceneComponent.cpp:570–596`.
+Of these, 22 had no attachment parent. Three NPEV2 teleporter arrows use
+all absolute channels, including TeleporterAirlock at (55230, −12120, 1211.383)
+cm. Port_Mode_Alt8's SM_Port_Snowflakes_2 keeps (−5555, 1111, 111) cm
+and unit scale despite a parent at (−5555, 1111, 1611) scaled (300, 150, 30).
+Its rotation remains relative. No non-identity stream or named static
+mesh socket was available to validate against this cook.
+
+**Skeletal attachments.** The menu's Magazine_Main, two Root links and a
+Knife1 child in NPEV2, and R_Hand on each Range dummy all have skeletal
+parents. `Engine/Private/Components/SkinnedMeshComponent.cpp:2686–2730`
+uses the current bone transform for a socket or matching bone. Keep
+the relative transform, parent and original socket name. Leave world
+unset until pose information is available. The Knife1 child also depends
+on an unresolved Root. These six issues describe unsupported pose recovery,
+not missing components.
+
 ### Discovery costs and ownership
 
 - **Mounting.** Work scales with container and index metadata, mappings

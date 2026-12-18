@@ -1,9 +1,12 @@
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <unweave/asset.hpp>
 
@@ -227,6 +230,209 @@ bool check_scene(const Inputs& inputs) {
            attachments == 1481 && scaffold && decal && shared;
 }
 
+int rss() {
+    std::ifstream status("/proc/self/status");
+    std::string key;
+    while (status >> key) {
+        if (key == "VmRSS:") {
+            int kb = 0;
+            status >> kb;
+            return kb / 1024;
+        }
+        std::getline(status, key);
+    }
+    return 0;
+}
+
+std::string folded(std::string path) {
+    for (auto& c : path)
+        c = std::tolower(static_cast<unsigned char>(c));
+    return path;
+}
+
+// Optional snapshot validation. All data comes from the same public session calls.
+bool cohort(const Inputs& inputs) {
+    using Clock = std::chrono::steady_clock;
+    auto session = Session::open(inputs);
+    if (!session)
+        throw std::runtime_error(session.error().message);
+    auto inventory = (*session)->discover();
+    if (!inventory)
+        throw std::runtime_error(inventory.error().message);
+    auto elapsed = inventory->elapsed;
+    std::vector<std::string> maps;
+    for (const auto& container : inventory->containers)
+        for (const auto& package : container.packages) {
+            if (!package.path.ends_with(".umap"))
+                continue;
+            std::string map = package.path;
+            if (map.starts_with("ShooterGame/Content/"))
+                map.replace(0, std::string_view("ShooterGame/Content/").size(), "/Game/");
+            else if (map.starts_with("Engine/Content/"))
+                map.replace(0, std::string_view("Engine/Content/").size(), "/Engine/");
+            else
+                throw std::runtime_error("Unknown map mount " + map);
+            map.resize(map.size() - 5);
+            maps.push_back(map + "." + map.substr(map.rfind('/') + 1));
+        }
+    inventory->containers.clear();
+    std::ranges::sort(maps);
+    auto start = Clock::now();
+    read(**session, "/Game/Maps/Init/Init");
+    auto warm = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
+    std::cout << "host/init/mount/discover/first virtual package ms "
+              << elapsed.hosting.count() / 1000000 << " "
+              << elapsed.initialization.count() / 1000000 << " "
+              << elapsed.mounting.count() / 1000000 << " " << elapsed.discovery.count() / 1000000
+              << " " << warm.count() << " RSS MiB " << rss() << '\n';
+    bool ok = true;
+    for (int pass = 0; pass < 2; ++pass) {
+        std::unordered_set<std::string> seen;
+        std::cout << "world unique occurrences streams actors components links depth sockets "
+                     "absolute moved nested cross issues nulls other models ms RSS_MiB\n";
+        auto run = [&](const std::string& path) {
+            auto start = Clock::now();
+            auto scene = (*session)->read_scene(path, Scope::referenced);
+            auto ms = std::chrono::duration<double, std::milli>(Clock::now() - start);
+            int memory = rss();
+            if (!scene) {
+                std::cerr << scene.error().message << '\n';
+                ok = false;
+                return;
+            }
+            auto name = path.substr(path.rfind('.') + 1);
+            int nulls = 0, others = 0, models = 0, missing = 0;
+            int streams = 0, actors = 0, components = 0, links = 0, deep = 0, sockets = 0,
+                absolute = 0, moved = 0, issues = 0, cross = 0, nested = 0;
+            std::unordered_set<std::string> unique;
+            for (const auto& level : scene->levels) {
+                unique.insert(level.world.path);
+                seen.insert(folded(level.world.path));
+                const auto& stats = level.coverage;
+                nulls += stats.null_actors;
+                others += stats.non_components;
+                if (stats.actor_slots != int(level.actors.size()) + stats.null_actors ||
+                    stats.duplicate_actors || stats.null_streams ||
+                    stats.stream_slots != int(level.streams.size())) {
+                    std::cerr << "Unexpected skipped slots in " << level.world.path << '\n';
+                    ok = false;
+                }
+                for (auto& message : level.issues) {
+                    if (!message.contains("Skeletal socket or bone"))
+                        ok = false;
+                    std::cerr << message << '\n';
+                }
+                issues += level.issues.size();
+                actors += level.actors.size();
+                components += level.components.size();
+                streams += level.streams.size();
+                if (&level != &scene->levels.front())
+                    nested += level.streams.size();
+                for (auto& stream : level.streams) {
+                    if (!stream.level) {
+                        ok = false;
+                        continue;
+                    }
+                    auto& dest = scene->levels.at(*stream.level);
+                    if (folded(dest.world.path) != folded(stream.world) ||
+                        dest.placement != stream.world_transform)
+                        ok = false;
+                    cross += dest.world.container != level.world.container;
+                    moved += stream.relative != Transform{};
+                }
+                std::unordered_map<int, const Component*> by_id;
+                std::unordered_set<int> owners;
+                for (auto& a : level.actors)
+                    owners.insert(a.identity.export_index);
+                for (auto& c : level.components)
+                    by_id.emplace(c.identity.export_index, &c);
+                if (owners.size() != level.actors.size() || by_id.size() != level.components.size())
+                    ok = false;
+                for (auto& a : level.actors)
+                    if (a.root_export &&
+                        by_id.at(*a.root_export)->actor_export != a.identity.export_index)
+                        throw std::runtime_error("Wrong root owner " + a.identity.path);
+                for (auto& c : level.components) {
+                    if (c.actor_export && !owners.contains(*c.actor_export))
+                        ok = false;
+                    models += !c.actor_export;
+                    missing += c.relative.has_value() && !c.world.has_value();
+                    links += c.parent_export.has_value();
+                    sockets += !c.socket.empty();
+                    absolute += c.absolute_location || c.absolute_scale || c.absolute_rotation;
+                    if (!c.socket.empty() && c.world)
+                        ok = false;
+                    if (c.relative && c.world) {
+                        if ((c.absolute_location &&
+                             c.relative->translation != c.world->translation) ||
+                            (c.absolute_rotation && c.relative->rotation != c.world->rotation) ||
+                            (c.absolute_scale && c.relative->scale != c.world->scale))
+                            throw std::runtime_error("Absolute channel changed " + c.identity.path);
+                    }
+                    int depth = 0;
+                    auto node = &c;
+                    while (node->parent_export) {
+                        if (++depth > int(by_id.size()))
+                            throw std::runtime_error("Cycle " + c.identity.path);
+                        node = by_id.at(*node->parent_export);
+                    }
+                    deep = std::max(deep, depth);
+                }
+            }
+            ok &= issues == sockets && missing == sockets && moved == 0;
+            if (name == "Triad") {
+                int caches = 0;
+                for (const auto& level : scene->levels)
+                    for (const auto& actor : level.actors)
+                        if (actor.identity.class_name == "EngageDistanceCache_BotTrainingMatch_C") {
+                            ++caches;
+                            ok &= actor.root_export == 6;
+                        }
+                ok &= caches == 2;
+            }
+            if (name == "Rook")
+                ok &= models == 6 && deep == 4 && cross == 1;
+            if (name == "Bonsai")
+                ok &= models == 5 && cross == 1;
+            if (name == "Plummet")
+                ok &= components == 10866 && cross == 1;
+            if (name == "Infinity")
+                ok &= nested == 1 && unique.size() == 41 && scene->levels.size() == 42;
+            if (name == "NPEV2")
+                ok &= nested == 13 && unique.size() == 53 && scene->levels.size() == 66 &&
+                      sockets == 3 && absolute == 3;
+            if (name == "Range" || name == "RangeV2")
+                ok &= sockets == 1 && deep == 4;
+            if (name == "Port")
+                ok &= absolute == 16;
+            std::cout << name << " " << unique.size() << " " << scene->levels.size() << " "
+                      << streams << " " << actors << " " << components << " " << links << " "
+                      << deep << " " << sockets << " " << absolute << " " << moved << " " << nested
+                      << " " << cross << " " << issues << " " << nulls << " " << others << " "
+                      << models << " " << std::round(ms.count() * 10) / 10 << " " << memory
+                      << std::endl;
+        };
+        // Start with entry worlds, then exercise every uncovered file independently.
+        for (auto& map : maps) {
+            auto stem = map.substr(map.rfind('.') + 1);
+            auto parent = std::filesystem::path(map).parent_path().filename().string();
+            if ((folded(stem) == folded(parent) && stem != "AuxiliaryZones") ||
+                (stem.starts_with("Skirmish_") && stem.size() == 10) || stem == "Range" ||
+                stem == "RangeV2" || stem == "MainMenuV2" ||
+                stem == "CharacterSelectPersistentLevel")
+                run(map);
+        }
+        for (auto& map : maps)
+            if (!seen.contains(folded(map)))
+                run(map);
+        std::cout << "covered " << seen.size() << " of " << maps.size() << " RSS after release "
+                  << rss() << '\n';
+        ok &= maps.size() == 927 &&
+              std::ranges::all_of(maps, [&](auto& map) { return seen.contains(folded(map)); });
+    }
+    return ok;
+}
+
 bool check_cook(const Inputs& inputs) {
     auto invalid = inputs;
     invalid.mappings = __FILE__;
@@ -296,6 +502,8 @@ int main(int argc, char** argv) try {
         return 77;
     if (std::string_view(argv[1]) == "scene")
         return check_scene(inputs) ? 0 : 1;
+    if (std::string_view(argv[1]) == "cohort")
+        return cohort(inputs) ? 0 : 1;
     return check_cook(inputs) ? 0 : 1;
 } catch (const std::exception& ex) {
     std::cerr << ex.what() << '\n';

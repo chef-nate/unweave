@@ -81,6 +81,16 @@ before relying on a partial scene. The `ascent_scene` test exercises both
 scopes with the same local inputs and checks results after session close.
 See [Ascent scene traversal](../research/interop.md#ascent-scene-traversal).
 
+For the optional [full map cohort](../research/interop.md#full-map-cohort),
+use the same environment after the Release build. This command runs two
+passes in one session, prints per-world checks and timings to the terminal
+and uses Linux `/proc/self/status` for RSS. It runs separately from CTest.
+Six skeletal attachment diagnostics are expected for this snapshot.
+
+```sh
+build/clang-release/tests/asset_discovery cohort
+```
+
 The host currently loads its bridge from the configured build directory.
 Keep that directory in place when running the executable. See the
 [hosting and discovery results](../research/interop.md#linux-discovery-results).
