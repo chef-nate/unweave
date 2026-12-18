@@ -41,7 +41,7 @@ PAKs, UTOCs and UCAS files, including the global pair. The key file contains
 64 hexadecimal digits with an optional `0x` prefix. Keep it outside Git.
 
 ```sh
-export UNWEAVE_CONTAINERS=/path/to/containers
+export UNWEAVE_CONTAINERS="$PWD/local-assets/valorant/Paks"
 export UNWEAVE_KEY=/path/to/key-file
 export UNWEAVE_MAPPINGS=/path/to/matching.usmap
 export UNWEAVE_OODLE=/path/to/liboodle-data-shared.so
