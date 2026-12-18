@@ -58,10 +58,21 @@ process. The CLI uses positional paths. The test reads the environment and
 skips the snapshot check when `UNWEAVE_CONTAINERS` is unset.
 
 The `valorant_13_11` test expects the complete 13.11.00.6022148 snapshot.
-It compares two independent opens, including package IDs and origins.
+It exercises targeted reads before discovery on two independent opens,
+including BasaltB's cross-container parent and an Ascent component.
+It also compares package IDs and origins.
 Discovery reports physical package entries and unique game map paths,
 including streamed sublevels. A successful scan checks that mappings parse.
 Verifying that they match individual exports requires object reads.
+
+For targeted reads, call `Session::read` on the open C++ session. The
+following paths select progressively narrower scopes.
+
+| Input | Result |
+| --- | --- |
+| `ShooterGame/Content/Maps/Ascent/Ascent.umap` or `/Game/Maps/Ascent/Ascent` | Package metadata |
+| `/Game/Maps/Ascent/Ascent.Ascent` | World export and its persistent level reference |
+| `/Game/Maps/Ascent/Ascent.Ascent:PersistentLevel` | Level export |
 
 The host currently loads its bridge from the configured build directory.
 Keep that directory in place when running the executable. See the

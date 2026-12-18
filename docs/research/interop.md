@@ -4,11 +4,11 @@ The asset library hosts framework-dependent .NET 10 in process. See
 [local discovery](../development/setup.md#local-discovery) for inputs and commands.
 
 1. `libs/asset/src/host.cpp` uses nethost to locate hostfxr and resolves the
-   three Cdecl bridge entry points once per process using the bridge runtime
+   four Cdecl bridge entry points once per process using the bridge runtime
    configuration and `load_assembly_and_get_function_pointer`.
 2. `Session::open` passes UTF-8 path views to `libs/cue4parse-bridge/Bridge.cs`.
    A managed handle owns the provider until the native session closes.
-   Open, discovery callbacks and close are serialized. Errors carry a stage
+   Open, discovery, reads and close are serialized. Errors carry a stage
    and a message. Codec instances persist across sessions.
 3. `Session::discover` receives synchronous batches of UTF-8 paths and
    16-byte rows. A container row starts a group that can span batches.
@@ -52,14 +52,53 @@ The before and after inventories had identical SHA-256 digests over the
 ordered container names, package paths, ID presence and values, counts and
 map listings. Payloads were outside the comparison.
 
+### Targeted reads on 13.11.00.6022148
+
+`Session::read` uses the mounted provider directly. Physical filenames use
+the file index. A leading slash selects a virtual package and triggers
+`LoadVirtualPaths` once per session. Package reads return physical origin,
+ID where available, package name and table counts without selecting a default
+export. The optional suffix names the export and its complete outer chain.
+Matching is case-insensitive and preserves the cooked spelling in the result.
+
+The pinned [IoPackage reader](https://github.com/FabianFG/CUE4Parse/blob/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Assets/IoPackage.cs#L514-L649)
+returns the first leaf match from `GetExportIndex`. Instead, `Read.cs` checks
+the [relative outer path](https://github.com/FabianFG/CUE4Parse/blob/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Assets/AbstractUePackage.cs#L190-L211)
+of matching leaves and rejects ambiguity. It forces the selected lazy export
+with serialization failures enabled so a thrown reader error cannot become
+a successful partial read. This setting is process-wide. The typed
+`Parent`, `PersistentLevel` or `StaticMesh` index resolves through its original
+owner and realm. The callback copies one summary and optional target identity
+into C++. A caller can read that path separately. No package cache or managed
+object survives in the native result.
+
+| Linux integration case before discovery | Observed result (zero-based export indices) |
+| --- | --- |
+| BasaltB in chunk 1, ID `3CB6FDEF58052509` | `MaterialInstanceConstant` 0 with 9 properties. Parent resolved to `BaseEnv_Blend_MAT_V4` in chunk 0. Reading that path returned `Material` 0 with 16 properties. |
+| Ascent root map | 258 exports and 111 imports. World 257 points to `Ascent:PersistentLevel`, Level 128. |
+| Ascent_Art_A scaffold | `PersistentLevel.AScaffold_3_ConcreteWallB_5.InstancedStaticMesh` selected component 201 and resolved its StaticMesh to `AScaffold_3_ConcreteWallB` export 2. |
+
+One instrumented Release run took 30 ms for the first physical Ascent package,
+422 ms for the first virtual BasaltB read including alias setup and JIT,
+2.7 ms for a repeat, and 102 ms for the scaffold component. Three separate
+discovery-only runs took 103–106 ms for discovery with at most 426 MiB peak
+process RSS. Both opens in the cook test read objects before discovery.
+
+Selection scans the requested package's export table once and constructs
+outer paths only for matching names. Payload reads and imported package
+tables can dominate. [IoPackage.ImportedPackages](https://github.com/FabianFG/CUE4Parse/blob/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Assets/IoPackage.cs#L312-L329)
+can load all direct imports on first use. For scene traversal, keep a level
+package live during its batch and walk its existing indices. Repeating
+`read` per component would reload that package and rescan its exports.
+
 ### Discovery costs and ownership
 
 - **Mounting.** Work scales with container and index metadata, mappings
   and configuration reads. Discovery does not decompress the 31.9 GiB
   payload set. `AbstractFileProvider.LoadVirtualPaths` took 283–297 ms in
   three instrumented runs scanning files and processing plugin metadata.
-  Physical enumeration does not use aliases. Run this operation once before
-  the first virtual lookup when implementing reference resolution.
+  Physical enumeration does not use aliases. The provider runs this once on
+  the first virtual lookup in each session.
 - **Transfer.** Scan each reader's file entries once, using span lookup in
   `GameFile.UePackageExtensionsSet` to avoid caching name and extension
   strings. Encode matching paths directly into a reusable 512 KiB buffer
