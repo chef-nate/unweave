@@ -54,9 +54,11 @@ asset session and writes no files. The initial shader view shows 28 of 97
 illustrative issues. Clear the filters to see the other causes.
 
 Click a view, component, rule, sortable column header or footer shortcut
-to use it directly. Click a panel to focus it. The focused panel has a
-brighter outline and a marker in its title. The wheel acts on the list
-under the pointer. Click outside a dialog to cancel it. The bottom-right
+to use it directly. Every panel accepts click focus, including
+read-only summaries and timelines. A blue outline and title marker show
+focus. Hovering gently lightens a panel’s border without moving focus.
+After clicking a Shader view tab, press Right or Enter to focus its content.
+The wheel acts on the list under the pointer. Click outside a dialog to cancel it. The bottom-right
 `? Keys` opens the shortcut guide.
 
 The grey ticks on the extraction and material timelines mark phase ends.
@@ -68,7 +70,7 @@ the timeline.
 | Where | Keys | Action |
 | --- | --- | --- |
 | Navigation | `1` to `5`, `v`, ↑ ↓ | Open Overview, Assets, Shaders, Materials or Package. Focus Views with `v` and change pages with the arrows. |
-| Focus | ← →, Ctrl+↑, Ctrl+↓ | Move between columns or between panes in the same column. Use Tab and Shift+Tab to cycle all panes. |
+| Focus | ← →, Ctrl+↑, Ctrl+↓ | Move between columns or between panes in the same column. Use Tab and Shift+Tab to cycle interactive panes. |
 | Selection | ↑ ↓, Enter | Select within the focused list and activate the selection. On Overview, focus Pipeline to open a stage. On Assets, select a component to narrow its events. |
 | Summaries | Enter, `/`, `c` | From Views, Enter focuses Pipeline on Overview, Components on Assets or opens Issues on Shaders. Filter diagnostics with `/` and clear with `c`. |
 | Shader summary and issues | `s`, Shift+S | Cycle sort column or reverse direction. The summary sorts causes by name or record count. Press Enter on a cause to review a draft filter without discarding other rules. |

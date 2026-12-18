@@ -4,12 +4,23 @@ namespace dashboard {
 using namespace ftxui;
 bool Dashboard::mouse(Event e) {
     const auto m = e.mouse();
+    auto over = [&](const Box& box) { return box.x_max > 0 && box.Contain(m.x, m.y); };
+    auto panel_at_pointer = [&]() -> std::optional<Pane> {
+        for (int i = 0; i < int(Pane::count); ++i)
+            if (over(hit.panels[i]))
+                return Pane(i);
+        return std::nullopt;
+    };
+    if (m.motion == Mouse::Moved) {
+        state.hovered = state.mode == Mode::browse ? panel_at_pointer() : std::nullopt;
+        return true;
+    }
     if (m.motion != Mouse::Pressed)
         return true;
     int wheel = (m.button == Mouse::WheelDown) - (m.button == Mouse::WheelUp);
     if (!wheel && m.button != Mouse::Left)
         return true;
-    auto over = [&](const Box& box) { return box.x_max > 0 && box.Contain(m.x, m.y); };
+    state.hovered.reset();
     // Clicking away from an inline search cancels its draft. Modal dialogs
     // instead consume outside clicks so underlying controls never fire.
     if (state.mode == Mode::search) {
@@ -26,14 +37,11 @@ bool Dashboard::mouse(Event e) {
         hit.background = 0;
     }
     // Panel geometry and keyboard focus share the same Pane identifier.
-    bool inside = false;
-    if (state.mode == Mode::browse) {
-        for (int i = 0; i < int(Pane::count); ++i)
-            if (over(hit.panels[i])) {
-                state.pane = Pane(i);
-                inside = true;
-                break;
-            }
+    auto target = state.mode == Mode::browse ? panel_at_pointer() : std::nullopt;
+    if (target) {
+        if (wheel && pointer_only(*target))
+            return true;
+        state.pane = *target;
     }
     // Modal controls take precedence over any links underneath them.
     if (!wheel) {
@@ -81,7 +89,7 @@ bool Dashboard::mouse(Event e) {
         }
         return true;
     }
-    if (!inside)
+    if (!target)
         return true;
     if (wheel) {
         if (state.pane == Pane::logs)
@@ -103,8 +111,10 @@ bool Dashboard::mouse(Event e) {
                 if (state.page == Page::assets) {
                     state.component = i;
                     state.filter_events();
-                } else
+                } else {
                     state.show(Page::shaders, i == 1);
+                    state.pane = Pane::sub;
+                }
             }
     } else if (state.pane == Pane::filters) {
         for (auto& [box, index] : hit.rules)

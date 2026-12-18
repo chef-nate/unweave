@@ -22,11 +22,13 @@ inline Element cell(Element e, int width, bool right = false) {
     return (right ? hbox({filler(), e}) : hbox({e, filler()})) | size(WIDTH, EQUAL, width);
 }
 inline Element panel(std::string name, Elements lines, int height = 0, Color accent = primary,
-                     bool focused = false) {
+                     bool focused = false, bool hovered = false) {
     auto body = hbox({text(" "), vbox(std::move(lines)) | flex, text(" ")});
     auto title =
         hbox({text("─"), label(focused ? " › " + name + " " : " " + name + " ", accent, true)});
-    auto p = window(title, body, LIGHT) | color(focused ? active : outline);
+    auto p = window(title, body, LIGHT) | color(focused   ? active
+                                                : hovered ? hover_outline
+                                                          : outline);
     return height ? p | size(HEIGHT, EQUAL, height) : p | flex;
 }
 inline Element selectable(std::string name, bool selected, Color normal = fg) {

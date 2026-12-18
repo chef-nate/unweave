@@ -90,11 +90,9 @@ Element summary(View d) {
     const auto& stage = report[d.state.page];
     Elements blocks;
     int remaining = l.body;
-    auto block = [&](std::string name, Elements rows, int height, bool table = false,
+    auto block = [&](Pane pane, std::string name, Elements rows, int height,
                      Color accent = primary) {
-        auto widget = table ? d.panel(Pane::table, name, std::move(rows), height, accent)
-                            : panel(name, std::move(rows), height, accent);
-        blocks.push_back(widget);
+        blocks.push_back(d.panel(pane, std::move(name), std::move(rows), height, accent));
         remaining -= height;
         if (!l.small) {
             blocks.push_back(blank());
@@ -102,8 +100,8 @@ Element summary(View d) {
         }
     };
     if (d.state.page == Page::overview) {
-        block("Pipeline", pipeline(d), l.roomy ? 10 : 7, true);
-        block("Coverage",
+        block(Pane::table, "Pipeline", pipeline(d), l.roomy ? 10 : 7);
+        block(Pane::results, "Coverage",
               coverage(l, {report.meshes, report.textures, report.shaders, report.bindings,
                            report.surfaces}),
               l.roomy ? 11 : 8);
@@ -112,7 +110,7 @@ Element summary(View d) {
         int height =
             l.roomy ? (d.state.page == Page::assets || d.state.page == Page::materials ? 10 : 9)
                     : int(timing.size()) + 2;
-        block(labels_for(d.state.page).timing, std::move(timing), height);
+        block(Pane::timing, labels_for(d.state.page).timing, std::move(timing), height);
         if (d.state.page == Page::assets) {
             if (!l.small) {
                 Elements lines;
@@ -124,17 +122,18 @@ Element summary(View d) {
                         : result_label(stage.result),
                     hbox({label(stage.diagnostic_summary, warning), label(" / ", muted),
                           label(grouped(report.errors) + " errors", error_color(report.errors))})));
-                block("Extraction summary", std::move(lines), l.roomy ? 4 : 3, false, info);
+                block(Pane::extraction, "Extraction summary", std::move(lines), l.roomy ? 4 : 3,
+                      info);
             }
-            block("Extraction results",
+            block(Pane::results, "Extraction results",
                   coverage(l, {report.meshes, report.textures, report.archives}), l.roomy ? 8 : 6);
         } else if (d.state.page == Page::shaders) {
             int h = l.roomy ? 15 : l.small ? 10 : 11;
-            block("Shader analysis results", shader_results(d), h, true);
+            block(Pane::table, "Shader analysis results", shader_results(d), h);
         } else if (d.state.page == Page::materials) {
-            block("Material resolution", material_results(d), l.roomy ? 13 : 9);
+            block(Pane::results, "Material resolution", material_results(d), l.roomy ? 13 : 9);
         } else {
-            block("Packaging results", package_results(d), l.roomy ? 11 : 8);
+            block(Pane::results, "Packaging results", package_results(d), l.roomy ? 11 : 8);
         }
     }
     blocks.push_back(diagnostics(d, remaining));

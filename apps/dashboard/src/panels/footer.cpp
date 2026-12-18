@@ -28,9 +28,13 @@ Element footer(View d) {
         key("Tab", "Pane", Event::Tab);
         keys.push_back(d.hit.link(label("←", primary), Event::ArrowLeft));
         key("→", "Focus", Event::ArrowRight);
-        keys.push_back(d.hit.link(label("↑", primary), Event::ArrowUp));
-        key("↓", "Select", Event::ArrowDown);
-        if (d.state.pane == Pane::filters) {
+        if (!pointer_only(d.state.pane)) {
+            keys.push_back(d.hit.link(label("↑", primary), Event::ArrowUp));
+            key("↓", "Select", Event::ArrowDown);
+        }
+        if (pointer_only(d.state.pane))
+            key("/", "Filter", Event::Character("/"));
+        else if (d.state.pane == Pane::filters) {
             if (!d.state.issues.rules.empty()) {
                 key("Enter", "Edit", Event::Return);
                 key("Del", "Remove", Event::Delete);

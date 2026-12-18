@@ -36,9 +36,36 @@ void check_navigation() {
     click(close);
     check(app.state.mode == Mode::browse, "click dismisses help");
     draw(140, 44);
+    auto hover = [&](ftxui::Box box) {
+        Mouse mouse;
+        mouse.motion = Mouse::Moved;
+        mouse.x = box.x_min;
+        mouse.y = box.y_min;
+        app.handle(Event::Mouse("", mouse));
+    };
+    hover(app.hit.panel(Pane::results));
+    check(app.state.hovered == Pane::results && app.state.pane == Pane::views,
+          "hover preserves focus");
+    click(app.hit.panel(Pane::results));
+    app.handle(Event::Return);
+    check(app.state.pane == Pane::results && app.state.page == Page::overview,
+          "coverage takes focus without opening a stage");
+    app.handle(Event::TabReverse);
+    check(app.state.pane == Pane::table, "reverse tab from coverage returns to pipeline");
+    app.handle(Event::Tab);
+    check(app.state.pane == Pane::logs, "keyboard cycle skips informational panels");
+    click(app.hit.panel(Pane::extra));
+    check(app.state.pane == Pane::extra, "unresolved panel takes focus");
+    draw(80, 24);
+    check(app.state.pane == Pane::stats, "focus follows collapsed summary");
+    draw(140, 44);
     click(app.hit.pages[1]);
     check(app.state.page == Page::assets && app.state.pane == Pane::views, "click asset tab");
     draw(100, 32);
+    click(app.hit.panel(Pane::timing));
+    check(app.state.pane == Pane::timing, "timeline takes focus");
+    app.handle(Event::ArrowLeft);
+    check(app.state.pane == Pane::sub, "left from timeline reaches components");
     click(app.hit.components[2]);
     check(app.state.component == 2 && app.state.events.size() == 1, "component narrows events");
     app.handle(Event::ArrowDown);
@@ -52,7 +79,9 @@ void check_navigation() {
     app.handle(Event::ArrowDown);
     draw(100, 32);
     click(app.hit.components[1]);
-    check(app.state.browsing && app.state.pane == Pane::table, "click issues tab");
+    check(app.state.browsing && app.state.pane == Pane::sub, "click issues tab preserves focus");
+    app.handle(Event::ArrowRight);
+    check(app.state.pane == Pane::table, "right enters the selected shader view");
     draw(100, 32);
     click(app.hit.panel(Pane::filters), Mouse::WheelDown);
     check(app.state.pane == Pane::filters && app.state.rule == 1 &&

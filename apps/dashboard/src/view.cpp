@@ -5,11 +5,19 @@
 namespace dashboard {
 using namespace style;
 Element View::panel(Pane pane, std::string title, Elements rows, int height, Color tone) const {
-    return style::panel(std::move(title), std::move(rows), height, tone, state.focused(pane)) |
+    return style::panel(std::move(title), std::move(rows), height, tone, state.focused(pane),
+                        state.hovered == pane) |
            reflect(hit.panel(pane));
 }
 Element Dashboard::render(Layout size) {
     hit = {};
+    if (layout.width != size.width || layout.height != size.height) {
+        state.hovered.reset();
+        if (state.pane == Pane::extra && !size.roomy)
+            state.pane = Pane::stats;
+        if (state.pane == Pane::extraction && size.small)
+            state.pane = Pane::results;
+    }
     layout = size;
     View view{state, layout, hit, input};
     if (!layout.fits())

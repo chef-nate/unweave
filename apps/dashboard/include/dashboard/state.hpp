@@ -1,10 +1,29 @@
 #pragma once
 #include <dashboard/data.hpp>
 #include <dashboard/explorer.hpp>
+#include <optional>
 #include <utility>
 
 namespace dashboard {
-enum class Pane { views, sub, filters, table, logs, inspector, count };
+enum class Pane {
+    views,
+    sub,
+    filters,
+    table,
+    logs,
+    inspector,
+    stats,
+    extra,
+    timing,
+    extraction,
+    results,
+    count
+};
+// Informational panes accept pointer focus but stay out of the keyboard cycle.
+inline bool pointer_only(Pane pane) {
+    return pane == Pane::stats || pane == Pane::extra || pane == Pane::timing ||
+           pane == Pane::extraction || pane == Pane::results;
+}
 enum class Mode { browse, search, rule, help, export_view };
 enum class Control { field, op, value, count };
 struct RuleEditor {
@@ -24,6 +43,7 @@ struct State {
     int component = 0, rule = 0, stage = 0, cause = 0;
     bool by_count = true, reverse = false;
     Pane pane = Pane::views;
+    std::optional<Pane> hovered;
     Mode mode = Mode::browse;
     std::string query, log_search;
     RuleEditor editor;

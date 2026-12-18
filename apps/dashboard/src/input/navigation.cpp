@@ -9,9 +9,16 @@ void Dashboard::navigate(Event e) {
         order[n++] = Pane::sub;
     if (state.browsing)
         order[n++] = Pane::filters;
+    // Insert only the clicked informational panel at its visual position.
+    if (state.pane == Pane::stats || state.pane == Pane::extra)
+        order[n++] = state.pane;
     int split = n;
+    if (state.pane == Pane::timing)
+        order[n++] = state.pane;
     if (state.has_table())
         order[n++] = Pane::table;
+    if (state.pane == Pane::extraction || state.pane == Pane::results)
+        order[n++] = state.pane;
     if (!state.browsing)
         order[n++] = Pane::logs;
     else if (state.issues.inspecting)
@@ -39,6 +46,11 @@ void Dashboard::select_row(int step) {
         index = std::clamp(index + step, 0, std::max(0, count - 1));
     };
     switch (state.pane) {
+    case Pane::stats:
+    case Pane::extra:
+    case Pane::timing:
+    case Pane::extraction:
+    case Pane::results:
     case Pane::count:
         break;
     case Pane::views: {
@@ -79,6 +91,8 @@ void Dashboard::select_row(int step) {
 }
 
 void Dashboard::activate() {
+    if (pointer_only(state.pane))
+        return;
     if (state.pane == Pane::logs) {
         handle(Event::Character("/"));
         return;

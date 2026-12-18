@@ -7,6 +7,7 @@ bool Dashboard::handle(Event e) {
         return false;
     if (e.is_mouse())
         return mouse(e);
+    state.hovered.reset();
     if (state.mode != Mode::browse)
         return editor(e);
     auto& x = state.issues;

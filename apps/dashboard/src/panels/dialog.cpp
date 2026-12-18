@@ -5,6 +5,31 @@
 
 namespace dashboard {
 using namespace style;
+namespace {
+Element shortcuts() {
+    auto section = [](std::string name) { return label(std::move(name), info, true); };
+    auto key = [](std::string keys, std::string action) {
+        return hbox({cell(label(std::move(keys), primary, true), 14), label(std::move(action))});
+    };
+    auto navigation = vbox(
+        {section("Navigation"), key("1–5", "Switch page"), key("v", "Focus Views"),
+         key("i", "Open shader issues"), key("Tab", "Next pane"), key("Shift+Tab", "Previous pane"),
+         key("← / →", "Switch column"), key("Ctrl+↑ / ↓", "Move between panes"), blank(),
+         section("Selection"), key("↑ / ↓", "Select row"), key("PgUp / PgDn", "Scroll one page"),
+         key("Home / End", "First / last row"), key("Enter", "Open selection"),
+         key("Esc", "Go back"), blank(), key("?", "Show or hide keys"),
+         key("q", "Quit dashboard")});
+    auto actions = vbox(
+        {section("Issues and diagnostics"), key("/", "Search or filter"),
+         key("s / Shift+S", "Sort / reverse"), key("d", "Toggle inspector"),
+         key("e", "Preview export"), key("c", "Clear filters"), blank(), section("Issue filters"),
+         key("f", "Focus filters"), key("m", "Match all / any"), key("+ / a", "Add rule"),
+         key("Enter / Del", "Edit / remove rule"), blank(), section("Editing a rule"),
+         key("Tab", "Next field"), key("← → / ↑ ↓", "Change / choose"),
+         key("Space", "Toggle value"), key("Enter / Esc", "Apply / cancel")});
+    return hbox({navigation | flex, separatorLight() | color(outline), text("  "), actions | flex});
+}
+} // namespace
 Element dialog(View d) {
     auto& x = d.state.issues;
     Elements lines{blank()};
@@ -12,23 +37,10 @@ Element dialog(View d) {
     int height = 15;
     if (d.state.mode == Mode::help) {
         title = "Keyboard shortcuts";
-        height = 19;
-        lines.push_back(label("Navigation", info, true));
-        for (auto s : {"1–5 Pages   v Views   i Issues   q Quit",
-                       "← → Switch column    Ctrl+↑ ↓ Move between panes",
-                       "Tab / Shift+Tab Cycle focus    ↑ ↓ Select    Enter Open",
-                       "Home / End First / last    PgUp / PgDn Scroll", ""})
-            lines.push_back(label(s));
-        lines.push_back(label("Tables and diagnostics", info, true));
-        for (auto s : {"/ Search    s Sort column    S Reverse    d Detail",
-                       "Esc Back    e Export preview    Click a header to sort", ""})
-            lines.push_back(label(s));
-        lines.push_back(label("Filters", info, true));
-        for (auto s : {"f Focus    m All/Any    + Add    Enter Edit    Del Remove",
-                       "c Clear filters and search    Tab Next field",
-                       "← → Change    ↑ ↓ Choose    Space Toggle    Enter Apply", ""})
-            lines.push_back(label(s));
-        lines.push_back(d.hit.link(label("Esc Close", primary), Event::Escape));
+        height = 22;
+        lines = {shortcuts(), separatorLight() | color(outline),
+                 ends(label("Click a column header to sort", muted),
+                      d.hit.link(label("Esc Close", primary, true), Event::Escape))};
     } else if (d.state.mode == Mode::export_view) {
         title = "Export filtered view";
         height = 12;
@@ -89,12 +101,13 @@ Element dialog(View d) {
             hbox({d.hit.link(label("Tab Next   ", muted), Event::Tab),
                   d.hit.link(label("Esc Cancel", muted), Event::Escape)})));
     }
-    return vbox({blank(),
-                 hbox({text(" "),
-                       panel(title, std::move(lines), height, primary, true) |
-                           size(WIDTH, EQUAL, 66) | reflect(d.hit.dialog),
-                       text(" ")}),
-                 blank()}) |
-           clear_under | bgcolor(background) | center;
+    int width = d.state.mode == Mode::help ? 76 : 66;
+    auto box = hbox({text(" "),
+                     panel(title, std::move(lines), height, primary, true) |
+                         size(WIDTH, EQUAL, width) | reflect(d.hit.dialog),
+                     text(" ")});
+    if (d.layout.height >= height + 4)
+        box = vbox({blank(), box, blank()});
+    return box | clear_under | bgcolor(background) | center;
 }
 } // namespace dashboard
