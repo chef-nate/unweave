@@ -158,6 +158,28 @@ walk. Both training actors had serialized root export 6. Their packages
 still need decompression. Triad traversal fell from 9.7–11.1 s to 0.39 s,
 with end-of-map RSS falling from about 4,200 MiB to 1,046 MiB.
 
+### Static mesh placements
+
+`Level::meshes` links to the component by level-local index. Keep the
+component transform for a single mesh. ISM and HISM entries retain the
+original array order, including entries omitted by render ordering.
+`instances[i]` is source index i. Use its optional world matrix directly.
+Unweave reads the pinned reader’s private Transform field with .NET
+UnsafeAccessor because TransformData decomposes the matrix. Multiply
+row-vector local by component world once, retaining nonuniform scale
+and shear. The reader supplies float precision. Recheck the accessor on upgrade.
+An omitted instance array can inherit from a template. A present empty
+array stays empty. The source path, custom float stream, stride and
+reorder tables refer to the same owner.
+
+A zero package index denotes a null link. A nonzero index with no target
+indicates failed resolution. Keep slot order including null overrides.
+Component LOD build IDs, BGRA override colours and painted vertices are
+separate from shared geometry. Check both level and mesh component issues.
+Spline deformation is unavailable. Counts describe serialized placements,
+independent of visibility. The full Ascent selection yielded 8,968 placements
+including 6,136 source instances, with 1,097 unassigned components.
+
 ### Full map cohort
 
 [Optional Linux check](../development/setup.md#local-discovery), Clang Release,

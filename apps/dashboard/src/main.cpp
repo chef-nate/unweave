@@ -37,7 +37,9 @@ Report report(const unweave::Progress& p, const std::string& map,
         a.phases.push_back({"Levels", p.traversal, ""});
         r.counts = {{"Levels", style::grouped(p.levels)},
                     {"Actors", style::grouped(p.actors)},
-                    {"Components", style::grouped(p.components)}};
+                    {"Components", style::grouped(p.components)},
+                    {"Placements", style::grouped(p.placements)},
+                    {"Source instances", style::grouped(p.instances)}};
     }
     a.diagnostic_summary = std::format("{} warnings", p.warnings);
     auto time = style::seconds(p.elapsed);
@@ -47,6 +49,11 @@ Report report(const unweave::Progress& p, const std::string& map,
             a.events.push_back(
                 {time, p.phase + ": " + run->error->message, true, p.phase == "Open" ? 1 : 2});
         }
+        for (auto& l : run->scene.levels)
+            for (auto& m : l.meshes)
+                for (auto& issue : m.issues)
+                    a.events.push_back(
+                        {time, l.components[m.component].identity.path + ": " + issue, true, 2});
         for (auto& l : run->scene.levels)
             for (auto& issue : l.issues)
                 a.events.push_back({time, l.world.path + ": " + issue, true, 2});

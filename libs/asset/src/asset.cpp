@@ -1,7 +1,9 @@
 #include "host.hpp"
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <mutex>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -12,6 +14,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 std::mutex provider_mutex;
 using Buffer = std::array<char, 2048>;
+static_assert(sizeof(Color) == 4 && sizeof(PaintedVertex) == 32 && sizeof(Matrix) == 64);
 static_assert(sizeof(Row) == 16 && sizeof(int) == 4);
 
 int receive(void* context, const char* bytes, int size, const Row* rows, int count) noexcept {
@@ -75,6 +78,90 @@ int receive_read(void* context, const ReadResult* row) noexcept {
     }
 }
 
+Matrix compose(const Matrix& local, const Matrix& parent) {
+    Matrix result{};
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            for (int k = 0; k < 4; ++k)
+                result[4 * i + j] += local[4 * i + k] * parent[4 * k + j];
+    return result;
+}
+template <class T> void copy_array(std::vector<T>& out, std::span<const char> data) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    if (data.size() % sizeof(T))
+        throw std::runtime_error("Invalid placement array");
+    out.resize(data.size() / sizeof(T));
+    std::memcpy(out.data(), data.data(), data.size());
+}
+void placement(Level& level, const SceneRow& row, std::string path, std::string type,
+               std::span<const char> data) {
+    if (level.components.empty())
+        throw std::runtime_error("Missing component");
+    if (row.kind == SceneKind::mesh) {
+        if (row.slot < 0 || row.slot > 3)
+            throw std::runtime_error("Invalid mesh kind");
+        level.meshes.emplace_back(level.components.size() - 1, MeshKind(row.slot));
+    }
+    if (level.meshes.empty())
+        throw std::runtime_error("Missing mesh");
+    auto& m = level.meshes.back();
+    switch (row.kind) {
+    case SceneKind::mesh:
+    case SceneKind::material_override: {
+        auto& link = row.kind == SceneKind::mesh ? m.mesh : m.overrides.emplace_back();
+        link.package_index = row.link;
+        if (row.index >= 0)
+            link.target = ObjectIdentity{std::move(path), std::move(type),
+                                         std::string(data.data(), data.size()), row.index};
+        break;
+    }
+    case SceneKind::lod:
+        m.lods.emplace_back().build_id = std::move(path);
+        break;
+    case SceneKind::colors:
+        copy_array(m.lods.at(m.lods.size() - 1).override_colors, data);
+        break;
+    case SceneKind::painted:
+        copy_array(m.lods.at(m.lods.size() - 1).painted_vertices, data);
+        break;
+    case SceneKind::mesh_issue:
+        m.issues.push_back(std::move(path));
+        break;
+    case SceneKind::custom:
+        if (!data.empty())
+            copy_array(m.custom_data, data);
+        else {
+            m.instance_source = std::move(path);
+            if (row.slot >= 0)
+                m.custom_stride = row.slot;
+            if (row.link)
+                m.random_seed = row.index;
+        }
+        break;
+    case SceneKind::sorted:
+        copy_array(m.sorted_instances, data);
+        break;
+    case SceneKind::reorder:
+        copy_array(m.reorder, data);
+        break;
+    case SceneKind::instances: {
+        if (data.size() < sizeof(Matrix) || data.size() % sizeof(Matrix))
+            throw std::runtime_error("Invalid matrix data");
+        Matrix parent;
+        std::memcpy(parent.data(), data.data(), sizeof(parent));
+        m.instances.resize(data.size() / sizeof(Matrix) - 1);
+        for (auto& instance : m.instances) {
+            data = data.subspan(sizeof(Matrix));
+            std::memcpy(instance.local.data(), data.data(), sizeof(Matrix));
+            if (level.components[m.component].world)
+                instance.world = compose(instance.local, parent);
+        }
+        break;
+    }
+    default:
+        throw std::runtime_error("Unknown placement data");
+    }
+}
 int receive_scene(void* context, const char* bytes, int size, const SceneRow* rows,
                   int count) noexcept {
     try {
@@ -91,6 +178,15 @@ int receive_scene(void* context, const char* bytes, int size, const SceneRow* ro
             const auto& row = rows[i];
             auto path = take(row.path_size);
             auto type = take(row.type_size);
+            if (row.kind >= SceneKind::mesh) {
+                if (row.extra_size < 0 || row.extra_size > size)
+                    return -1;
+                placement(level, row, std::move(path), std::move(type),
+                          {bytes, static_cast<size_t>(row.extra_size)});
+                bytes += row.extra_size;
+                size -= row.extra_size;
+                continue;
+            }
             auto extra = take(row.extra_size);
             if (row.kind == SceneKind::issue) {
                 level.issues.push_back(std::move(path));
@@ -132,6 +228,12 @@ int receive_scene(void* context, const char* bytes, int size, const SceneRow* ro
     }
 }
 } // namespace
+
+size_t MeshComponent::placement_count() const {
+    if (!mesh.target || kind == MeshKind::spline)
+        return 0;
+    return kind == MeshKind::single ? 1 : instances.size();
+}
 
 std::expected<std::unique_ptr<Session>, Error> Session::open(const Inputs& inputs) {
     std::lock_guard guard(provider_mutex);
@@ -241,6 +343,30 @@ std::expected<Scene, Error> Session::read_scene(std::string_view world, Scope sc
         if (std::ranges::any_of(
                 ancestry, [&](auto i) { return scene.levels[i].world.path == level.world.path; }))
             return std::unexpected(Error{Stage::reading, "Streaming cycle at " + level.world.path});
+        for (auto& m : level.meshes) {
+            size_t n = m.instances.size();
+            for (int render : m.reorder)
+                if (render < -1 ||
+                    (render >= 0 &&
+                     size_t(render) >=
+                         (m.sorted_instances.empty() ? n : m.sorted_instances.size()))) {
+                    m.issues.push_back("Invalid source-to-render mapping");
+                    break;
+                }
+            if (m.custom_data.size() != n * m.custom_stride.value_or(0))
+                m.issues.push_back("Custom float count disagrees with source instances and stride");
+            if ((!m.reorder.empty() && m.reorder.size() != n) || m.sorted_instances.size() > n)
+                m.issues.push_back("Inconsistent instance ordering counts");
+            for (size_t render = 0; render < m.sorted_instances.size(); ++render) {
+                auto source = m.sorted_instances[render];
+                if (size_t(source) >= n ||
+                    (!m.reorder.empty() &&
+                     (size_t(source) >= m.reorder.size() || size_t(m.reorder[source]) != render))) {
+                    m.issues.push_back("Invalid render-to-source mapping");
+                    break;
+                }
+            }
+        }
         const auto index = scene.levels.size();
         scene.levels.push_back(std::move(level));
         if (progress)

@@ -31,7 +31,7 @@ public static unsafe partial class Bridge
         public FTransform Transform => new(new FQuat(Qx, Qy, Qz, Qw), new FVector(X, Y, Z), new FVector(Sx, Sy, Sz));
     }
 
-    public enum SceneKind { World, Level, Stream, Actor, Component, Issue }
+    public enum SceneKind { World, Level, Stream, Actor, Component, Issue, Mesh, MaterialOverride, Instances, Custom, Sorted, Reorder, Lod, Colors, Painted, MeshIssue }
     [Flags]
     public enum Channels { Location = 1, Rotation = 2, Scale = 4, Relative = 8, World = 16 }
 
@@ -88,6 +88,17 @@ public static unsafe partial class Bridge
             rows[count++] = row;
         }
 
+        public Span<T> Payload<T>(SceneRow row, int length) where T : unmanaged
+        {
+            int size = checked(length * sizeof(T));
+            if (count == rows.Length || size > bytes.Length - used) Flush();
+            if (size > bytes.Length) bytes = new byte[size];
+            row.ExtraSize = size;
+            rows[count++] = row;
+            used += size;
+            return MemoryMarshal.Cast<byte, T>(bytes.AsSpan(used - size, size));
+        }
+
         public void Issue(string message) => Add(new SceneRow { Kind = SceneKind.Issue }, message);
     }
 
@@ -100,7 +111,7 @@ public static unsafe partial class Bridge
         string path = "";
         try
         {
-            if (rowSize != sizeof(SceneRow) || coverageSize != sizeof(Coverage))
+            if (sizeof(FColor) != 4 || sizeof(FPaintedVertex) != 32 || rowSize != sizeof(SceneRow) || coverageSize != sizeof(Coverage))
                 throw new InvalidDataException("Bridge level ABI mismatch");
             path = input->ToString();
             int dot = path.LastIndexOf('.');
@@ -293,6 +304,8 @@ public static unsafe partial class Bridge
                     catch (Exception e) when (e is not BatchRejected) { batch.Issue($"{source.GetPathName()}: {e.GetBaseException().Message}"); }
                 }
                 batch.Add(row, source.GetPathName(), component.ExportType, socket);
+                if (component is UStaticMeshComponent mesh)
+                    ReadPlacement(mesh, row, batch);
             }
             catch (Exception e) when (e is not BatchRejected) { batch.Issue($"Component {i}: {e.GetBaseException().Message}"); }
         }

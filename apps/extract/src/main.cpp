@@ -28,6 +28,12 @@ int main(int argc, char** argv) {
         for (auto& l : result.scene.levels)
             for (auto& issue : l.issues)
                 std::cerr << l.world.path << ": " << issue << '\n';
+        for (auto& l : result.scene.levels)
+            for (auto& m : l.meshes)
+                for (auto& issue : m.issues)
+                    std::cerr << l.components[m.component].identity.path << ": " << issue << '\n';
+        std::cout << std::format("{} placements, {} source instances, {} unassigned components\n",
+                                 p.placements, p.instances, p.unassigned);
         std::cout << std::format("{} levels, {} actors, {} components, {} warnings\n", p.levels,
                                  p.actors, p.components, p.warnings);
     }

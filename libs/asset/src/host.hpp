@@ -23,7 +23,24 @@ struct ReadResult {
 };
 using ReceiveRead = int (*)(void*, const ReadResult*);
 
-enum class SceneKind : int { world, level, stream, actor, component, issue };
+enum class SceneKind : int {
+    world,
+    level,
+    stream,
+    actor,
+    component,
+    issue,
+    mesh,
+    material_override,
+    instances,
+    custom,
+    sorted,
+    reorder,
+    lod,
+    colors,
+    painted,
+    mesh_issue
+};
 struct SceneRow {
     Transform relative, world;
     SceneKind kind;

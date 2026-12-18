@@ -183,6 +183,7 @@ bool check_scene(const Inputs& inputs) {
         throw std::runtime_error(scene.error().message);
     session->reset(); // All graph records must remain usable after close.
     std::size_t actors = 0, components = 0, attachments = 0;
+    bool instances = false;
     bool scaffold = false, decal = false, shared = false;
     for (const auto& level : scene->levels) {
         if (!level.issues.empty())
@@ -203,6 +204,20 @@ bool check_scene(const Inputs& inputs) {
         for (const auto& a : level.actors)
             if (a.root_export && !exports.contains(*a.root_export))
                 throw std::runtime_error(a.identity.path);
+        for (auto& m : level.meshes) {
+            auto& c = level.components.at(m.component);
+            if (!c.identity.path.ends_with(".AScaffold_3_ConcreteWallB_5.InstancedStaticMesh"))
+                continue;
+            auto& first = m.instances.at(0);
+            instances = m.kind == MeshKind::instanced &&
+                        m.mesh.target.value().path.ends_with(".AScaffold_3_ConcreteWallB") &&
+                        m.instances.size() == 5 && m.lods.size() == 1 &&
+                        m.lods.front().override_colors.empty() &&
+                        m.overrides.at(0).target.value().path.contains("StoneBrickWall_B_M0_MI") &&
+                        std::abs(first.local[12] - 432.64f) < .01f &&
+                        std::abs(first.world.value()[12] - 6832.64f) < .01f &&
+                        std::abs(first.world.value()[13] + 8512.536f) < .01f;
+        }
         actors += owners.size();
         components += exports.size();
         for (const auto& c : level.components) {
@@ -227,7 +242,7 @@ bool check_scene(const Inputs& inputs) {
     std::cout << scene->levels.size() << " levels, " << actors << " actors, " << components
               << " components, " << attachments << " attachments\n";
     return scene->levels.size() == 44 && actors == 7099 && components == 9621 &&
-           attachments == 1481 && scaffold && decal && shared;
+           attachments == 1481 && instances && scaffold && decal && shared;
 }
 
 int rss() {

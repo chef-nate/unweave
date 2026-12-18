@@ -102,6 +102,43 @@ struct Component {
     std::optional<Transform> relative, world;
 };
 
+struct ObjectLink {
+    int package_index{}; // Signed UE index. Zero is an explicit null.
+    std::optional<ObjectIdentity> target;
+};
+enum class MeshKind { single, instanced, hierarchical, spline };
+using Matrix = std::array<float, 16>; // UE row vectors. Translation at 12..14.
+struct Instance {
+    Matrix local;
+    std::optional<Matrix> world;
+};
+struct Color {
+    std::uint8_t b, g, r, a;
+};
+struct PaintedVertex {
+    std::array<float, 3> position;
+    std::array<float, 4> normal;
+    Color color;
+};
+struct ComponentLOD {
+    std::string build_id;
+    std::vector<Color> override_colors;
+    std::vector<PaintedVertex> painted_vertices;
+};
+struct MeshComponent {
+    std::size_t component; // Level::components, including the single placement transform.
+    MeshKind kind;
+    ObjectLink mesh;
+    std::vector<ObjectLink> overrides;
+    std::vector<ComponentLOD> lods;
+    std::string instance_source;
+    std::vector<Instance> instances; // Index is the original source identity.
+    std::optional<int> custom_stride, random_seed;
+    std::vector<float> custom_data;
+    std::vector<int> sorted_instances, reorder;
+    std::vector<std::string> issues;
+    std::size_t placement_count() const;
+};
 struct Coverage {
     int actor_slots, null_actors, duplicate_actors, stream_slots, null_streams;
     int non_components; // Other directly actor-owned exports, e.g. bookmarks.
@@ -114,6 +151,7 @@ struct Level {
     std::vector<Stream> streams;
     std::vector<Actor> actors;
     std::vector<Component> components;
+    std::vector<MeshComponent> meshes;
     std::vector<std::string> issues;
 };
 

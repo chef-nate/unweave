@@ -14,7 +14,8 @@ struct Progress {
     std::string phase;
     void tick(double seconds);
     double elapsed{}, opening{}, discovery{}, traversal{};
-    size_t containers{}, packages{}, maps{}, levels{}, actors{}, components{}, warnings{};
+    size_t containers{}, packages{}, maps{}, levels{}, actors{}, components{}, placements{},
+        instances{}, unassigned{}, warnings{};
 };
 struct Run {
     Progress progress;

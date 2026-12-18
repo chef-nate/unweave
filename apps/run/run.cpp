@@ -85,6 +85,12 @@ Run run(const Request& request, std::stop_token stop,
                                                         ++p.levels;
                                                         p.actors += l.actors.size();
                                                         p.components += l.components.size();
+                                                        for (auto& m : l.meshes) {
+                                                            p.placements += m.placement_count();
+                                                            p.instances += m.instances.size();
+                                                            p.unassigned += !m.mesh.package_index;
+                                                            p.warnings += m.issues.size();
+                                                        }
                                                         update();
                                                     });
                 if (!scene)
