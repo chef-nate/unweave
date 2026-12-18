@@ -34,6 +34,7 @@ struct Explorer {
 
     void refresh();
     void move(int offset, int height);
+    void scroll(int offset, int height);
     int first(int height) const;
     int count() const { return static_cast<int>(results.size()); }
     std::vector<std::string> choices(Field field) const;

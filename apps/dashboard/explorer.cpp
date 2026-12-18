@@ -101,6 +101,10 @@ int Explorer::first(int height) const {
     return std::clamp(top, std::max(0, selected - height + 1),
                       std::min(selected, std::max(0, count() - height)));
 }
+void Explorer::scroll(int offset, int height) {
+    top = std::clamp(first(height) + offset, 0, std::max(0, count() - height));
+    move(offset, height);
+}
 void Explorer::move(int offset, int height) {
     selected = std::clamp(selected + offset, 0, std::max(0, count() - 1));
     top = first(height);

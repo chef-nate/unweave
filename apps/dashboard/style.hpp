@@ -28,7 +28,8 @@ inline Element cell(Element e, int width, bool right = false) {
 inline Element panel(std::string name, Elements lines, int height = 0, Color accent = blue,
                      bool focused = false) {
     auto body = hbox({text(" "), vbox(std::move(lines)) | flex, text(" ")});
-    auto title = hbox({text("─"), label(" " + name + " ", accent, true)});
+    auto title =
+        hbox({text("─"), label(focused ? " › " + name + " " : " " + name + " ", accent, true)});
     auto p = window(title, body, LIGHT) | color(focused ? active : outline);
     return height ? p | size(HEIGHT, EQUAL, height) : p | flex;
 }

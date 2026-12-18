@@ -12,7 +12,91 @@ void check(bool ok, const char* message) {
         throw std::runtime_error(message);
 }
 
+void check_navigation() {
+    Dashboard app;
+    using ftxui::Mouse;
+    auto draw = [&](int w, int h) {
+        ftxui::Screen screen(w, h);
+        ftxui::Render(screen, app.render({w, h}));
+    };
+    auto click = [&](ftxui::Box box, Mouse::Button button = Mouse::Left, int offset = 0) {
+        check(box.x_max > 0, "control was rendered");
+        Mouse mouse;
+        mouse.x = (box.x_min + box.x_max) / 2;
+        mouse.y = box.y_min + offset;
+        mouse.button = button;
+        app.handle(Event::Mouse("", mouse));
+    };
+    draw(80, 24);
+    app.handle(Event::Character('?'));
+    draw(80, 24);
+    auto close = app.hit.shortcuts.back().first;
+    check(close.y_min < app.hit.dialog.y_max, "help close action fits inside dialog");
+    click(close);
+    check(app.mode == Mode::browse, "click dismisses help");
+    draw(140, 44);
+    click(app.hit.pages[1]);
+    check(app.page == 1 && app.pane == Pane::views, "click asset tab");
+    draw(100, 32);
+    click(app.hit.components[2]);
+    check(app.component == 2 && app.events.size() == 1, "component narrows events");
+    app.handle(Event::ArrowDown);
+    check(app.component == 3, "keyboard continues mouse selection");
+    app.handle(Event::ArrowRight);
+    check(app.pane == Pane::logs, "focus diagnostics");
+    app.handle(Event::ArrowLeft);
+    check(app.pane == Pane::sub, "return to components");
+    app.handle(Event::ArrowUpCtrl);
+    check(app.pane == Pane::views, "move up in sidebar");
+    app.handle(Event::ArrowDown);
+    draw(100, 32);
+    click(app.hit.components[1]);
+    check(app.browsing && app.pane == Pane::table, "click issues tab");
+    draw(100, 32);
+    click(app.hit.filters, Mouse::WheelDown);
+    check(app.pane == Pane::filters && app.rule == 1 && !app.issues.selected,
+          "wheel targets filters");
+    app.handle(Event::ArrowRight);
+    check(app.pane == Pane::table && !app.issues.any, "focus without changing match logic");
+    click(app.hit.table, Mouse::WheelDown);
+    check(app.issues.first(22) == 3, "wheel scrolls viewport");
+    draw(100, 32);
+    click(app.hit.rows, Mouse::Left, 1);
+    check(app.issues.selected == 4 && app.issues.inspecting, "select scrolled record");
+    draw(80, 24);
+    click(app.hit.inspector);
+    check(app.pane == Pane::inspector, "inspector takes focus");
+    app.handle(Event::ArrowUpCtrl);
+    check(app.pane == Pane::table, "return to issue rows");
+    click(app.hit.rows);
+    check(app.issues.selected == 3, "click compressed table after resize");
+    app.handle(Event::Escape);
+    draw(140, 44);
+    click(app.hit.rows, Mouse::Left, 24);
+    check(app.issues.selected == 24, "restored row hitboxes");
+    draw(140, 44);
+    click(app.hit.columns[int(Field::cause)]);
+    check(app.issues.sort == Field::cause && !app.issues.descending, "sort by clicked column");
+    draw(140, 44);
+    click(app.hit.rules.front().first);
+    check(app.mode == Mode::rule, "click to edit");
+    draw(140, 44);
+    click(app.hit.choices[0]);
+    check(app.draft.values.size() == 1 && app.control == 2, "click toggles value");
+    click(app.hit.pages[0]);
+    check(app.browsing && app.mode == Mode::browse && app.issues.rules[0].values.size() == 2,
+          "outside click cancels without activating background");
+    draw(88, 50);
+    click(app.hit.search);
+    for (char c : std::string("ac"))
+        app.handle(Event::Character(c));
+    app.handle(Event::ArrowLeft);
+    app.handle(Event::Character('b'));
+    check(app.query == "abc" && app.pane == Pane::table, "arrows edit search text");
+}
+
 int main() try {
+    check_navigation();
     Dashboard app;
     auto& x = app.issues;
     auto key = [&](char c) { app.handle(Event::Character(c)); };

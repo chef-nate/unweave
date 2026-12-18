@@ -25,6 +25,7 @@ Element filters(Dashboard& d, int h) {
         lines.push_back(label(x.any ? "Any (OR) ▾" : "All (AND) ▾", blue, true));
         lines.push_back(label(count + " matches", amber));
     }
+    lines.front() = d.hit.link(lines.front(), Event::Character("m"));
     if (full)
         lines.push_back(blank());
     // Reserve the prompt and, when space permits, the clear shortcut.
@@ -51,6 +52,7 @@ Element filters(Dashboard& d, int h) {
         available -= needed;
         if (full && i > first)
             lines.push_back(label(repeat("─", w), track));
+        auto begin = lines.size();
         bool current = i == d.rule;
         std::string name = fields[int(r.field)];
         std::string op = r.operators()[r.op];
@@ -74,15 +76,19 @@ Element filters(Dashboard& d, int h) {
             }
         } else if (r.field != Field::uses)
             lines.push_back(label("  " + clipped(r.input, w - 2)));
+        for (auto j = begin; j < lines.size(); ++j)
+            lines[j] |= reflect(d.hit.rules.emplace_back(Box{}, i).first);
     }
     if (full && int(lines.size()) < h - 4)
         lines.push_back(blank());
-    lines.push_back(
-        ends(label("+ Add rule", blue, true), label(w > 15 ? "Del Remove" : "", muted)));
+    lines.push_back(ends(d.hit.link(label("+ Add rule", blue, true), Event::Character("+")),
+                         w > 15 && !x.rules.empty()
+                             ? d.hit.link(label("Del Remove", muted), Event::Delete)
+                             : blank()));
     lines.push_back(filler());
     if (h >= 10)
-        lines.push_back(label("c Clear all", muted));
-    return panel("Filters", lines, 0, purple, d.pane == Pane::filters);
+        lines.push_back(d.hit.link(label("c Clear all", muted), Event::Character("c")));
+    return panel("Filters", lines, 0, purple, d.focused(Pane::filters)) | reflect(d.hit.filters);
 }
 Element sidebar(Dashboard& d) {
     auto l = d.layout;
@@ -95,10 +101,12 @@ Element sidebar(Dashboard& d) {
         nav.push_back(ends(marker(views[i], d.page == i), label(i == 0 || l.narrow ? ""
                                                                 : i < 3            ? "Done"
                                                                                    : "Partial",
-                                                                i < 3 ? green : amber)));
+                                                                i < 3 ? green : amber)) |
+                      reflect(d.hit.pages[i]));
     }
     int h = full ? 13 : l.small ? 7 : 8;
-    Elements side{panel("Views", nav, h, blue, d.pane == Pane::views), blank()};
+    Elements side{panel("Views", nav, h, blue, d.focused(Pane::views)) | reflect(d.hit.views),
+                  blank()};
     Elements stats;
     if (full)
         stats.push_back(blank());
@@ -116,19 +124,22 @@ Element sidebar(Dashboard& d) {
             side.push_back(
                 panel("Unresolved",
                       {blank(), metric("Materials", grouped(sample::bindings.missing()), amber),
-                       blank(), label("Enter: inspect", muted)},
+                       blank(), d.hit.link(label("Open Materials", blue), Event::Character("4"))},
                       0, purple));
         }
     } else if (d.page == 1) {
         Elements parts;
         if (full)
             parts.push_back(blank());
-        parts.push_back(marker(l.narrow ? "All" : "All components", !d.component));
+        parts.push_back(marker(l.narrow ? "All" : "All components", !d.component) |
+                        reflect(d.hit.components[0]));
         const char* short_names[] = {"Provider", "World/scene", "Mesh/texture", "Shaders"};
         for (int i = 0; i < 4; i++)
             parts.push_back(marker(l.narrow ? short_names[i] : sample::extraction[i].name,
-                                   d.component == i + 1));
-        side.push_back(panel("Components", parts, full ? 10 : 7, purple, d.pane == Pane::sub));
+                                   d.component == i + 1) |
+                            reflect(d.hit.components[i + 1]));
+        side.push_back(panel("Components", parts, full ? 10 : 7, purple, d.focused(Pane::sub)) |
+                       reflect(d.hit.sub));
         side.push_back(blank());
         side.push_back(
             panel(l.narrow ? "Scene" : "Scene summary",
@@ -140,11 +151,13 @@ Element sidebar(Dashboard& d) {
         Elements sub;
         if (full)
             sub.push_back(blank());
-        sub.push_back(marker("Summary", !d.browsing));
+        sub.push_back(marker("Summary", !d.browsing) | reflect(d.hit.components[0]));
         sub.push_back(ends(marker("Issues", d.browsing),
-                           label(std::to_string(d.issues.records.size()), amber)));
+                           label(std::to_string(d.issues.records.size()), amber)) |
+                      reflect(d.hit.components[1]));
         int sub_height = full ? 6 : 4;
-        side.push_back(panel("Shader view", sub, sub_height, teal, d.pane == Pane::sub));
+        side.push_back(panel("Shader view", sub, sub_height, teal, d.focused(Pane::sub)) |
+                       reflect(d.hit.sub));
         side.push_back(blank());
         if (d.browsing)
             side.push_back(filters(d, l.body - h - sub_height - 2));
@@ -153,7 +166,7 @@ Element sidebar(Dashboard& d) {
             stats.push_back(metric("Issues", std::to_string(d.issues.records.size()), amber));
             if (full) {
                 stats.push_back(blank());
-                stats.push_back(label("Enter: browse issues", muted));
+                stats.push_back(d.hit.link(label("i Browse issues", blue), Event::Character("i")));
             }
             side.push_back(panel(l.narrow ? "Stage" : "Stage summary", stats, 0, teal));
         }
@@ -175,15 +188,17 @@ Element sidebar(Dashboard& d) {
                              stats, full ? 10 : 0, teal));
         if (full) {
             side.push_back(blank());
-            side.push_back(panel("Inspect",
-                                 {blank(), label("/ Filter events", muted), blank(),
-                                  label("Details unavailable", muted)},
-                                 0, purple));
+            side.push_back(
+                panel("Inspect",
+                      {blank(), d.hit.link(label("/ Filter events", blue), Event::Character("/")),
+                       blank(), label("Details unavailable", muted)},
+                      0, purple));
         }
     }
     return vbox(side) | size(WIDTH, EQUAL, l.side);
 }
-Element inspector(const Issue& r, Layout l) {
+Element inspector(Dashboard& d, const Issue& r) {
+    auto l = d.layout;
     Elements lines;
     if (l.roomy)
         lines.push_back(blank());
@@ -205,8 +220,11 @@ Element inspector(const Issue& r, Layout l) {
     field(l.narrow ? "Missing" : "Missing input", r.missing, amber);
     field(l.narrow ? "Uses" : "Affected uses", r.affected);
     lines.push_back(filler());
-    lines.push_back(ends(blank(), label("d Hide preview", muted)));
-    return panel("Inspection: " + r.subject, lines, l.inspector, purple);
+    lines.push_back(
+        ends(blank(), d.hit.link(label("d Hide preview", muted), Event::Character("d"))));
+    return panel("Inspection: " + r.subject, lines, l.inspector, purple,
+                 d.focused(Pane::inspector)) |
+           reflect(d.hit.inspector);
 }
 Element table(Dashboard& d) {
     auto& x = d.issues;
@@ -219,11 +237,16 @@ Element table(Dashboard& d) {
                                                    : clipped(x.search, l.content - 36),
                                   muted);
     auto range = std::format("{}–{} / {}  ", end ? first + 1 : 0, end, x.count());
-    Elements lines{
-        ends(hbox({label("/ Search: ‹", muted), search, label("›", muted)}) | flex,
-             hbox({label(range, muted), label(x.count() ? "e Export…" : "Disabled", muted)})),
-        metric(std::format("{} filter rule{}", x.rules.size(), x.rules.size() == 1 ? "" : "s"),
-               "Sort: " + order(x), muted)};
+    Elements lines{ends(hbox({label("/ Search: ‹", muted), search, label("›", muted)}) | flex |
+                            reflect(d.hit.search),
+                        hbox({label(range, muted), x.count() ? d.hit.link(label("e Export…", blue),
+                                                                          Event::Character("e"))
+                                                             : label("Disabled", muted)})),
+                   ends(d.hit.link(label(std::format("{} filter rule{}", x.rules.size(),
+                                                     x.rules.size() == 1 ? "" : "s"),
+                                         muted),
+                                   Event::Character("f")),
+                        d.hit.link(label("Sort: " + order(x), muted), Event::Character("s")))};
     if (l.roomy)
         lines.push_back(blank());
     int subject = l.content > 120 ? 16 : 14, origin = l.content > 120 ? 16 : 13,
@@ -250,6 +273,15 @@ Element table(Dashboard& d) {
         cells.push_back(filler());
         cells.push_back(label(head ? column(Field::uses) : std::to_string(r.uses),
                               selected ? blue : c, selected));
+        if (head) {
+            cells.front() |= reflect(d.hit.columns[int(Field::subject)]);
+            if (!l.narrow) {
+                cells[1] |= reflect(d.hit.columns[int(Field::origin)]);
+                cells[3] |= reflect(d.hit.columns[int(Field::context)]);
+            }
+            cells[l.narrow ? 1 : 2] |= reflect(d.hit.columns[int(Field::cause)]);
+            cells.back() |= reflect(d.hit.columns[int(Field::uses)]);
+        }
         if (x.count() > cap) {
             int thumb = std::max(1, cap * cap / x.count()),
                 pos = first * (cap - thumb) / (x.count() - cap);
@@ -265,17 +297,19 @@ Element table(Dashboard& d) {
         rows.push_back(row(x.records[x.results[i]], i == x.selected, false, i - first));
     if (!end)
         rows = {blank(), label("No issues match the current filters.", muted) | hcenter,
-                label("c Clear filters or edit a rule.", muted) | hcenter};
-    lines.push_back(vbox(rows) | reflect(d.rows));
+                d.hit.link(label("c Clear filters", blue), Event::Character("c")) | hcenter};
+    lines.push_back(vbox(rows) | reflect(d.hit.rows));
     lines.push_back(filler());
-    lines.push_back(label(!end           ? "c Clear filters"
-                          : x.inspecting ? "d Hide detail"
-                                         : "Enter: show detail",
-                          muted));
-    auto grid = panel("Shader-related issues", lines, 0, blue, editing || d.pane == Pane::table);
+    lines.push_back(d.hit.link(label(!end           ? "c Clear filters"
+                                     : x.inspecting ? "d Hide detail"
+                                                    : "d Show detail",
+                                     muted),
+                               Event::Character(end ? "d" : "c")));
+    auto grid = panel("Shader-related issues", lines, 0, blue, d.focused(Pane::table)) |
+                reflect(d.hit.table);
     if (!x.inspecting)
         return grid;
-    return vbox({grid, blank(), inspector(x.records[x.results[x.selected]], l)});
+    return vbox({grid, blank(), inspector(d, x.records[x.results[x.selected]])});
 }
 Element dialog(Dashboard& d) {
     auto& x = d.issues;
@@ -284,17 +318,23 @@ Element dialog(Dashboard& d) {
     int height = 15;
     if (d.mode == Mode::help) {
         title = "Keyboard shortcuts";
-        for (auto s : {"1–5 Views    v Sidebar    i Shader issues    q Quit",
-                       "Tab / Shift+Tab Switch pane    ↑↓ Select    / Search",
-                       "PgUp PgDn Home End Scroll results    d Toggle detail",
-                       "s Sort column    S Reverse    f Focus filters",
-                       "m All / Any    + Add    Enter Edit    Del Remove",
-                       "c Clear rules and search    e Export preview", "",
-                       "Rule editor    Tab Field / Operator / Values",
-                       "←→ Change    ↑↓ Choose    Space Toggle    Enter Apply", "",
-                       "Run and file export disabled for sample data."})
+        height = 19;
+        lines.push_back(label("Navigation", teal, true));
+        for (auto s : {"1–5 Pages   v Views   i Issues   q Quit",
+                       "← → Switch column    Ctrl+↑ ↓ Move between panes",
+                       "Tab / Shift+Tab Cycle focus    ↑ ↓ Select    Enter Open",
+                       "Home / End First / last    PgUp / PgDn Scroll", ""})
             lines.push_back(label(s));
-        lines.push_back(label("Esc Close", blue));
+        lines.push_back(label("Tables and diagnostics", teal, true));
+        for (auto s : {"/ Search    s Sort column    S Reverse    d Detail",
+                       "Esc Back    e Export preview    Click a header to sort", ""})
+            lines.push_back(label(s));
+        lines.push_back(label("Filters", teal, true));
+        for (auto s : {"f Focus    m All/Any    + Add    Enter Edit    Del Remove",
+                       "c Clear filters and search    Tab Next field",
+                       "← → Change    ↑ ↓ Choose    Space Toggle    Enter Apply", ""})
+            lines.push_back(label(s));
+        lines.push_back(d.hit.link(label("Esc Close", blue), Event::Escape));
     } else if (d.mode == Mode::export_view) {
         title = "Export filtered view";
         height = 12;
@@ -302,111 +342,120 @@ Element dialog(Dashboard& d) {
             metric("Matching records", std::format("{} / {}", x.count(), x.records.size()), amber));
         lines.push_back(metric("Sort order", order(x)));
         lines.push_back(blank());
-        lines.push_back(metric("Format", d.json ? "CSV    ‹ JSON ›" : "‹ CSV ›    JSON", blue));
+        lines.push_back(ends(
+            label("Format", muted),
+            hbox({label(d.json ? "  CSV  " : "‹ CSV ›", d.json ? muted : blue) | reflect(d.hit.csv),
+                  text("  "),
+                  label(d.json ? "‹ JSON ›" : "  JSON  ", d.json ? blue : muted) |
+                      reflect(d.hit.json)})));
         lines.push_back(label("Destination (disabled)", muted));
         lines.push_back(label(d.json ? "  ./shader-issues.json" : "  ./shader-issues.csv", muted));
         lines.push_back(blank());
-        lines.push_back(
-            ends(label("Export disabled for sample data", amber), label("Esc Cancel", muted)));
+        lines.push_back(ends(label("Export disabled for sample data", amber),
+                             d.hit.link(label("Esc Cancel", muted), Event::Escape)));
     } else {
         title = d.adding ? "Add filter rule" : "Edit filter rule";
         auto& r = d.draft;
         auto select = [&](int n, std::string name, std::string s) {
             return ends(marker(name, n == d.control),
-                        label("‹ " + s + " ▾ ›", d.control == n ? blue : muted));
+                        hbox({label("‹ ", blue) | reflect(d.hit.previous[n]),
+                              label(s + " ▾ ›", d.control == n ? blue : muted)})) |
+                   reflect(d.hit.selectors[n]);
         };
         lines.push_back(select(0, "Field", fields[int(r.field)]));
         lines.push_back(select(1, "Operator", r.operators()[r.op]));
         lines.push_back(blank());
-        lines.push_back(marker(r.categorical() ? "Selected values" : "Value", d.control == 2));
+        Elements values;
+        values.push_back(marker(r.categorical() ? "Selected values" : "Value", d.control == 2));
         if (r.categorical()) {
+            d.hit.choices.resize(d.options.size());
             for (int i = 0; i < int(d.options.size()); i++) {
                 auto& name = d.options[i];
-                lines.push_back(marker((std::ranges::contains(r.values, name) ? "☑ " : "☐ ") + name,
-                                       d.control == 2 && d.choice == i));
+                values.push_back(
+                    marker((std::ranges::contains(r.values, name) ? "☑ " : "☐ ") + name,
+                           d.control == 2 && d.choice == i) |
+                    reflect(d.hit.choices[i]));
             }
         } else
-            lines.push_back(d.control == 2 ? d.input->Render() | color(fg)
-                                           : label(clipped(r.input, 55)));
+            values.push_back(d.control == 2 ? d.input->Render() | color(fg)
+                                            : label(clipped(r.input, 55)));
+        lines.push_back(vbox(values) | reflect(d.hit.value));
         lines.push_back(filler());
         lines.push_back(ends(
             r.valid()
-                ? label("Enter Apply", blue)
+                ? d.hit.link(label("Enter Apply", blue), Event::Return)
                 : label(r.field == Field::uses ? "Enter a non-negative integer" : "Choose a value",
                         red),
-            label("Tab Next   Esc Cancel", muted)));
+            hbox({d.hit.link(label("Tab Next   ", muted), Event::Tab),
+                  d.hit.link(label("Esc Cancel", muted), Event::Escape)})));
     }
     return vbox({blank(),
-                 hbox({text(" "), panel(title, lines, height, blue, true) | size(WIDTH, EQUAL, 66),
+                 hbox({text(" "),
+                       panel(title, lines, height, blue, true) | size(WIDTH, EQUAL, 66) |
+                           reflect(d.hit.dialog),
                        text(" ")}),
                  blank()}) |
            clear_under | bgcolor(background) | center;
 }
-Element footer(const Dashboard& d) {
+Element footer(Dashboard& d) {
     Elements keys;
-    auto key = [&](std::string k, std::string action) {
-        keys.push_back(label(k, blue, true));
-        keys.push_back(label(" " + action + "  ", muted));
+    auto key = [&](std::string k, std::string action, Event e) {
+        keys.push_back(d.hit.link(hbox({label(k, blue, true), label(" " + action, muted)}), e));
+        keys.push_back(text("  "));
     };
-    if (d.mode == Mode::search) {
-        key("Enter", "Apply");
-        key("Esc", "Cancel");
-    } else if (d.mode == Mode::rule) {
-        key("Tab", "Next");
-        key("←→", "Change");
-        if (d.draft.categorical())
-            key("Space", "Toggle");
-        key("Enter", "Apply");
-        key("Esc", "Cancel");
+    if (d.mode == Mode::search || d.mode == Mode::rule) {
+        if (d.mode == Mode::rule) {
+            key("Tab", "Next", Event::Tab);
+            if (d.control < 2)
+                keys.push_back(label("←→ Change  ", muted));
+            else if (d.draft.categorical())
+                key("Space", "Toggle", Event::Character(" "));
+        }
+        if (d.mode == Mode::search || d.draft.valid())
+            key("Enter", "Apply", Event::Return);
+        key("Esc", "Cancel", Event::Escape);
     } else if (d.mode != Mode::browse)
-        key("Esc", "Close");
-    else if (d.browsing && d.pane == Pane::filters) {
-        key("Tab", "Table");
-        key("m", "All/Any");
-        key("+", "Add");
-        if (!d.issues.rules.empty()) {
-            key("Enter", "Edit");
-            key("Del", "Remove");
-        }
-        key("c", "Clear");
-    } else {
-        key("Tab", "Pane");
-        key("↑↓", "Select");
-        if (d.browsing) {
-            if (d.issues.count()) {
-                key("Enter", d.pane == Pane::sub   ? "Summary"
-                             : d.issues.inspecting ? "Close"
-                                                   : "Inspect");
-                key("s", "Sort");
-                if (d.layout.width >= 130)
-                    key("d", "Detail");
-            }
-            key("/", "Search");
-            if (d.layout.width >= 94)
-                key("f", "Rules");
-            if (d.layout.width >= 130 && d.issues.count())
-                key("e", "Export preview");
-        } else {
-            if (d.page == 2)
-                key("Enter", "Issues");
-            else if (d.page == 1)
-                key("Enter", d.pane == Pane::sub ? "Views" : "Parts");
-            else if (d.page == 0)
-                key("Enter", "Inspect");
-            else
-                key("i", "Issues");
-            if (d.page == 2 && d.layout.width >= 94)
-                key("s", "Sort");
-            key("/", "Filter");
-        }
-        if (!d.browsing || d.layout.width >= 88)
-            key("?", "Help");
-        key("q", "Quit");
+        key("Esc", "Close", Event::Escape);
+    else {
+        key("Tab", "Pane", Event::Tab);
+        keys.push_back(d.hit.link(label("←", blue), Event::ArrowLeft));
+        key("→", "Focus", Event::ArrowRight);
+        keys.push_back(d.hit.link(label("↑", blue), Event::ArrowUp));
+        key("↓", "Select", Event::ArrowDown);
+        if (d.pane == Pane::filters) {
+            if (!d.issues.rules.empty()) {
+                key("Enter", "Edit", Event::Return);
+                key("Del", "Remove", Event::Delete);
+            } else
+                key("+", "Add", Event::Character("+"));
+        } else if (d.pane == Pane::logs)
+            key("/", "Filter", Event::Character("/"));
+        else if (d.browsing && (d.pane == Pane::table || d.pane == Pane::inspector)) {
+            if (d.issues.count())
+                key("d", d.issues.inspecting ? "Hide" : "Inspect", Event::Character("d"));
+            key("/", "Search", Event::Character("/"));
+        } else if (d.pane == Pane::table && d.page == 2)
+            key("Enter", "Edit cause", Event::Return);
+        else if (d.pane == Pane::views && d.page == 2)
+            key("Enter", d.browsing ? "Summary" : "Issues", Event::Return);
+        else if (d.pane == Pane::views && d.page == 1)
+            key("Enter", "Parts", Event::Return);
+        else if (d.pane == Pane::views && d.page == 0)
+            key("Enter", "Pipeline", Event::Return);
+        else
+            key("Enter", "Open", Event::Return);
     }
-    return ends(hbox(keys), label(d.layout.narrow ? "Partial" : "Sample run: partial", amber));
+    auto right = d.mode == Mode::browse
+                     ? d.hit.link(hbox({label("?", blue, true), label(" Keys", muted)}),
+                                  Event::Character("?"))
+                     : blank();
+    return ends(
+        hbox(keys),
+        hbox({label(d.layout.narrow ? "Partial  " : "Sample run: partial   ", amber), right}));
 }
 } // namespace
 Element Dashboard::render(Layout size) {
+    hit = {};
     layout = size;
     if (!layout.fits())
         return label(clipped("Sample · Resize to 80×24 · q Quit", layout.width), amber) | center |
@@ -418,7 +467,7 @@ Element Dashboard::render(Layout size) {
         hbox({label("SAMPLE  /  ", amber, true),
               label(std::string(sample::scope) + (layout.narrow ? "" : "  /  Release"), muted)}))};
     if (layout.roomy && !browsing)
-        lines.push_back(ends(blank(), label("Run disabled   / Filter   ? Help", muted)));
+        lines.push_back(ends(blank(), label("Run disabled", muted)));
     if (layout.pad)
         lines.push_back(blank());
     lines.push_back(hbox({sidebar(*this), text(std::string(layout.gap, ' ')),
@@ -426,6 +475,8 @@ Element Dashboard::render(Layout size) {
                     flex);
     if (layout.roomy)
         lines.push_back(blank());
+    if (mode != Mode::browse)
+        hit.background = hit.shortcuts.size();
     lines.push_back(footer(*this));
     auto frame = panel("unweave", lines);
     if (mode != Mode::browse && mode != Mode::search)

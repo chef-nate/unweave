@@ -16,7 +16,9 @@ Element bar(int width, double ratio, Color c) {
         n = std::min(n, width - 1);
     return hbox({label(repeat("━", n), c), label(repeat("━", width - n), track)});
 }
-Elements pipeline(Layout l) {
+Elements pipeline(Dashboard& d) {
+    auto l = d.layout;
+    Elements stages_list;
     int name = l.narrow ? 21 : 25, result = l.narrow ? 10 : 14;
     int width = l.content - name - result - 9;
     Elements rows;
@@ -29,12 +31,15 @@ Elements pipeline(Layout l) {
                             "Packaging"};
     for (int i = 0; i < 4; i++) {
         double t = sample::elapsed[i + 1];
-        rows.push_back(
-            hbox({cell(label(stages[i]), name),
+        stages_list.push_back(
+            hbox({cell(label(stages[i], d.focused(Pane::table) && i == d.stage ? blue : fg,
+                             i == d.stage && d.focused(Pane::table)),
+                       name),
                   cell(label(i < 2 ? "Complete" : "Partial", i < 2 ? green : amber), result),
                   cell(label(seconds(t)), 7, true), text("  "),
                   bar(width, t / sample::elapsed[1], series[i])}));
     }
+    rows.push_back(vbox(stages_list) | reflect(d.hit.summary_rows));
     return rows;
 }
 Elements coverage(Layout l, std::initializer_list<sample::Coverage> data, bool share = false) {
@@ -143,26 +148,31 @@ Element diagnostics(Dashboard& d, int height) {
         editing
             ? d.input->Render() | color(fg) | flex
             : label(d.log_search.empty() ? "all" : clipped(d.log_search, l.content - 30), muted);
-    Elements rows{
-        ends(hbox({label("/ Filter: ", muted), query}) | flex, label(sample::totals[p], amber))};
-    int index = 0;
-    for (auto& event : sample::events[p]) {
-        if (p == 1 && d.component && ++index != d.component)
-            continue;
-        if (!contains_text(event.message, d.log_search) &&
-            !contains_text(event.warning ? "WARN" : "INFO", d.log_search))
-            continue;
-        if (int(rows.size()) >= height - 2)
-            break;
-        rows.push_back(hbox({label(event.time, muted),
-                             event.warning ? label("  WARN   ", amber) : label("  INFO   ", teal),
-                             label(clipped(event.message, l.content - 17))}));
+    d.log_capacity = std::max(1, height - 3);
+    d.log_top = std::clamp(d.log_top, std::max(0, d.log_row - d.log_capacity + 1),
+                           std::min(d.log_row, std::max(0, int(d.events.size()) - d.log_capacity)));
+    int first = d.log_top;
+    auto total = std::string(sample::totals[p]);
+    if (int(d.events.size()) > d.log_capacity)
+        total = std::format("{} / {}  ", d.log_row + 1, d.events.size()) + total;
+    Elements rows{ends(hbox({label("/ Filter: ", muted), query}) | flex | reflect(d.hit.search),
+                       label(total, amber))};
+    Elements visible;
+    for (int i = first; i < std::min(first + d.log_capacity, int(d.events.size())); ++i) {
+        auto& event = sample::events[p][d.events[i]];
+        bool selected = d.focused(Pane::logs) && i == d.log_row;
+        visible.push_back(
+            hbox({label(event.time, selected ? blue : muted, selected),
+                  event.warning ? label("  WARN   ", amber) : label("  INFO   ", teal),
+                  label(clipped(event.message, l.content - 17), selected ? blue : fg)}));
     }
-    if (rows.size() == 1)
+    if (visible.empty())
         rows.push_back(label("No matching events", muted));
+    else
+        rows.push_back(vbox(visible) | reflect(d.hit.log_rows));
     const char* names[] = {"Diagnostics", "Asset diagnostics", "Shader diagnostics",
                            "Material diagnostics", "Package diagnostics"};
-    return panel(names[p], rows, 0, teal, editing);
+    return panel(names[p], rows, 0, teal, d.focused(Pane::logs)) | reflect(d.hit.logs);
 }
 } // namespace
 Element summary(Dashboard& d) {
@@ -170,8 +180,12 @@ Element summary(Dashboard& d) {
     using namespace sample;
     Elements blocks;
     int remaining = l.body;
-    auto block = [&](std::string name, Elements rows, int height, Color accent = blue) {
-        blocks.push_back(panel(name, std::move(rows), height, accent));
+    auto block = [&](std::string name, Elements rows, int height, bool table = false,
+                     Color accent = blue) {
+        auto widget = panel(name, std::move(rows), height, accent, table && d.focused(Pane::table));
+        if (table)
+            widget |= reflect(d.hit.table);
+        blocks.push_back(widget);
         remaining -= height;
         if (!l.small) {
             blocks.push_back(blank());
@@ -179,7 +193,7 @@ Element summary(Dashboard& d) {
         }
     };
     if (d.page == 0) {
-        block("Pipeline", pipeline(l), l.roomy ? 10 : 7);
+        block("Pipeline", pipeline(d), l.roomy ? 10 : 7, true);
         block("Coverage", coverage(l, {meshes, textures, shaders, bindings, surfaces}),
               l.roomy ? 11 : 8);
     } else {
@@ -196,7 +210,7 @@ Element summary(Dashboard& d) {
                 lines.push_back(ends(label(l.roomy ? "Result: complete" : "Complete", green),
                                      hbox({label(totals[1], amber), label(" / ", muted),
                                            label(grouped(errors) + " errors", green)})));
-                block("Extraction summary", lines, l.roomy ? 4 : 3, teal);
+                block("Extraction summary", lines, l.roomy ? 4 : 3, false, teal);
             }
             block("Extraction results", coverage(l, {meshes, textures, archives}), l.roomy ? 8 : 6);
         } else if (d.page == 2) {
@@ -204,16 +218,24 @@ Element summary(Dashboard& d) {
             if (!l.small)
                 rows.push_back(blank());
             auto direction = d.reverse ? " ↑" : " ↓";
-            rows.push_back(metric(d.by_count ? "Diagnostic category"
-                                             : std::string("Diagnostic category") + direction,
-                                  d.by_count ? std::string("Records") + direction : "Records",
-                                  muted) |
-                           size(WIDTH, EQUAL, l.narrow ? 38 : 55));
-            for (auto& [cause, count] : d.causes)
-                rows.push_back(ends(label(cause), label(std::to_string(count), amber)) |
-                               size(WIDTH, EQUAL, l.narrow ? 38 : 55));
+            auto width = size(WIDTH, EQUAL, l.narrow ? 38 : 55);
+            rows.push_back(
+                ends(label(std::string("Diagnostic category") + (d.by_count ? "" : direction),
+                           muted) |
+                         reflect(d.hit.name),
+                     label(std::string("Records") + (d.by_count ? direction : ""), muted) |
+                         reflect(d.hit.count)) |
+                width);
+            Elements list;
+            for (auto& [cause, count] : d.causes) {
+                bool selected = d.focused(Pane::table) && int(list.size()) == d.cause;
+                list.push_back(ends(label(cause, selected ? blue : fg, selected),
+                                    label(std::to_string(count), amber)) |
+                               width);
+            }
+            rows.push_back(vbox(list) | reflect(d.hit.summary_rows));
             int h = l.roomy ? 15 : l.small ? 10 : 11;
-            block("Shader analysis results", rows, h);
+            block("Shader analysis results", rows, h, true);
         } else if (d.page == 3) {
             Elements rows;
             if (l.roomy)
