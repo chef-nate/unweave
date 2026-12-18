@@ -13,7 +13,8 @@ endif()
 if(TARGET unweave-dashboard)
     set(dashboard "${PROJECT_SOURCE_DIR}/apps/dashboard")
     add_executable(dashboard_checks dashboard.cpp "${dashboard}/dashboard.cpp"
-        "${dashboard}/explorer.cpp" "${dashboard}/sample.cpp")
+        "${dashboard}/explorer.cpp" "${dashboard}/sample.cpp"
+        "${dashboard}/summary.cpp" "${dashboard}/view.cpp")
     target_include_directories(dashboard_checks PRIVATE "${dashboard}")
     target_link_libraries(dashboard_checks PRIVATE ftxui::component)
     add_test(NAME dashboard_controls COMMAND dashboard_checks)

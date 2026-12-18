@@ -1,4 +1,6 @@
 #include "dashboard.hpp"
+#include <ftxui/dom/node.hpp>
+#include <ftxui/screen/screen.hpp>
 #include <iostream>
 #include <stdexcept>
 
@@ -15,6 +17,23 @@ int main() try {
     auto& x = app.issues;
     auto key = [&](char c) { app.handle(Event::Character(c)); };
     app.layout = {140, 44};
+    key('2');
+    for (int width : {80, 88, 100, 140, 180}) {
+        ftxui::Screen screen(width, 44);
+        ftxui::Render(screen, app.render({width, 44}));
+        int ticks = 0;
+        const char* times[] = {"0.84s", "2.32s", "4.38s"};
+        for (int y = 0; y < 43; y++)
+            for (int col = 0; col < width; col++) {
+                if (screen.at(col, y) != "┿")
+                    continue;
+                std::string time;
+                for (int i = -2; i <= 2; ++i)
+                    time += screen.at(col + i, y + 1);
+                check(ticks < 3 && time == times[ticks++], "cumulative timestamp centred on tick");
+            }
+        check(ticks == 3, "all extraction boundaries visible");
+    }
     key('3');
     key('s');
     check(!app.by_count && app.causes.front().first == "Ambiguous variant", "cause sort");

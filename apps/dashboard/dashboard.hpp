@@ -46,6 +46,6 @@ struct Dashboard {
     void show(int index, bool list = false);
     bool editor(ftxui::Event event);
     bool handle(ftxui::Event event);
-    ftxui::Element render();
+    ftxui::Element render(Layout size);
 };
 } // namespace dashboard

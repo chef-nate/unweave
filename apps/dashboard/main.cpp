@@ -6,7 +6,10 @@ int main() {
     dashboard::Dashboard app;
     auto screen = ScreenInteractive::Fullscreen();
     screen.ForceHandleCtrlC(false);
-    auto root = Renderer([&] { return app.render(); });
+    auto root = Renderer([&] {
+        auto [w, h] = Terminal::Size();
+        return app.render({w, h});
+    });
     root |= CatchEvent([&](Event event) {
         bool can_quit = app.mode == dashboard::Mode::browse || !app.layout.fits();
         if (event == Event::CtrlC || (can_quit && event == Event::Character("q"))) {

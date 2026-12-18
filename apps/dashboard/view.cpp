@@ -406,11 +406,10 @@ Element footer(const Dashboard& d) {
     return ends(hbox(keys), label(d.layout.narrow ? "Partial" : "Sample run: partial", amber));
 }
 } // namespace
-Element Dashboard::render() {
-    auto [w, h] = Terminal::Size();
-    layout = Layout{w, h};
+Element Dashboard::render(Layout size) {
+    layout = size;
     if (!layout.fits())
-        return label(clipped("Sample · Resize to 80×24 · q Quit", w), amber) | center |
+        return label(clipped("Sample · Resize to 80×24 · q Quit", layout.width), amber) | center |
                bgcolor(background);
     const char* titles[] = {"Overview", "Asset extraction", "Shader analysis",
                             "Material resolution", "Packaging"};

@@ -80,28 +80,36 @@ Elements timeline(Layout l, int page) {
         if (l.roomy)
             lines.push_back(blank());
         Elements graph, legend;
+        std::string scale(w, ' ');
+        int next = 0;
+        auto stamp = [&](int tick, std::string value, bool endpoint = false) {
+            int length = int(value.size());
+            int column = endpoint ? w - length : tick - length / 2;
+            if (column < next || column + length > w)
+                return;
+            scale.replace(column, length, value);
+            next = column + length + 1;
+        };
         double sum = 0;
         int start = 0;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < int(phases.size()); ++i) {
             sum += phases[i].seconds;
-            int end = std::lround(w * sum / elapsed);
-            graph.push_back(label(repeat("━", end - start - (i < 3)), series[i]));
-            if (i < 3)
+            bool last = i + 1 == int(phases.size());
+            int tick = last ? w : std::lround((w - 1) * sum / elapsed);
+            graph.push_back(label(repeat("━", tick - start), series[i]));
+            if (!last) {
                 graph.push_back(label("┿", muted));
-            start = end;
+                stamp(tick, seconds(sum));
+            }
+            start = tick + 1;
         }
+        // Phase labels take priority over endpoints on narrow terminals.
+        stamp(w, seconds(elapsed), true);
+        auto zero = seconds(0);
+        if (scale.find_first_not_of(' ') > zero.size())
+            scale.replace(0, zero.size(), zero);
         lines.push_back(hbox(graph));
-        Elements ticks{label("0s", muted)};
-        int steps = l.roomy ? 4 : 2;
-        for (int i = 1; i < steps; i++) {
-            ticks.push_back(filler());
-            ticks.push_back(
-                label(l.roomy ? std::format("{:.1f}s", elapsed * i / steps) : seconds(elapsed / 2),
-                      muted));
-        }
-        ticks.push_back(filler());
-        ticks.push_back(label(seconds(elapsed), muted));
-        lines.push_back(hbox(ticks));
+        lines.push_back(label(scale, muted));
         if (l.roomy)
             lines.push_back(blank());
         int columns = w >= 104 || l.roomy ? 4 : 2;
