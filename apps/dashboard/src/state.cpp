@@ -21,7 +21,7 @@ void State::match_maps() {
 }
 void State::show(Page index, bool list) {
     page = index;
-    browsing = list && page == Page::shaders && report[page].result != Result::unavailable;
+    browsing = list && page == Page::shaders && report[page].available();
     pane = browsing ? Pane::table : Pane::views;
     log_search.clear();
     filter_events();
@@ -29,6 +29,8 @@ void State::show(Page index, bool list) {
 void State::filter_events() {
     events.clear();
     log = {};
+    if (!report[page].available())
+        return;
     const auto& all = report[page].events;
     for (int i = 0; i < int(all.size()); ++i) {
         if (page == Page::assets && component && all[i].component != component)

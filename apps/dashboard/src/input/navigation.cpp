@@ -104,7 +104,7 @@ void Dashboard::activate() {
     } else if (state.pane == Pane::views) {
         if (state.browsing)
             state.show(state.page);
-        else if (state.page == Page::assets)
+        else if (state.page == Page::assets && state.has_submenu())
             state.pane = Pane::sub;
         else if (state.page == Page::shaders && state.has_table())
             state.show(Page::shaders, true);

@@ -64,17 +64,11 @@ bool Dashboard::mouse(Event e) {
             }
         return true;
     }
-    if (state.mode == Mode::rule || state.mode == Mode::export_view || state.mode == Mode::help) {
+    if (state.mode == Mode::rule || state.mode == Mode::help) {
         if (!over(hit.dialog)) {
             if (!wheel)
                 editor(Event::Escape);
             return true;
-        }
-        if (state.mode == Mode::export_view && !wheel) {
-            if (over(hit.csv))
-                state.json = false;
-            if (over(hit.json))
-                state.json = true;
         }
         if (state.mode != Mode::rule)
             return true;

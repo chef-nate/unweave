@@ -31,7 +31,7 @@ Element Dashboard::render(Layout size) {
                                                    : "  /  " + state.report.configuration),
                          muted)}))};
     if (layout.roomy && !state.browsing)
-        lines.push_back(ends(blank(), label("Extraction only", disabled)));
+        lines.push_back(blank());
     if (layout.pad)
         lines.push_back(blank());
     lines.push_back(hbox({sidebar(view), text(std::string(layout.gap, ' ')),

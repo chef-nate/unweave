@@ -13,8 +13,6 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
     r.instances = p.instances;
     r.warnings = p.warnings;
     r.errors = p.meshes.failed;
-    for (auto& s : r.stages)
-        s.result = Result::unavailable;
     auto& a = r.stages[int(Page::assets)];
     constexpr std::array states{Result::running, Result::complete, Result::partial,
                                 Result::cancelled, Result::failed};
@@ -23,14 +21,14 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
     a.phases = {{"Open", p.opening, ""}};
     if (map.empty()) {
         a.phases.push_back({"Discover", p.discovery, ""});
-        r.counts = {{"Containers", style::grouped(p.containers)},
+        a.counts = {{"Containers", style::grouped(p.containers)},
                     {"Packages", style::grouped(p.packages)},
                     {"Maps", style::grouped(p.maps)}};
     } else {
         a.phases.push_back({"Levels", p.traversal, ""});
         a.phases.push_back({"Meshes", p.geometry, ""});
         auto& m = p.meshes;
-        r.counts = {{"Levels / actors / components",
+        a.counts = {{"Levels / actors / components",
                      std::format("{} / {} / {}", p.levels, p.actors, p.components)},
                     {"Placements / instances", std::format("{} / {}", p.placements, p.instances)},
                     {"Unassigned components", style::grouped(p.unassigned)},
@@ -60,7 +58,12 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
     }
     a.events.push_back(
         {time, r.activity + " · " + style::result_text(a.result), false, component(p.phase)});
-    r.stages[0] = a;
+    auto& overview = r.stages[int(Page::overview)];
+    overview.result = a.result;
+    overview.elapsed = p.elapsed;
+    overview.diagnostic_summary = a.diagnostic_summary;
+    overview.events = a.events;
+    overview.counts = a.counts;
     return r;
 }
 } // namespace dashboard

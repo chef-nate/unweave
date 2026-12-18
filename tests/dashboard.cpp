@@ -142,6 +142,7 @@ void check_navigation() {
 void check_report() {
     Report data;
     auto& assets = data.stages[int(Page::assets)];
+    assets.result = Result::complete;
     assets.phases = {{"Read", 1.25, ""}, {"Write", 0.75, ""}};
     assets.elapsed = 2;
     assets.events = {{"1", "first", false, 1}, {"2", "second", false, 1}, {"3", "third", false, 2}};
@@ -165,7 +166,43 @@ void check_report() {
           "initial count sort is independent of input order");
 }
 
+void check_availability() {
+    for (auto page : pages)
+        check(!Report{}[page].available(), "stages require a live result");
+
+    Dashboard app({report({}, ""), sample::issues()});
+    auto render = [&](int width, int height) {
+        ftxui::Screen screen(width, height);
+        ftxui::Render(screen, app.render({width, height}));
+        return screen.ToString();
+    };
+    const auto& discovery = app.state.report[Page::assets];
+    check(discovery.available() && !discovery.counts.empty() &&
+              discovery.counts.front().second == "0",
+          "zero is a valid discovery count");
+    for (auto size : {Layout{80, 24}, Layout{140, 44}}) {
+        app.state.show(Page::overview);
+        auto overview = render(size.width, size.height);
+        check(overview.contains("Containers") && overview.contains("N/A"),
+              "discovery results coexist with unavailable stages");
+        for (auto page : {Page::shaders, Page::materials, Page::package}) {
+            app.state.show(page);
+            auto screen = render(size.width, size.height);
+            check(screen.contains("Unavailable") && !screen.contains("REQ-") &&
+                      !app.state.has_submenu() && !app.state.has_table(),
+                  "unavailable pages hide details and drill-downs");
+        }
+        app.handle(Event::Character('i'));
+        check(!app.state.browsing, "shortcut cannot reveal unavailable issues");
+    }
+    app.state.report.stages[int(Page::assets)].counts.clear();
+    app.state.show(Page::assets);
+    check(render(140, 44).contains("Extraction results") && app.state.has_submenu(),
+          "empty counts preserve extraction layout and navigation");
+}
+
 int main() try {
+    check_availability();
     check_report();
     check_navigation();
     Dashboard live({{}, {}});
@@ -225,6 +262,8 @@ int main() try {
     app.handle(Event::Return);
     check(app.state.browsing && app.state.pane == Pane::table && x.count() == 28,
           "initial filtered view");
+    key('e');
+    check(app.state.mode == Mode::browse, "export unavailable even with matching records");
     key('c');
     app.handle(Event::End);
     int top = x.cursor.top;
@@ -286,8 +325,6 @@ int main() try {
     key('q');
     app.handle(Event::Return);
     check(!x.count() && !x.inspecting, "empty results close inspector");
-    key('e');
-    check(app.state.mode == Mode::browse, "empty export disabled");
     key('c');
     check(x.count() == 97 && !x.any, "clear search and rules");
     return 0;

@@ -24,7 +24,7 @@ inline bool pointer_only(Pane pane) {
     return pane == Pane::stats || pane == Pane::extra || pane == Pane::timing ||
            pane == Pane::extraction || pane == Pane::results;
 }
-enum class Mode { browse, search, rule, help, export_view, maps };
+enum class Mode { browse, search, rule, help, maps };
 enum class Control { field, op, value, count };
 struct RuleEditor {
     Rule draft;
@@ -54,7 +54,6 @@ struct State {
     Mode mode = Mode::browse;
     std::string query, log_search;
     RuleEditor editor;
-    bool json = false;
     std::vector<int> events;
     Cursor log;
     void show(Page index, bool list = false);
@@ -62,12 +61,10 @@ struct State {
     void sort_table(Field field);
     void sort_causes(bool counts);
     bool has_submenu() const {
-        return page == Page::assets ||
-               (page == Page::shaders && report[page].result != Result::unavailable);
+        return report[page].available() && (page == Page::assets || page == Page::shaders);
     }
     bool has_table() const {
-        return page == Page::overview ||
-               (page == Page::shaders && report[page].result != Result::unavailable);
+        return report[page].available() && (page == Page::overview || page == Page::shaders);
     }
     void focus_content();
     bool focused(Pane p) const {

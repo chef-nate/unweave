@@ -97,6 +97,8 @@ The [dashboard](../development/setup.md#dashboard) lives in `apps/dashboard`. Th
 
 Application headers live under `include/dashboard/` and implementations under `src/`. The main thread owns the terminal and polls a small snapshot every 100 ms during a run. Only tests use the fixtures in `tests/sample.cpp`.
 
+Dashboard stages default to `Result::unavailable`. Set a stage’s result in `src/live.cpp` when it has a live producer. Its status controls access to timings, diagnostics and drill-downs. Counts belong to the stage, so a measured zero stays visible and missing results display as N/A.
+
 | Responsibility | Where to change it |
 | --- | --- |
 | Presentation data | `data.hpp` describes the report, stage timings, counts and diagnostics. `explorer.hpp` holds issue records and filter rules. Both are independent of FTXUI. |

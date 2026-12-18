@@ -74,8 +74,6 @@ bool Dashboard::handle(Event e) {
         }
     } else if (e == Event::Character("f"))
         state.pane = Pane::filters;
-    else if (e == Event::Character("e") && x.count())
-        state.mode = Mode::export_view;
     else if (e == Event::Character("c")) {
         x.rules.clear();
         x.any = false;

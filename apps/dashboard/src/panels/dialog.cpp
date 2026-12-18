@@ -24,12 +24,11 @@ Element shortcuts() {
          section("Map selection"), key("Type", "Narrow paths"), key("↑ / ↓", "Select map"),
          key("Enter", "Run map"), key("Esc", "Close picker"), blank(), section("Diagnostics"),
          key("/", "Filter events"), key("c", "Clear filter"), key("Enter / Esc", "Apply / cancel"),
-         blank(), section("Unavailable"), label("Shaders, materials and packaging", disabled)});
+         blank(), section("Run status"), label("N/A indicates unavailable data", disabled)});
     return hbox({navigation | flex, separatorLight() | color(outline), text("  "), actions | flex});
 }
 } // namespace
 Element dialog(View d) {
-    auto& x = d.state.issues;
     Elements lines{blank()};
     std::string title;
     int height = 15;
@@ -54,26 +53,6 @@ Element dialog(View d) {
         lines = {shortcuts(), separatorLight() | color(outline),
                  ends(label("m Maps   r Run   x Cancel", muted),
                       d.hit.link(label("Esc Close", primary, true), Event::Escape))};
-    } else if (d.state.mode == Mode::export_view) {
-        title = "Export filtered view";
-        height = 12;
-        lines.push_back(metric("Matching records",
-                               std::format("{} / {}", x.count(), x.records.size()), warning));
-        lines.push_back(metric("Sort order", order(x)));
-        lines.push_back(blank());
-        lines.push_back(ends(
-            label("Format", muted),
-            hbox({label(d.state.json ? "  CSV  " : "‹ CSV ›", d.state.json ? muted : selection) |
-                      reflect(d.hit.csv),
-                  text("  "),
-                  label(d.state.json ? "‹ JSON ›" : "  JSON  ", d.state.json ? selection : muted) |
-                      reflect(d.hit.json)})));
-        lines.push_back(label("Destination (disabled)", disabled));
-        lines.push_back(
-            label(d.state.json ? "  ./shader-issues.json" : "  ./shader-issues.csv", muted));
-        lines.push_back(blank());
-        lines.push_back(ends(label("Export unavailable", warning),
-                             d.hit.link(label("Esc Cancel", muted), Event::Escape)));
     } else {
         title = d.state.editor.adding ? "Add filter rule" : "Edit filter rule";
         auto& r = d.state.editor.draft;

@@ -41,12 +41,6 @@ bool Dashboard::editor(Event e) {
             state.mode = Mode::browse;
         return true;
     }
-    if (state.mode == Mode::export_view) {
-        if (e == Event::ArrowLeft || e == Event::ArrowRight || e == Event::Tab ||
-            e == Event::TabReverse)
-            state.json = !state.json;
-        return true;
-    }
     if (state.mode == Mode::search) {
         if (e == Event::Return) {
             if (state.browsing) {

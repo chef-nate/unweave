@@ -16,7 +16,7 @@ Element diagnostics(View d, int height) {
     int capacity = std::max(1, height - 3);
     d.hit.log_capacity = capacity;
     int first = d.state.log.first(d.state.events.size(), capacity);
-    auto total = stage.diagnostic_summary;
+    auto total = stage.available() ? stage.diagnostic_summary : "";
     if (int(d.state.events.size()) > capacity)
         total = std::format("{} / {}  ", d.state.log.selected + 1, d.state.events.size()) + total;
     Elements rows{ends(hbox({label("/ Filter: ", muted), query}) | flex | reflect(d.hit.search),
@@ -33,7 +33,7 @@ Element diagnostics(View d, int height) {
                   label(clipped(event.message, l.content - 17), selected ? selection : fg)}));
     }
     if (visible.empty())
-        rows.push_back(label("No matching events", muted));
+        rows.push_back(label(stage.available() ? "No matching events" : "N/A", muted));
     else
         rows.push_back(vbox(std::move(visible)) | reflect(d.hit.log_rows));
     return d.panel(Pane::logs, labels_for(d.state.page).diagnostics, std::move(rows), 0, info);

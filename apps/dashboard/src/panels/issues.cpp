@@ -30,7 +30,7 @@ Element inspector(View d, const Issue& r) {
     field(l.narrow ? "Uses" : "Affected uses", r.affected);
     lines.push_back(filler());
     lines.push_back(
-        ends(blank(), d.hit.link(label("d Hide preview", muted), Event::Character("d"))));
+        ends(blank(), d.hit.link(label("d Hide detail", muted), Event::Character("d"))));
     return d.panel(Pane::inspector, "Inspection: " + r.subject, std::move(lines), l.inspector,
                    secondary);
 }
@@ -46,17 +46,14 @@ Element issues(View d) {
                                                    : clipped(x.search, l.content - 36),
                                   muted);
     auto range = std::format("{}–{} / {}  ", end ? first + 1 : 0, end, x.count());
-    Elements lines{
-        ends(hbox({label("/ Search: ‹", muted), search, label("›", muted)}) | flex |
-                 reflect(d.hit.search),
-             hbox({label(range, muted),
-                   x.count() ? d.hit.link(label("e Export…", primary), Event::Character("e"))
-                             : label("Disabled", disabled)})),
-        ends(d.hit.link(label(std::format("{} filter rule{}", x.rules.size(),
-                                          x.rules.size() == 1 ? "" : "s"),
-                              muted),
-                        Event::Character("f")),
-             d.hit.link(label("Sort: " + order(x), muted), Event::Character("s")))};
+    Elements lines{ends(hbox({label("/ Search: ‹", muted), search, label("›", muted)}) | flex |
+                            reflect(d.hit.search),
+                        hbox({label(range, muted), label("Export N/A", disabled)})),
+                   ends(d.hit.link(label(std::format("{} filter rule{}", x.rules.size(),
+                                                     x.rules.size() == 1 ? "" : "s"),
+                                         muted),
+                                   Event::Character("f")),
+                        d.hit.link(label("Sort: " + order(x), muted), Event::Character("s")))};
     if (l.roomy)
         lines.push_back(blank());
     int subject = l.content > 120 ? 16 : 14, origin = l.content > 120 ? 16 : 13,

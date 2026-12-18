@@ -46,17 +46,19 @@ Element sidebar(View d) {
         stats.push_back(blank());
     stats.push_back(metric("Elapsed", seconds(stage.elapsed), info));
     auto result = ends(label("Result", muted), result_label(stage.result));
-    if (d.state.page == Page::overview) {
+    if (!stage.available()) {
+        side.push_back(d.panel(Pane::stats, "Stage", {result_label(stage.result)}, 0, disabled));
+    } else if (d.state.page == Page::overview) {
         stats.insert(stats.end(),
                      {metric("Workers", grouped(report.workers)),
                       metric("Warnings", grouped(report.warnings), warning),
                       metric("Errors", grouped(report.errors), error_color(report.errors)),
                       result});
-        if (!full && report.counts.empty())
+        if (!full && report[Page::materials].available())
             stats.push_back(metric("Materials", grouped(report.bindings.missing()), warning));
         side.push_back(d.panel(Pane::stats, l.narrow ? "Run" : "Run summary", std::move(stats),
                                full ? 10 : 0, info));
-        if (full && report.counts.empty()) {
+        if (full && report[Page::materials].available()) {
             side.push_back(blank());
             side.push_back(d.panel(
                 Pane::extra, "Unresolved",
@@ -64,8 +66,6 @@ Element sidebar(View d) {
                  d.hit.link(label("Open Materials", primary), Event::Character("4"))},
                 0, secondary));
         }
-    } else if (stage.result == Result::unavailable) {
-        side.push_back(d.panel(Pane::stats, "Stage", {result_label(stage.result)}, 0, disabled));
     } else if (d.state.page == Page::assets) {
         std::vector<Tab> parts_menu{{l.narrow ? "All" : "All components"}};
         for (const auto& phase : stage.phases)
@@ -121,7 +121,7 @@ Element sidebar(View d) {
                                mat ? (l.narrow ? "Materials" : "Material summary")
                                    : (l.narrow ? "Package" : "Package summary"),
                                std::move(stats), full ? 10 : 0, info));
-        if (full && report.counts.empty()) {
+        if (full) {
             side.push_back(blank());
             side.push_back(d.panel(
                 Pane::extra, "Inspect",

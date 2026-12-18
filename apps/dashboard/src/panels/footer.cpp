@@ -62,9 +62,11 @@ Element footer(View d) {
         } else if (d.state.pane == Pane::views && d.state.page == Page::shaders &&
                    d.state.has_table())
             key("Enter", d.state.browsing ? "Summary" : "Issues", Event::Return);
-        else if (d.state.pane == Pane::views && d.state.page == Page::assets)
+        else if (d.state.pane == Pane::views && d.state.page == Page::assets &&
+                 d.state.has_submenu())
             key("Enter", "Parts", Event::Return);
-        else if (d.state.pane == Pane::views && d.state.page == Page::overview)
+        else if (d.state.pane == Pane::views && d.state.page == Page::overview &&
+                 d.state.has_table())
             key("Enter", "Pipeline", Event::Return);
         else
             key("Enter", "Open", Event::Return);
