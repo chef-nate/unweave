@@ -80,7 +80,7 @@ The historical association survey reached 6,451 of 6,485 material uses with cand
 
 ### Before or during asset extraction
 
-Use the [CUE4Parse extraction inventory](interop.md#extraction-requirements-for-milestone-1) for reader names, raw property access, target-specific decoding and limits of stock data. The current evidence is sufficient to start. During normal reads, check the selected cook for omitted defaults, nonempty foliage custom data, instance reorder and lighting arrays, and any required precision lost in the reader. Preserve distinctions between missing data, serialized zeros and inherited defaults.
+Use the [CUE4Parse extraction inventory](interop.md#extraction-requirements-for-milestone-1) for reader names, raw property access, target-specific decoding and limits of stock data. The current evidence is sufficient to start. The pinned reader widens both index formats to uint. [Preserving the original width](interop.md#source-index-width) requires exposing the flag it already reads. During normal reads, check the selected cook for omitted defaults, nonempty foliage custom data, instance reorder and lighting arrays, and any required precision lost in the reader. Preserve distinctions between missing data, serialized zeros and inherited defaults.
 
 ### During shader analysis and material resolution
 
@@ -460,6 +460,8 @@ For dimensions of sizes n0,n1,…, a mixed-radix ID is `d0+n0*(d1+n1*(…))`. De
 ### Pipeline state cache
 
 **Pipeline cache inventory.** No named `.shk` or `.scl.csv` in the surveyed manifest/mounted index. `ShooterGame/Content/PipelineCaches/Windows/ShooterGame_PCD3D_SM6.stable.upipelinecache` in chunk 0 PAK is a pipeline cache. `L/stable-shader-keys.S1bIlM/pipeline-cache-report.json`, `tools/diagnostics/shaders/inspect_shader_pipeline_cache.py::inspect_cache/graphics_state`, `2671c0a` and `tests/test_inspect_shader_pipeline_cache.py` document v25, game 6022148, platform 49, TOC offset 267129, order 2, 664 graphics and three compute entries.
+
+For extraction, start with the [stock pipeline cache reader and its limits](interop.md#where-additional-binary-work-is-justified). Use the layout below to check the projection and recover omitted fields.
 
 **Observed binary layout.** Little-endian packed notation, B=u8, H=u16, I=u32, Q=u64, i=i32, f=f32, x=skipped byte. Check the profile against `RT/RHI/Private/PipelineFileCache.cpp` and `RT/RHI/Public/RHI.h`.
 

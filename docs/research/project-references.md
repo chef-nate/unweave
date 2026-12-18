@@ -8,7 +8,7 @@
 
 | Milestone | First questions |
 | --- | --- |
-| Extraction | Check the [CUE4Parse and Conversion comparison](interop.md#upstream-conversion-and-selective-reuse) before writing a reader. Compare [ExportSession](https://github.com/FabianFG/CUE4Parse/blob/master/CUE4Parse-Conversion/ExportSession.cs) at the historical pin and current upstream for world, landscape and spline dispatch, bounded parallel work and dependencies. Compare FortnitePorting, Uiana and the Session exporter for placement and reuse. Consult retoc for package and shader ordering. |
+| Extraction | Start with the [core and Conversion source comparison](interop.md#upstream-conversion-and-selective-reuse). Check [source index width](interop.md#source-index-width) before promising lossless mesh metadata. Use [retoc for group traversal and core for pipeline caches](interop.md#where-additional-binary-work-is-justified). Evaluate [bcdec for native block decoding](interop.md#ordinary-texture-decoding) and review [host and codec portability](interop.md#dependency-and-platform-checks). |
 | Shader analysis | Start with local UE 5.3.2, UEShaderMapExtractor and DXC. Compare dxil-spirv and SPIRV-Tools where they can simplify instruction analysis. Keep original bindings available. |
 | Material resolution | Establish where FortnitePortingMaterialPorter obtains its graphs, including submodules, access restrictions and editor or source assets. Check whether the technique applies to an ordinary cooked package before assuming graph recovery from DXIL. |
 | Packaging | Start with glTF and fastgltf. Consider MaterialX or USD when an actual expression or scene relationship exceeds the target format. Editable UE assets are a separate possible use case. |
