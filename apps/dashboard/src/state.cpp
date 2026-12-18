@@ -1,0 +1,55 @@
+#include <algorithm>
+#include <dashboard/state.hpp>
+namespace dashboard {
+State::State(Report data, Explorer list) : report(std::move(data)), issues(std::move(list)) {
+    issues.refresh();
+    filter_events();
+    for (auto& cause : issues.choices(Field::cause))
+        causes.emplace_back(cause, std::ranges::count(issues.records, cause, &Issue::cause));
+}
+void State::show(Page index, bool list) {
+    page = index;
+    browsing = list;
+    pane = list ? Pane::table : Pane::views;
+    log_search.clear();
+    filter_events();
+}
+void State::filter_events() {
+    events.clear();
+    log = {};
+    const auto& all = report[page].events;
+    for (int i = 0; i < int(all.size()); ++i) {
+        if (page == Page::assets && component && all[i].component != component)
+            continue;
+        auto& item = all[i];
+        if (contains_text(item.message, log_search) ||
+            contains_text(item.warning ? "WARN" : "INFO", log_search) ||
+            contains_text(item.time, log_search))
+            events.push_back(i);
+    }
+}
+
+void State::sort_table(Field field) {
+    issues.descending = field == issues.sort ? !issues.descending : field == Field::uses;
+    issues.sort = field;
+    issues.refresh();
+}
+void State::sort_causes(bool counts) {
+    if (causes.empty())
+        return;
+    reverse = counts == by_count ? !reverse : !counts;
+    by_count = counts;
+    auto selected = causes[cause].first;
+    std::ranges::sort(causes, [&](const auto& a, const auto& b) {
+        auto order = by_count ? a.second <=> b.second : a.first <=> b.first;
+        return reverse ? order < 0 : order > 0;
+    });
+    cause =
+        std::ranges::find(causes, selected, &std::pair<std::string, int>::first) - causes.begin();
+}
+
+void State::focus_content() {
+    pane = browsing || page == Page::overview || page == Page::shaders ? Pane::table : Pane::logs;
+}
+
+} // namespace dashboard

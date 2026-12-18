@@ -1,7 +1,7 @@
-#include <dashboard/explorer.hpp>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <dashboard/explorer.hpp>
 #include <optional>
 
 namespace dashboard {
@@ -70,7 +70,7 @@ std::vector<std::string> Explorer::choices(Field field) const {
     return options;
 }
 void Explorer::refresh() {
-    int previous = count() ? results[selected] : -1;
+    int previous = count() ? results[cursor.selected] : -1;
     results.clear();
     for (int i = 0; i < static_cast<int>(records.size()); ++i) {
         const auto& r = records[i];
@@ -93,20 +93,20 @@ void Explorer::refresh() {
         return value(records[a], sort) < value(records[b], sort);
     });
     auto it = std::ranges::find(results, previous);
-    selected = it == results.end() ? 0 : static_cast<int>(it - results.begin());
+    cursor.selected = it == results.end() ? 0 : static_cast<int>(it - results.begin());
     if (!count())
         inspecting = false;
 }
-int Explorer::first(int height) const {
+int Cursor::first(int count, int height) const {
     return std::clamp(top, std::max(0, selected - height + 1),
-                      std::min(selected, std::max(0, count() - height)));
+                      std::min(selected, std::max(0, count - height)));
 }
-void Explorer::scroll(int offset, int height) {
-    top = std::clamp(first(height) + offset, 0, std::max(0, count() - height));
-    move(offset, height);
+void Cursor::scroll(int offset, int count, int height) {
+    top = std::clamp(first(count, height) + offset, 0, std::max(0, count - height));
+    move(offset, count, height);
 }
-void Explorer::move(int offset, int height) {
-    selected = std::clamp(selected + offset, 0, std::max(0, count() - 1));
-    top = first(height);
+void Cursor::move(int offset, int count, int height) {
+    selected = std::clamp(selected + offset, 0, std::max(0, count - 1));
+    top = first(count, height);
 }
 } // namespace dashboard

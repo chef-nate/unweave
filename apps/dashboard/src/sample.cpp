@@ -1,8 +1,71 @@
-#include <dashboard/sample.hpp>
 #include <algorithm>
+#include <dashboard/sample.hpp>
 #include <format>
 
 namespace dashboard::sample {
+
+Report report() {
+    Report data{.scope = "Ascent  /  13.11.00",
+                .workers = 8,
+                .warnings = 12,
+                .errors = 0,
+                .material_warnings = 5,
+                .levels = 12,
+                .actors = 3420,
+                .instances = 8627,
+                .meshes = {"Meshes", 1212, 1212},
+                .textures = {"Textures", 922, 928},
+                .archives = {"Shader archives", 14, 14},
+                .shaders = {"Shader associations", 6400, 6485},
+                .bindings = {"Material bindings", 6176, 6485},
+                .surfaces = {"Packaged surfaces", 7500, 7812},
+                .unresolved = {{"Shader selection", 85, 309},
+                               {"Resource binding", 173, 309},
+                               {"Unsupported expression", 51, 309}},
+                .stages = {}};
+    data.stages[int(Page::overview)] = {12.21,
+                                        Result::partial,
+                                        "12 warnings",
+                                        {},
+                                        {{"00:04.82", "Assets: 1,212 meshes, 922 textures"},
+                                         {"00:07.98", "Shader analysis completed"},
+                                         {"00:10.72", "309 material inputs unresolved", true},
+                                         {"00:12.21", "312 surfaces omitted"}}};
+    data.stages[int(Page::assets)] = {4.82,
+                                      Result::complete,
+                                      "6 warnings",
+                                      {{"Provider", 0.84, "Provider"},
+                                       {"World & scene", 1.48, "World/scene"},
+                                       {"Mesh & textures", 2.06, "Mesh/texture"},
+                                       {"Shader archives", 0.44, "Shaders"}},
+                                      {{"00:00.84", "Provider indexed", false, 1},
+                                       {"00:02.32", "World and levels extracted", false, 2},
+                                       {"00:04.38", "Mesh and textures extracted", false, 3},
+                                       {"00:04.82", "Shader archives extracted", false, 4}}};
+    data.stages[int(Page::shaders)] = {3.16,
+                                       Result::complete,
+                                       "97 records",
+                                       {},
+                                       {{"00:07.98", "Shader analysis completed"},
+                                        {"00:07.98", "Inspect request and shader record issues"}}};
+    data.stages[int(Page::materials)] = {2.74,
+                                         Result::partial,
+                                         "309 unresolved",
+                                         {{"Shader selection", 0.42, {}},
+                                          {"Preshaders", 0.81, {}},
+                                          {"Resource binding", 1.06, {}},
+                                          {"Outputs", 0.45, {}}},
+                                         {{"00:09.21", "Preshader evaluation finished"},
+                                          {"00:10.27", "173 resource bindings unresolved", true},
+                                          {"00:10.72", "309 inputs unresolved"}}};
+    data.stages[int(Page::package)] = {
+        1.49,
+        Result::partial,
+        "Partial",
+        {},
+        {{"00:12.21", "Packaging completed with 312 surfaces omitted"}}};
+    return data;
+}
 Explorer issues() {
     Explorer data;
     struct Example {
@@ -59,7 +122,6 @@ Explorer issues() {
     data.rules = {{Field::cause, 0, {examples[0].cause, examples[1].cause}},
                   {Field::origin, 0, {"Materials"}},
                   {Field::uses, 0, {}, "2"}};
-    data.refresh();
     return data;
 }
 } // namespace dashboard::sample

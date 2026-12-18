@@ -1,0 +1,46 @@
+#pragma once
+#include <array>
+#include <string>
+#include <vector>
+
+namespace dashboard {
+enum class Page { overview, assets, shaders, materials, package };
+inline constexpr std::array pages{Page::overview, Page::assets, Page::shaders, Page::materials,
+                                  Page::package};
+
+struct Phase {
+    std::string name;
+    double seconds;
+    std::string short_name;
+};
+struct Diagnostic {
+    std::string time, message;
+    bool warning = false;
+    int component = 0;
+};
+enum class Result { complete, partial };
+struct Stage {
+    double elapsed = 0;
+    Result result = Result::complete;
+    std::string total;
+    std::vector<Phase> phases;
+    std::vector<Diagnostic> events;
+};
+struct Coverage {
+    std::string label;
+    int done = 0, total = 0;
+    int missing() const { return total - done; }
+    double fraction() const { return total ? double(done) / total : 0; }
+};
+
+// Presentation values only. Asset records and their storage stay with the caller.
+struct Report {
+    std::string scope;
+    int workers = 0, warnings = 0, errors = 0, material_warnings = 0;
+    int levels = 0, actors = 0, instances = 0;
+    Coverage meshes, textures, archives, shaders, bindings, surfaces;
+    std::vector<Coverage> unresolved;
+    std::array<Stage, pages.size()> stages;
+    const Stage& operator[](Page page) const { return stages[static_cast<int>(page)]; }
+};
+} // namespace dashboard

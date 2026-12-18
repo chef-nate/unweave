@@ -8,7 +8,11 @@ FetchContent_Declare(ftxui
 FetchContent_MakeAvailable(ftxui)
 
 add_library(unweave_dashboard STATIC
-    src/dashboard.cpp
+    src/state.cpp
+    src/input/editor.cpp
+    src/input/keyboard.cpp
+    src/input/mouse.cpp
+    src/input/navigation.cpp
     src/explorer.cpp
     src/sample.cpp
     src/summary.cpp

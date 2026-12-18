@@ -1,4 +1,5 @@
 #include <dashboard/dashboard.hpp>
+#include <dashboard/sample.hpp>
 #include <ftxui/dom/node.hpp>
 #include <ftxui/screen/screen.hpp>
 #include <iostream>
@@ -13,7 +14,7 @@ void check(bool ok, const char* message) {
 }
 
 void check_navigation() {
-    Dashboard app;
+    Dashboard app({sample::report(), sample::issues()});
     using ftxui::Mouse;
     auto draw = [&](int w, int h) {
         ftxui::Screen screen(w, h);
@@ -33,58 +34,65 @@ void check_navigation() {
     auto close = app.hit.shortcuts.back().first;
     check(close.y_min < app.hit.dialog.y_max, "help close action fits inside dialog");
     click(close);
-    check(app.mode == Mode::browse, "click dismisses help");
+    check(app.state.mode == Mode::browse, "click dismisses help");
     draw(140, 44);
     click(app.hit.pages[1]);
-    check(app.page == 1 && app.pane == Pane::views, "click asset tab");
+    check(app.state.page == Page::assets && app.state.pane == Pane::views, "click asset tab");
     draw(100, 32);
     click(app.hit.components[2]);
-    check(app.component == 2 && app.events.size() == 1, "component narrows events");
+    check(app.state.component == 2 && app.state.events.size() == 1, "component narrows events");
     app.handle(Event::ArrowDown);
-    check(app.component == 3, "keyboard continues mouse selection");
+    check(app.state.component == 3, "keyboard continues mouse selection");
     app.handle(Event::ArrowRight);
-    check(app.pane == Pane::logs, "focus diagnostics");
+    check(app.state.pane == Pane::logs, "focus diagnostics");
     app.handle(Event::ArrowLeft);
-    check(app.pane == Pane::sub, "return to components");
+    check(app.state.pane == Pane::sub, "return to components");
     app.handle(Event::ArrowUpCtrl);
-    check(app.pane == Pane::views, "move up in sidebar");
+    check(app.state.pane == Pane::views, "move up in sidebar");
     app.handle(Event::ArrowDown);
     draw(100, 32);
     click(app.hit.components[1]);
-    check(app.browsing && app.pane == Pane::table, "click issues tab");
+    check(app.state.browsing && app.state.pane == Pane::table, "click issues tab");
     draw(100, 32);
     click(app.hit.filters, Mouse::WheelDown);
-    check(app.pane == Pane::filters && app.rule == 1 && !app.issues.selected,
+    check(app.state.pane == Pane::filters && app.state.rule == 1 &&
+              !app.state.issues.cursor.selected,
           "wheel targets filters");
     app.handle(Event::ArrowRight);
-    check(app.pane == Pane::table && !app.issues.any, "focus without changing match logic");
+    check(app.state.pane == Pane::table && !app.state.issues.any,
+          "focus without changing match logic");
     click(app.hit.table, Mouse::WheelDown);
-    check(app.issues.first(22) == 3, "wheel scrolls viewport");
+    check(app.state.issues.cursor.first(app.state.issues.count(), 22) == 3,
+          "wheel scrolls viewport");
     draw(100, 32);
     click(app.hit.rows, Mouse::Left, 1);
-    check(app.issues.selected == 4 && app.issues.inspecting, "select scrolled record");
+    check(app.state.issues.cursor.selected == 4 && app.state.issues.inspecting,
+          "select scrolled record");
     draw(80, 24);
     click(app.hit.inspector);
-    check(app.pane == Pane::inspector, "inspector takes focus");
+    check(app.state.pane == Pane::inspector, "inspector takes focus");
     app.handle(Event::ArrowUpCtrl);
-    check(app.pane == Pane::table, "return to issue rows");
+    check(app.state.pane == Pane::table, "return to issue rows");
     click(app.hit.rows);
-    check(app.issues.selected == 3, "click compressed table after resize");
+    check(app.state.issues.cursor.selected == 3, "click compressed table after resize");
     app.handle(Event::Escape);
     draw(140, 44);
     click(app.hit.rows, Mouse::Left, 24);
-    check(app.issues.selected == 24, "restored row hitboxes");
+    check(app.state.issues.cursor.selected == 24, "restored row hitboxes");
     draw(140, 44);
     click(app.hit.columns[int(Field::cause)]);
-    check(app.issues.sort == Field::cause && !app.issues.descending, "sort by clicked column");
+    check(app.state.issues.sort == Field::cause && !app.state.issues.descending,
+          "sort by clicked column");
     draw(140, 44);
     click(app.hit.rules.front().first);
-    check(app.mode == Mode::rule, "click to edit");
+    check(app.state.mode == Mode::rule, "click to edit");
     draw(140, 44);
     click(app.hit.choices[0]);
-    check(app.draft.values.size() == 1 && app.control == 2, "click toggles value");
+    check(app.state.editor.draft.values.size() == 1 && app.state.editor.control == 2,
+          "click toggles value");
     click(app.hit.pages[0]);
-    check(app.browsing && app.mode == Mode::browse && app.issues.rules[0].values.size() == 2,
+    check(app.state.browsing && app.state.mode == Mode::browse &&
+              app.state.issues.rules[0].values.size() == 2,
           "outside click cancels without activating background");
     draw(88, 50);
     click(app.hit.search);
@@ -92,13 +100,32 @@ void check_navigation() {
         app.handle(Event::Character(c));
     app.handle(Event::ArrowLeft);
     app.handle(Event::Character('b'));
-    check(app.query == "abc" && app.pane == Pane::table, "arrows edit search text");
+    check(app.state.query == "abc" && app.state.pane == Pane::table, "arrows edit search text");
+}
+
+void check_report() {
+    Report data;
+    auto& assets = data.stages[int(Page::assets)];
+    assets.phases = {{"Read", 1.25, ""}, {"Write", 0.75, ""}};
+    assets.elapsed = 2;
+    assets.events = {{"1", "first", false, 1}, {"2", "second", false, 1}, {"3", "third", false, 2}};
+    Dashboard app({std::move(data), {}});
+    app.state.show(Page::assets);
+    app.render({100, 32});
+    app.handle(Event::Return);
+    app.handle(Event::ArrowDown);
+    check(app.state.events == std::vector<int>{0, 1}, "filter all events for one phase");
+    app.state.show(Page::shaders);
+    app.state.focus_content();
+    app.handle(Event::Return);
+    check(!app.state.browsing, "empty categories have no drill-down");
 }
 
 int main() try {
+    check_report();
     check_navigation();
-    Dashboard app;
-    auto& x = app.issues;
+    Dashboard app({sample::report(), sample::issues()});
+    auto& x = app.state.issues;
     auto key = [&](char c) { app.handle(Event::Character(c)); };
     app.layout = {140, 44};
     key('2');
@@ -120,30 +147,34 @@ int main() try {
     }
     key('3');
     key('s');
-    check(!app.by_count && app.causes.front().first == "Ambiguous variant", "cause sort");
+    check(!app.state.by_count && app.state.causes.front().first == "Ambiguous variant",
+          "cause sort");
     key('S');
-    check(app.causes.front().first == "Unsupported opcode", "reverse cause sort");
+    check(app.state.causes.front().first == "Unsupported opcode", "reverse cause sort");
     app.handle(Event::Return);
-    check(app.browsing && app.pane == Pane::table && x.count() == 28, "initial filtered view");
+    check(app.state.browsing && app.state.pane == Pane::table && x.count() == 28,
+          "initial filtered view");
     key('c');
     app.handle(Event::End);
-    int top = x.top;
-    int id = x.results[x.selected];
+    int top = x.cursor.top;
+    int id = x.results[x.cursor.selected];
     key('d');
     for (auto layout :
          {Layout{140, 44}, Layout{100, 32}, Layout{88, 50}, Layout{180, 36}, Layout{80, 24}}) {
         app.layout = layout;
         int cap = layout.capacity(x.inspecting);
-        check(cap >= 2 && x.first(cap) + cap == x.count(), "resizing keeps last row visible");
+        check(cap >= 2 && x.cursor.first(x.count(), cap) + cap == x.count(),
+              "resizing keeps last row visible");
     }
     app.layout = {140, 44};
     app.handle(Event::Escape);
-    check(!x.inspecting && x.first(app.layout.capacity(false)) == top, "restore scroll");
+    check(!x.inspecting && x.cursor.first(x.count(), app.layout.capacity(false)) == top,
+          "restore scroll");
     key('s');
     key('S');
     key('1');
     key('i');
-    check(x.results[x.selected] == id, "preserve identity across sort and page switch");
+    check(x.results[x.cursor.selected] == id, "preserve identity across sort and page switch");
 
     key('f');
     key('+');
@@ -165,7 +196,7 @@ int main() try {
     app.handle(Event::Tab);
     key('x');
     app.handle(Event::Return);
-    check(app.mode == Mode::rule && x.rules.size() == 1, "reject invalid number");
+    check(app.state.mode == Mode::rule && x.rules.size() == 1, "reject invalid number");
     app.handle(Event::Backspace);
     key('1');
     key('5');
@@ -185,7 +216,7 @@ int main() try {
     app.handle(Event::Return);
     check(!x.count() && !x.inspecting, "empty results close inspector");
     key('e');
-    check(app.mode == Mode::browse, "empty export disabled");
+    check(app.state.mode == Mode::browse, "empty export disabled");
     key('c');
     check(x.count() == 97 && !x.any, "clear search and rules");
     return 0;

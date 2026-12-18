@@ -4,7 +4,8 @@
 #include <vector>
 
 namespace dashboard {
-enum class Field { cause, origin, subject, context, uses };
+enum class Field { cause, origin, subject, context, uses, count };
+inline constexpr int field_count = int(Field::count);
 struct Issue {
     std::string subject, origin, cause, context;
     int uses;
@@ -21,6 +22,12 @@ struct Rule {
     std::span<const std::string> operators() const;
 };
 
+struct Cursor {
+    int selected = 0, top = 0;
+    int first(int count, int height) const;
+    void move(int offset, int count, int height);
+    void scroll(int offset, int count, int height);
+};
 struct Explorer {
     std::vector<Issue> records;
     std::vector<Rule> rules;
@@ -29,13 +36,10 @@ struct Explorer {
     Field sort = Field::uses;
     bool descending = true;
     std::vector<int> results;
-    int selected = 0, top = 0;
+    Cursor cursor;
     bool inspecting = false;
 
     void refresh();
-    void move(int offset, int height);
-    void scroll(int offset, int height);
-    int first(int height) const;
     int count() const { return static_cast<int>(results.size()); }
     std::vector<std::string> choices(Field field) const;
 };
