@@ -17,24 +17,25 @@ int receive(void* context, const char* bytes, int size, const Row* rows, int cou
         if (!bytes || !rows || size < 0 || count < 1)
             return -1;
         auto& result = *static_cast<Inventory*>(context);
-        auto& container = result.containers.emplace_back();
-        container.packages.reserve(count - 1);
         for (int i = 0; i < count; ++i) {
-            auto [id, length, io] = rows[i];
-            if (length <= 0 || length > size || (io != 0 && io != 1))
+            auto [id, length, kind] = rows[i];
+            if (length <= 0 || length > size)
                 return -1;
             std::string path(bytes, length);
             bytes += length;
             size -= length;
-            if (i == 0) {
-                container.name = std::move(path);
+            if (kind == RowKind::container) {
+                result.containers.emplace_back().name = std::move(path);
                 continue;
             }
+            if (result.containers.empty() || (kind != RowKind::pak && kind != RowKind::io_store))
+                return -1;
             if (path.starts_with("ShooterGame/Content/Maps/") && path.ends_with(".umap"))
                 result.maps.push_back(path);
-            container.packages.push_back({std::move(path), io ? std::optional(id) : std::nullopt});
+            result.containers.back().packages.push_back(
+                {std::move(path), kind == RowKind::io_store ? std::optional(id) : std::nullopt});
+            ++result.package_count;
         }
-        result.package_count += container.packages.size();
         return size == 0 ? 0 : -1;
     } catch (...) {
         return -1;

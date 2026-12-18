@@ -53,6 +53,18 @@ bool check_cook(const Inputs& inputs) {
         return false;
 
     const auto first = scan(inputs);
+#if defined(__linux__)
+    // Check before reopening or giving the GC a chance to finalize leaked TOC handles.
+    const auto directory = std::filesystem::canonical(inputs.containers);
+    for (const auto& fd : std::filesystem::directory_iterator("/proc/self/fd")) {
+        std::error_code ec;
+        const auto target = std::filesystem::read_symlink(fd, ec);
+        if (!ec && target.parent_path() == directory) {
+            std::cerr << "Container still open after session close: " << target << '\n';
+            return false;
+        }
+    }
+#endif
     const auto second = scan(inputs);
     std::size_t ascent = std::ranges::count_if(first.maps, [](const auto& path) {
         return path.starts_with("ShooterGame/Content/Maps/Ascent/");
@@ -69,7 +81,7 @@ bool check_cook(const Inputs& inputs) {
     for (size_t i = 0; i < first.containers.size(); ++i) {
         const auto& a = first.containers[i];
         const auto& b = second.containers[i];
-        if (a.name != b.name ||
+        if (!std::ranges::is_sorted(a.packages, {}, &Package::path) || a.name != b.name ||
             !std::ranges::equal(a.packages, b.packages, [](const Package& x, const Package& y) {
                 return x.path == y.path && x.id == y.id;
             }))

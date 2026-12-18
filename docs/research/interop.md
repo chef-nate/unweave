@@ -10,10 +10,11 @@ The asset library hosts framework-dependent .NET 10 in process. See
    A managed handle owns the provider until the native session closes.
    Open, discovery callbacks and close are serialized. Errors carry a stage
    and a message. Codec instances persist across sessions.
-3. `Session::discover` receives one synchronous batch per mounted reader.
-   The first row names the container. Subsequent rows describe package paths
-   and optional IoStore IDs. Only native copies survive callback return.
-   Native sorting and map selection run after releasing the provider lock.
+3. `Session::discover` receives synchronous batches of UTF-8 paths and
+   16-byte rows. A container row starts a group that can span batches.
+   The callback copies each package path and optional IoStore ID into
+   native storage, retaining game map paths separately. No managed pointer
+   survives the callback. Sorting and map deduplication run outside the lock.
    The CLI prints the same inventory, counts and durations available to a UI.
 
 [Microsoft's native hosting guide](https://learn.microsoft.com/en-us/dotnet/core/tutorials/netcore-hosting)
@@ -23,17 +24,22 @@ and libraries. The Linux test exercises this path even without a cook.
 
 ## Linux discovery results
 
-Five Clang Release invocations in separate processes with the local 13.11.00.6022148
-cook, .NET 10.0.16, native Oodle and zlib-ng produced identical container counts
-and map listings. The OS file cache was warm. Times exclude printing and shutdown.
+Compared commit `888a08d` with the reviewed implementation on the same
+project-local 13.11.00.6022148 cook. Each measurement used one warm-up and
+five fresh Clang Release processes on a Ryzen 7 5800X3D with .NET 10.0.16,
+native Oodle and zlib-ng. The OS file cache was warm. Medians are independent.
+The total sums stage durations per invocation before taking the median and
+excludes printing and shutdown. RSS is the Linux process high-water mark
+from `wait4`, including the runtime, provider and native inventory.
 
-| Operation | Median ms | Range ms |
+| Operation | Before | After |
 | --- | ---: | ---: |
-| Locate runtime and resolve bridge | 35.46 | 34.06–37.56 |
-| Validate inputs, initialize codecs, mappings and provider, register containers | 169.76 | 164.15–176.22 |
-| Submit key, mount, verify globals and readers, load virtual paths | 591.60 | 589.59–628.35 |
-| Enumerate, transfer, sort and discover maps | 193.60 | 189.13–195.47 |
-| Sum per invocation | 993.87 | 988.58–1024.10 |
+| Locate runtime and resolve bridge | 36 ms | 37 ms |
+| Validate inputs, initialize codecs, mappings and provider, register containers | 174 ms | 181 ms |
+| Submit key, mount and finish provider setup | 634 ms | 377 ms |
+| Enumerate, transfer, sort and discover maps | 197 ms | 114 ms |
+| Total through discovery | 1,044 ms | 711 ms |
+| Peak RSS | 488 MiB | 429 MiB |
 
 The provider read global data separately and mounted 14 PAK and 14 IoStore
 indices. All 293,241 UE package entries were in IoStore. Of 925 unique
@@ -42,18 +48,55 @@ This includes sublevels and menu maps. No world was loaded to infer active level
 The integration test compares every package path and ID by origin after
 closing and reopening in one process and checks the BasaltB package identity.
 
-Clang ASan and UBSan passed with leak checking disabled. A separate
-LeakSanitizer run of the input error test reported 58,546 bytes across
-83 allocations at exit with .NET and ICU allocation frames. That test never
-mounts a provider. It cannot establish per-session leakage or leak freedom.
-No suppression is built into the project.
+The before and after inventories had identical SHA-256 digests over the
+ordered container names, package paths, ID presence and values, counts and
+map listings. Payloads were outside the comparison.
 
-If distribution requires a self-contained shared library, evaluate
-[Native AOT exports](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/libraries).
-First verify trimming and AOT compatibility with real extraction cases and
-check the platform-specific native libraries in the
-[CUE4Parse project](https://github.com/FabianFG/CUE4Parse/blob/master/CUE4Parse/CUE4Parse.csproj).
-Revisit deployment alternatives only if distribution requires them.
+### Discovery costs and ownership
+
+- **Mounting.** Work scales with container and index metadata, mappings
+  and configuration reads. Discovery does not decompress the 31.9 GiB
+  payload set. `AbstractFileProvider.LoadVirtualPaths` took 283–297 ms in
+  three instrumented runs scanning files and processing plugin metadata.
+  Physical enumeration does not use aliases. Run this operation once before
+  the first virtual lookup when implementing reference resolution.
+- **Transfer.** Scan each reader's file entries once, using span lookup in
+  `GameFile.UePackageExtensionsSet` to avoid caching name and extension
+  strings. Encode matching paths directly into a reusable 512 KiB buffer
+  alongside 4,096 rows. The buffer can grow for an exceptionally long
+  single path. The snapshot took 72 callbacks versus 28 previously. This
+  trades a few dozen calls for eliminating per-container file arrays,
+  a byte-count pass and temporary storage proportional to the largest
+  container. Instrumented discovery allocations on the managed calling
+  thread fell from 90,273,920 to 594,416 bytes.
+- **Native result.** For F files, P packages, C containers and M game maps,
+  the scan and transfer are linear in F plus path data. Deterministic
+  ordering costs O(C log C + P log P + M log M) string comparisons at worst,
+  with packages sorted independently per container. Long shared prefixes
+  increase comparison cost. Sorting took about 40 ms. Native memory is
+  linear in records and retained path bytes. Owning strings keep results
+  valid after close. Only the small map subset duplicates path contents.
+  Keep an inventory for repeated queries instead of calling discovery
+  repeatedly. There is no second persistent index or parallel sort.
+- **Reader lifetime.** At the pin, `IoStoreReader.Dispose` closes UCAS
+  partitions while `FIoStoreTocResource` retains its TOC archive.
+  `CookProvider.RegisterVfs` constructs the stock readers directly, tracking
+  TOCs and streams pending successful registration. This also propagates
+  failures without rescanning the directory. The Linux test checks
+  `/proc/self/fd` between sessions. Four consecutive scans went from 15
+  open TOCs after each close to zero. A separate 12-scan process reached
+  about 713 MiB peak RSS by scan five, with no higher peak observed at
+  subsequent discovery samples. Runtime and allocator retention mean that
+  process memory need not return to its startup size on close.
+
+**Leak checks.** Valgrind Memcheck 3.25.1 with descriptor tracking found
+no remaining cook descriptors after the fix. It reported 1,470 definitely
+lost bytes in seven CoreCLR/JIT allocation stacks, the same total as the
+input-error test without a mount. The full scan also reported 14,913
+possibly lost bytes. Undefined-value checking was disabled under Memcheck.
+Clang ASan and UBSan ran separately with leak checking disabled. An earlier
+LeakSanitizer input-error run reported 58,546 bytes in .NET and ICU frames.
+These checks do not establish leak freedom for the hosted runtime.
 
 ## Concurrent reader access
 
@@ -101,7 +144,7 @@ MaxDegreeOfParallelism bounds exporter work. Concurrent queues, lazy material ca
 
 ### Opening a cook and following references
 
-Use `DefaultFileProvider` with `VersionContainer(GAME_Valorant, DesktopMobile)`, matching `FileUsmapTypeMappingsProvider` and local codec support. Set **`ReadShaderMaps = true` before material deserialization** for resource-bearing reads. The auto-property on `AbstractFileProvider` defaults to false. Enabling it after a lazy export has already materialized cannot populate that object retroactively. Configure once for the session, initialize, submit required keys, finish `PostMount` and `LoadVirtualPaths`. Do not mutate provider options from concurrent calls.
+Use `DefaultFileProvider` with `VersionContainer(GAME_Valorant, DesktopMobile)`, matching `FileUsmapTypeMappingsProvider` and local codec support. Set **`ReadShaderMaps = true` before material deserialization** for resource-bearing reads. The auto-property on `AbstractFileProvider` defaults to false. Enabling it after a lazy export has already materialized cannot populate that object retroactively. Configure once for the session, initialize, submit required keys, finish `PostMount` and defer `LoadVirtualPaths` until virtual lookup is needed. Do not mutate provider options from concurrent calls.
 
 | Information | Stock entry point | Additional work and data to keep |
 | --- | --- | --- |

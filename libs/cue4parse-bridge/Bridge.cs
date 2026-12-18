@@ -5,16 +5,64 @@ using System.Text;
 using CUE4Parse.Compression;
 using CUE4Parse.Encryption.Aes;
 using CUE4Parse.FileProvider;
+using CUE4Parse.FileProvider.Objects;
 using CUE4Parse.MappingsProvider.Usmap;
 using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.IO;
 using CUE4Parse.UE4.IO.Objects;
 using CUE4Parse.UE4.Objects.Core.Misc;
+using CUE4Parse.UE4.Pak;
+using CUE4Parse.UE4.Readers;
 using CUE4Parse.UE4.Versions;
 
 namespace Unweave;
 
 public static unsafe class Bridge
 {
+    // The pinned IoStoreReader disposes its partitions but not the index archive.
+    // Keep ownership of each TOC and any streams whose reader failed to construct.
+    private sealed class CookProvider(string directory) : DefaultFileProvider(
+        directory, SearchOption.TopDirectoryOnly,
+        new VersionContainer(EGame.GAME_Valorant, ETexturePlatform.DesktopMobile),
+        StringComparer.OrdinalIgnoreCase)
+    {
+        private readonly List<FArchive> owned = [];
+
+        private FArchive OpenArchive(string path)
+        {
+            var archive = new FRandomAccessFileStreamArchive(path, Versions);
+            owned.Add(archive);
+            return archive;
+        }
+
+        public override void RegisterVfs(string file)
+        {
+            // Use the stock readers directly so registration failures reach Open.
+            if (file.EndsWith(".utoc", StringComparison.OrdinalIgnoreCase))
+            {
+                var toc = OpenArchive(file);
+                int firstPartition = owned.Count;
+                PostLoadReader(new IoStoreReader(toc, OpenArchive), isConcurrent: false);
+                owned.RemoveRange(firstPartition, owned.Count - firstPartition);
+            }
+            else
+            {
+                PostLoadReader(new PakFileReader(OpenArchive(file)), isConcurrent: false);
+                owned.RemoveAt(owned.Count - 1);
+            }
+        }
+
+        public override void Dispose()
+        {
+            try { base.Dispose(); }
+            finally
+            {
+                foreach (var archive in owned) archive.Dispose();
+                owned.Clear();
+            }
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct PathView
     {
@@ -23,12 +71,14 @@ public static unsafe class Bridge
         public override string ToString() => Length == 0 ? "" : Encoding.UTF8.GetString(Data, Length);
     }
 
+    public enum RowKind { Pak, IoStore, Container }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct Row
     {
         public ulong PackageId;
         public int Length;
-        public int IsIoStore;
+        public RowKind Kind;
     }
 
     private static string? oodlePath;
@@ -81,20 +131,11 @@ public static unsafe class Bridge
             if (mappings.MappingsForGame?.Types.Count is null or 0)
                 throw new InvalidDataException("No mapped types in usmap");
             stage = "registering containers";
-            provider = new DefaultFileProvider(directory, SearchOption.TopDirectoryOnly,
-                new VersionContainer(EGame.GAME_Valorant, ETexturePlatform.DesktopMobile),
-                StringComparer.OrdinalIgnoreCase);
+            provider = new CookProvider(directory);
             provider.MappingsContainer = mappings;
             provider.ReadShaderMaps = true;
             provider.Initialize();
-            var registered = provider.UnloadedVfs.Select(r => r.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (string file in Directory.EnumerateFiles(directory))
-            {
-                if (Path.GetExtension(file).ToLowerInvariant() is ".pak" or ".utoc" &&
-                    !registered.Contains(Path.GetFileName(file)))
-                    throw new InvalidDataException($"Could not register {file}. Check container and companion files.");
-            }
-            if (!registered.Contains("global.utoc"))
+            if (!provider.UnloadedVfs.Any(r => r.Name.Equals("global.utoc", StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("Missing global.utoc and companion global.ucas");
             *mountTicks = 0;
             var start = Stopwatch.GetTimestamp();
@@ -109,7 +150,8 @@ public static unsafe class Bridge
                 throw new InvalidDataException($"Check AES key and container integrity. Unmounted: {string.Join(", ", failed)}");
             if (provider.GlobalData == null || provider.MountedVfs.Count == 0)
                 throw new InvalidDataException("Expected global data and indexed game containers");
-            provider.LoadVirtualPaths();
+            // Discovery only needs physical paths. LoadVirtualPaths scans the entire
+            // index for plugin aliases and belongs before the first virtual lookup.
             *mountTicks = Stopwatch.GetElapsedTime(start).Ticks;
             return GCHandle.ToIntPtr(GCHandle.Alloc(provider));
         }
@@ -121,7 +163,7 @@ public static unsafe class Bridge
         }
     }
 
-    // One synchronous batch per mounted container. The receiver copies all views before returning.
+    // Container rows start a new group. A group may span several synchronous batches.
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static int Discover(nint session, int rowSize, nint context,
         delegate* unmanaged[Cdecl]<nint, byte*, int, Row*, int, int> receive, byte* error, int size)
@@ -130,32 +172,46 @@ public static unsafe class Bridge
         {
             if (rowSize != sizeof(Row)) throw new InvalidDataException("Bridge row ABI mismatch");
             var provider = (DefaultFileProvider)GCHandle.FromIntPtr(session).Target!;
-            foreach (var reader in provider.MountedVfs.OrderBy(r => r.Name, StringComparer.Ordinal))
+            var extensions = GameFile.UePackageExtensionsSet.GetAlternateLookup<ReadOnlySpan<char>>();
+            var rows = new Row[4096];
+            var bytes = new byte[512 * 1024];
+            int used = 0, count = 0;
+
+            void Flush()
             {
-                var files = reader.Files.Values.Where(f => f.IsUePackage).ToArray();
-                // The first row names the container. Subsequent paths follow in the same byte span.
-                var rows = new Row[files.Length + 1];
-                int total = rows[0].Length = Encoding.UTF8.GetByteCount(reader.Name);
-                for (int i = 0; i < files.Length; i++)
-                {
-                    ref var row = ref rows[i + 1];
-                    row.Length = Encoding.UTF8.GetByteCount(files[i].Path);
-                    total = checked(total + row.Length);
-                    if (files[i] is FIoStoreEntry io)
-                    {
-                        row.IsIoStore = 1;
-                        row.PackageId = io.ChunkId.ChunkId;
-                    }
-                }
-                var bytes = GC.AllocateUninitializedArray<byte>(total);
-                int offset = Encoding.UTF8.GetBytes(reader.Name, bytes);
-                foreach (var file in files)
-                    offset += Encoding.UTF8.GetBytes(file.Path, bytes.AsSpan(offset));
                 fixed (byte* data = bytes)
                 fixed (Row* records = rows)
-                    if (receive(context, data, offset, records, rows.Length) != 0)
+                    if (receive(context, data, used, records, count) != 0)
                         throw new InvalidDataException("Native caller rejected package batch");
+                used = count = 0;
             }
+
+            void Add(string path, RowKind kind, ulong id = 0)
+            {
+                int capacity = Encoding.UTF8.GetMaxByteCount(path.Length);
+                if (count == rows.Length || capacity > bytes.Length - used)
+                {
+                    if (count > 0) Flush();
+                    if (capacity > bytes.Length) bytes = new byte[capacity];
+                }
+                int length = Encoding.UTF8.GetBytes(path, bytes.AsSpan(used));
+                rows[count++] = new Row { Kind = kind, Length = length, PackageId = id };
+                used += length;
+            }
+
+            foreach (var reader in provider.MountedVfs.OrderBy(r => r.Name, StringComparer.Ordinal))
+            {
+                Add(reader.Name, RowKind.Container);
+                foreach (var file in reader.Files.Values)
+                {
+                    // Use the reader's package set without materializing Name and Extension.
+                    var extension = Path.GetExtension(file.Path.AsSpan());
+                    if (extension.IsEmpty || !extensions.Contains(extension[1..])) continue;
+                    if (file is FIoStoreEntry io) Add(file.Path, RowKind.IoStore, io.ChunkId.ChunkId);
+                    else Add(file.Path, RowKind.Pak);
+                }
+            }
+            if (count > 0) Flush();
             return 0;
         }
         catch (Exception e)
