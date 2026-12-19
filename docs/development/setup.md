@@ -415,6 +415,9 @@ uv run --locked pytest --version
 ```
 
 Optional direnv activation uses the existing `.venv` on POSIX systems.
+To load [local cook paths](#local-discovery) automatically, put the
+`UNWEAVE_*` settings in the Git-ignored `.env.local` at the repository root.
+Use one `NAME=/absolute/path` per line. The file is optional.
 Review `.envrc` and run `direnv allow` after syncing if desired.
 Use `uv add --dev` for new tooling and commit the updated manifest and lockfile together.
 There are no Python tests yet.
