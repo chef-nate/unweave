@@ -187,16 +187,17 @@ bool cohort(const Inputs& inputs) {
                 for (auto& issue : mesh->issues)
                     std::cerr << name << " " << key << " " << issue << '\n';
                 for (auto& lod : mesh->lods) {
-                    wide += lod.indices.source_bits.has_value();
-                    if (lod.indices.source_bits)
-                        ok &= *lod.indices.source_bits == 32 &&
-                              std::ranges::max(lod.indices.values) > 65535;
+                    wide += lod.indices.source_bits == 32;
+                    if (lod.available())
+                        ok &= lod.indices.source_bits == 32 ||
+                              (lod.indices.source_bits == 16 &&
+                               std::ranges::max(lod.indices.values) <= 65535);
                     if (lod.available())
                         ok &= lod.issues.empty();
                     else
                         ok &= lod.positions.empty() && lod.basis.empty() &&
                               lod.indices.values.empty() && !lod.sections.empty() &&
-                              !lod.issues.empty();
+                              lod.issues == std::vector<std::string>{"LOD cooked out"};
                     if (!lod.available())
                         ++unavailable;
                     if (lod.available())

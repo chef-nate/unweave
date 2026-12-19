@@ -1,6 +1,20 @@
 find_program(DOTNET dotnet REQUIRED)
 set(bridge "${PROJECT_SOURCE_DIR}/libs/cue4parse-bridge")
 set(assembly Unweave.Cue4ParseBridge)
+include(FetchContent)
+find_package(Git REQUIRED)
+set(UNWEAVE_CUE4PARSE_URL "https://codeload.github.com/FabianFG/CUE4Parse/tar.gz/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c" CACHE STRING "Pinned CUE4Parse archive or local copy")
+set(patch "${bridge}/reader.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${patch}")
+file(SHA256 "${patch}" revision)
+string(SUBSTRING "${revision}" 0 12 revision)
+FetchContent_Declare(cue4parse
+    URL "${UNWEAVE_CUE4PARSE_URL}"
+    URL_HASH SHA256=880c84a303a67847104c3a9355218a2cb2873af50865e0339c300759e089c918
+    SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/cue4parse-${revision}"
+    SOURCE_SUBDIR CUE4Parse
+    PATCH_COMMAND "${GIT_EXECUTABLE}" apply "${patch}")
+FetchContent_MakeAvailable(cue4parse)
 execute_process(COMMAND "${DOTNET}" msbuild "${bridge}" -getProperty:NetCoreTargetingPackRoot,NETCoreSdkRuntimeIdentifier
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" OUTPUT_VARIABLE sdk COMMAND_ERROR_IS_FATAL ANY)
 string(JSON packs GET "${sdk}" Properties NetCoreTargetingPackRoot)
@@ -15,9 +29,9 @@ list(GET hosts 0 host)
 set(output "${CMAKE_CURRENT_BINARY_DIR}/bridge/$<CONFIG>")
 add_custom_command(OUTPUT "${output}/${assembly}.dll" "${output}/${assembly}.runtimeconfig.json"
     COMMAND "${DOTNET}" build "${bridge}" --configuration "$<IF:$<CONFIG:Debug>,Debug,Release>"
-        --output "${output}"
+        --output "${output}" "-p:Cue4ParseRoot=${cue4parse_SOURCE_DIR}" -p:CUE4PARSE_SKIP_NATIVE=true
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-    DEPENDS "${bridge}/${assembly}.csproj" "${bridge}/packages.lock.json" "${bridge}/Bridge.cs"
+    DEPENDS "${patch}" "${bridge}/${assembly}.csproj" "${bridge}/packages.lock.json" "${bridge}/Bridge.cs"
             "${bridge}/Read.cs" "${bridge}/Lighting.cs" "${bridge}/Level.cs" "${bridge}/Placement.cs" "${bridge}/Material.cs" "${bridge}/Texture.cs" "${bridge}/Collision.cs" "${bridge}/Shaders.cs" "${bridge}/Mesh.cs"
             "${PROJECT_SOURCE_DIR}/global.json" VERBATIM)
 add_custom_target(cue4parse_bridge DEPENDS "${output}/${assembly}.dll" "${output}/${assembly}.runtimeconfig.json")

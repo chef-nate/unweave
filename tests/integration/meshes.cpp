@@ -94,7 +94,7 @@ bool check_meshes(const Inputs& inputs) {
               << " " << frame.z[1] << " " << frame.z[2] << " " << frame.sign << '\n';
     return mesh->identity.path == path && mesh->bounds && mesh->lods.size() == 1 &&
            mesh->issues.empty() && l.available() && l.issues.empty() && l.positions.size() == 12 &&
-           l.indices.values.size() == 18 && !l.indices.source_bits && l.uv_channels == 2 &&
+           l.indices.values.size() == 18 && l.indices.source_bits == 16 && l.uv_channels == 2 &&
            l.uvs.size() == 24 && !l.full_precision_uvs && !l.high_precision_tangents &&
            l.colors.empty() && l.sections.size() == 1 && section.material_slot == 0 &&
            section.first_index == 0 && section.triangles == 6 && section.min_vertex == 0 &&

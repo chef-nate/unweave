@@ -11,6 +11,6 @@
     </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="AssetRipper.TextureDecoder" Version="[2.6.2]" />
-        <PackageReference Include="CUE4Parse" Version="[1.2.2.202612]" />
+        <ProjectReference Include="$(Cue4ParseRoot)/CUE4Parse/CUE4Parse.csproj" />
     </ItemGroup>
 </Project>

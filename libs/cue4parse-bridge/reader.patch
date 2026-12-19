@@ -1,0 +1,63 @@
+--- a/CUE4Parse/UE4/Assets/Exports/StaticMesh/FRawStaticIndexBuffer.cs
++++ b/CUE4Parse/UE4/Assets/Exports/StaticMesh/FRawStaticIndexBuffer.cs
+@@ -6,4 +6,6 @@
+ public class FRawStaticIndexBuffer() : FRawIndexBuffer
+ {
++    public int SourceBits { get; private set; }
++
+     public FRawStaticIndexBuffer(FArchive Ar) : this()
+     {
+@@ -15,4 +17,5 @@
+         {
+             var is32bit = Ar.ReadBoolean();
++            SourceBits = is32bit ? 32 : 16;
+             var data = Ar.ReadBulkArray<byte>();
+             using var tempAr = new FByteArchive("IndicesReader", data, Ar.Versions);
+--- a/CUE4Parse/UE4/Assets/Exports/StaticMesh/FStaticMeshLODResources.cs
++++ b/CUE4Parse/UE4/Assets/Exports/StaticMesh/FStaticMeshLODResources.cs
+@@ -28,4 +28,6 @@
+     public FRawStaticIndexBuffer? WireframeIndexBuffer { get; private set; }
+     public FRawStaticIndexBuffer? AdjacencyIndexBuffer { get; private set; }
++    public enum BufferState { Available, CookedOut, Stripped, EmptyBulk, MissingBulk }
++    public BufferState Buffers { get; private set; }
+     public bool SkipLod => VertexBuffer == null || IndexBuffer?.Buffer == null || PositionVertexBuffer == null;
+
+@@ -95,4 +97,6 @@
+         if (Ar.Game is GAME_LordOfMysteries) Ar.Position += 4;
+
++        if (bIsLODCookedOut) Buffers = BufferState.CookedOut;
++        else if (stripDataFlags.IsAudioVisualDataStripped()) Buffers = BufferState.Stripped;
+         if (!stripDataFlags.IsAudioVisualDataStripped() && !bIsLODCookedOut)
+         {
+@@ -128,4 +132,6 @@
+             {
+                 var bulkData = new FByteBulkData(assetArchive);
++                if (bulkData.Header.ElementCount == 0) Buffers = BufferState.EmptyBulk;
++                else if (bulkData.Data == null) Buffers = BufferState.MissingBulk;
+                 if (bulkData.Header.ElementCount > 0 && bulkData.Data != null)
+                 {
+--- a/CUE4Parse/UE4/Assets/Exports/Material/UMaterialInterface.cs
++++ b/CUE4Parse/UE4/Assets/Exports/Material/UMaterialInterface.cs
+@@ -170,4 +170,6 @@
+     }
+
++    public string? InlineReadError { get; protected set; }
++
+     protected void DeserializeInlineShaderMaps(FAssetArchive Ar)
+     {
+--- a/CUE4Parse/UE4/Assets/Exports/Material/UMaterial.cs
++++ b/CUE4Parse/UE4/Assets/Exports/Material/UMaterial.cs
+@@ -90,4 +90,5 @@
+                 catch (Exception e)
+                 {
++                    InlineReadError = e.GetBaseException().Message;
+                     Log.Error(e, "Failed to deserialize inline shader maps.");
+                     Ar.Position = saved;
+--- a/CUE4Parse/UE4/Assets/Exports/Material/UMaterialInstance.cs
++++ b/CUE4Parse/UE4/Assets/Exports/Material/UMaterialInstance.cs
+@@ -65,4 +65,5 @@
+                     catch (Exception e)
+                     {
++                        InlineReadError = e.GetBaseException().Message;
+                         Log.Error(e, "Failed to deserialize inline shader maps.");
+                         Ar.Position = saved;

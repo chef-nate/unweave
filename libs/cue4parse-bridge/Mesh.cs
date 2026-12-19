@@ -27,6 +27,8 @@ public static unsafe partial class Bridge
     {
         public int Sections, Positions, Basis, Channels, Colors;
         public fixed int Indices[6];
+        public fixed int Widths[6];
+        public int Missing;
         public int Full, High, HasScreen;
         public float Screen, Deviation;
         public int* SectionData;
@@ -145,12 +147,18 @@ public static unsafe partial class Bridge
             High = vertices?.UseHighPrecisionTangentBasis == true ? 1 : 0,
             HasScreen = screen.HasValue ? 1 : 0, Screen = screen ?? 0, Deviation = lod.MaxDeviation
         };
-        row.Indices[0] = lod.IndexBuffer?.Buffer?.Length ?? 0;
-        row.Indices[1] = lod.ReversedIndexBuffer?.Buffer?.Length ?? 0;
-        row.Indices[2] = lod.DepthOnlyIndexBuffer?.Buffer?.Length ?? 0;
-        row.Indices[3] = lod.ReversedDepthOnlyIndexBuffer?.Buffer?.Length ?? 0;
-        row.Indices[4] = lod.WireframeIndexBuffer?.Buffer?.Length ?? 0;
-        row.Indices[5] = lod.AdjacencyIndexBuffer?.Buffer?.Length ?? 0;
+        row.Missing = (int)lod.Buffers;
+        static void Describe(ref LodData row, int i, FRawStaticIndexBuffer? buffer)
+        {
+            row.Indices[i] = buffer?.Buffer?.Length ?? 0;
+            row.Widths[i] = buffer?.SourceBits ?? 0;
+        }
+        Describe(ref row, 0, lod.IndexBuffer);
+        Describe(ref row, 1, lod.ReversedIndexBuffer);
+        Describe(ref row, 2, lod.DepthOnlyIndexBuffer);
+        Describe(ref row, 3, lod.ReversedDepthOnlyIndexBuffer);
+        Describe(ref row, 4, lod.WireframeIndexBuffer);
+        Describe(ref row, 5, lod.AdjacencyIndexBuffer);
         if (reserve(context, &row) != 0) throw new InvalidDataException("Rejected LOD dimensions");
 
         positions.AsSpan().CopyTo(new Span<FVector>(row.PositionData, row.Positions));

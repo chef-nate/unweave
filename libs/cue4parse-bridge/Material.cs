@@ -76,6 +76,7 @@ public static unsafe partial class Bridge
         var cache = material.CachedExpressionData;
         w.Write(cache != null);
         var issues = new List<string>();
+        if (material.InlineReadError is { } error) issues.Add("Inline shader map read: " + error);
         void Parameter(byte kind, FMaterialParameterInfo? info, FName? legacy, string guid)
         {
             w.Write(kind);

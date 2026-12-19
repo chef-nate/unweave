@@ -90,10 +90,15 @@ the timeline.
 ## Managed build
 
 Install a stable .NET 10 SDK in the 10.0.1xx feature band as selected by
-`global.json`. CMake locates the SDK host pack and builds the bridge with locked NuGet dependencies. The first restore may need network access. To build the managed project independently, run
+`global.json`. CMake locates the SDK host pack, downloads the SHA-256 pinned CUE4Parse source
+and applies `libs/cue4parse-bridge/reader.patch` with Git. The patch exposes
+serialized index widths, cooked LOD availability and caught inline material
+read errors. The first restore may need network access. For offline use pass
+`-DUNWEAVE_CUE4PARSE_URL=/absolute/path/to/archive.tar.gz` at configure time
+with the same source archive. Build just the bridge after configuration with
 
 ```sh
-dotnet build libs/cue4parse-bridge
+cmake --build --preset clang-release --target cue4parse_bridge
 ```
 
 ## Local discovery

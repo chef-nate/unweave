@@ -135,6 +135,10 @@ int reserve_lod(void* context, LodData* data) noexcept {
             data->basis > INT32_MAX / std::max(2, data->channels) || data->sections < 0 ||
             data->sections > INT32_MAX / 10 || data->positions < 0 || data->colors < 0)
             return -1;
+        constexpr std::array reasons{"", "LOD cooked out", "Render data stripped",
+                                     "Empty external bulk", "Missing external bulk"};
+        if (data->missing)
+            l.issues.emplace_back(reasons.at(data->missing));
         l.uv_channels = data->channels;
         l.full_precision_uvs = data->full;
         l.high_precision_tangents = data->high;
@@ -154,6 +158,11 @@ int reserve_lod(void* context, LodData* data) noexcept {
         for (auto* buffer : buffers(l)) {
             if (data->indices[i] < 0)
                 return -1;
+            if (data->widths[i]) {
+                if (data->widths[i] != 16 && data->widths[i] != 32)
+                    return -1;
+                buffer->source_bits = data->widths[i];
+            }
             data->index_data[i] = assign(buffer->values, data->indices[i]);
             ++i;
         }
@@ -168,9 +177,6 @@ void validate(StaticMesh& mesh) {
     if (mesh.lods.empty())
         mesh.issues.emplace_back("No conventional LODs");
     for (auto& l : mesh.lods) {
-        for (auto* b : buffers(l))
-            if (std::ranges::any_of(b->values, [](auto v) { return v > UINT16_MAX; }))
-                b->source_bits = 32;
         if (l.high_precision_tangents)
             l.issues.emplace_back("Reader quantized high precision tangent basis to 8 bits");
         for (size_t i = 0; i < l.sections.size(); ++i) {
@@ -179,6 +185,8 @@ void validate(StaticMesh& mesh) {
                 l.issues.push_back(std::format("Section {} invalid slot {}", i, slot));
         }
         if (!l.available()) {
+            if (l.positions.empty() && l.indices.values.empty() && !l.issues.empty())
+                continue;
             l.issues.emplace_back(l.positions.empty() && l.basis.empty() && l.indices.values.empty()
                                       ? "No render buffers"
                                       : "Inconsistent render streams");

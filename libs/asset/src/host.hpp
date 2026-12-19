@@ -72,7 +72,7 @@ struct MeshInfo {
 };
 struct LodData {
     int sections, positions, basis, channels, colors;
-    int indices[6];
+    int indices[6], widths[6], missing;
     int full, high, has_screen;
     float screen, deviation;
     Section* section_data;
