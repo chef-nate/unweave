@@ -427,6 +427,39 @@ The optional `texture_checks workers` run used eight distinct 1024² DXT5 top mi
 
 The Ascent terminal check matched the CLI's 9,983 placements and 1,848 matched resources. A search for StoneBrickWall exported 20 filtered rows. The dashboard cancelled a repeat request, completed another and exited normally. The cancellation check used a live provider and does not establish a maximum cancellation delay.
 
+### Available LODs and default geometry
+
+**Use LOD0 by default in future consumers.** Every static mesh in the
+13.11 cohort had usable LOD0 geometry. Extraction must preserve all
+available LODs in source order, their metadata and screen-size thresholds,
+and the availability diagnostics for missing buffers. Defer dynamic LOD
+selection and automatic simplification until a demonstrated need arises.
+
+Across 927 worlds, the survey deduplicated resources across all 32
+selections and counted placements per streamed occurrence, including
+instances. Only LODs passing `MeshLOD::available()` counted. Of 242 meshes
+with multiple serialized LOD records, 217 had all additional LODs cooked out.
+
+| Available LODs | Unique meshes | Placements |
+| ---: | ---: | ---: |
+| 1 | 13,654 | 197,394 |
+| 2 | 16 | 119 |
+| 3 | 5 | 24 |
+| 4 | 4 | 400 |
+| **Total** | **13,679** | **197,937** |
+
+Only 25 meshes had multiple available LODs. Two windows and two light
+fixtures accounted for 400 of their 543 placements (73.7%). Just 138
+placements were in sublevels named for vistas, a rough proxy for distance.
+None of the 25 meshes exceeded 25 m on any local bounding axis.
+
+**Haven (Triad)** had one available LOD on all 901 meshes. In
+`Triad_Art_Vista`, `Vista_2_MountainsA` spanned 3.81 km in local bounds
+with just 82 triangles. Mountains B and C were two-triangle planes.
+The nine basalt formations in `Triad_Art_Basalt` accounted for 215
+placements. The mountains, both RockCliff meshes and all nine basalt assets had only
+one serialized LOD.
+
 ### Mesh validation and cost
 
 Linux Clang Release on 13.11.00.6022148. Run the [cohort command](../development/setup.md#local-discovery)
