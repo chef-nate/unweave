@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using CUE4Parse.UE4.Assets.Exports.Component.StaticMesh;
 using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
 using CUE4Parse.UE4.Objects.Core.Math;
@@ -8,10 +7,6 @@ namespace Unweave;
 
 public static unsafe partial class Bridge
 {
-    // TransformData has already decomposed this matrix, losing any shear.
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "Transform")]
-    private static extern ref readonly FMatrix SourceMatrix(FInstancedStaticMeshInstanceData value);
-
     // Resolve each property independently. A present null or empty array
     // overrides its archetype just as a populated tag does.
     private static UStaticMeshComponent? PropertyOwner(UStaticMeshComponent mesh, string name)
@@ -150,7 +145,7 @@ public static unsafe partial class Bridge
             if (world != null) Write(data, world);
             else data[..16].Clear();
             for (int i = 0; i < instances.Length; ++i)
-                Write(data[((i + 1) * 16)..], SourceMatrix(instances[i]));
+                Write(data[((i + 1) * 16)..], instances[i].Transform);
         }
         catch (Exception e) when (e is not BatchRejected) { Issue(e.GetBaseException().Message); }
     }

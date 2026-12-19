@@ -181,10 +181,10 @@ with end-of-map RSS falling from about 4,200 MiB to 1,046 MiB.
 component transform for a single mesh. ISM and HISM entries retain the
 original array order, including entries omitted by render ordering.
 `instances[i]` is source index i. Use its optional world matrix directly.
-Unweave reads the pinned reader’s private Transform field with .NET
-UnsafeAccessor because TransformData decomposes the matrix. Multiply
+The pinned patch exposes the original Transform field directly because
+TransformData decomposes the matrix. Multiply
 row-vector local by component world once, retaining nonuniform scale
-and shear. The reader supplies float precision. Recheck the accessor on upgrade.
+and shear. The reader supplies float precision.
 An omitted instance array can inherit from a template. A present empty
 array stays empty. The source path, custom float stream, stride and
 reorder tables refer to the same owner.
@@ -360,7 +360,7 @@ remains unverified.
 
 The conventional extraction controls pass. Full milestone sign-off remains
 open for the stored width and production worker requirements above.
-Other debt includes the pinned private matrix accessor, repeated membership
+Other debt includes repeated membership
 indexing, dashboard counter narrowing and the process-wide provider lock.
 No program analysis or material evaluation was added.
 

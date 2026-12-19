@@ -100,3 +100,12 @@
 +                var idx = header.StoreIndex(packageId);
                  if (idx != -1)
                  {
+--- a/CUE4Parse/UE4/Assets/Exports/Component/StaticMesh/FInstancedStaticMeshInstanceData.cs
++++ b/CUE4Parse/UE4/Assets/Exports/Component/StaticMesh/FInstancedStaticMeshInstanceData.cs
+@@ -6,5 +6,5 @@
+ public class FInstancedStaticMeshInstanceData
+ {
+-    private readonly FMatrix Transform; // don't expose the raw matrix for now
++    public readonly FMatrix Transform;
+
+     public readonly FTransform TransformData;
