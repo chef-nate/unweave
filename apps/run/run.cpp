@@ -178,6 +178,11 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             ++p.warnings;
         };
         for (auto& l : out.scene.levels) {
+            for (auto& [id, fields] : l.environment)
+                for (auto& f : fields)
+                    if (!f.unsupported.empty())
+                        warn(std::format("Unsupported {} field {} · {} export {}", f.unsupported,
+                                         f.name, l.world.path, id));
             for (auto& issue : l.issues)
                 warn(issue + " · " + l.world.path);
             for (auto& m : l.meshes)

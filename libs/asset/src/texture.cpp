@@ -37,11 +37,12 @@ struct Format {
     PixelLayout layout;
 };
 constexpr Format formats[]{
-    {"PF_DXT1", 1, 8, 4, PixelLayout::rgba8},     {"PF_DXT3", 2, 16, 4, PixelLayout::rgba8},
-    {"PF_DXT5", 3, 16, 4, PixelLayout::rgba8},    {"PF_BC4", 4, 8, 1, PixelLayout::r8},
-    {"PF_BC5", 5, 16, 2, PixelLayout::rg8},       {"PF_BC7", 7, 16, 4, PixelLayout::rgba8},
-    {"PF_G8", 0, 1, 1, PixelLayout::r8},          {"PF_B8G8R8A8", 0, 4, 4, PixelLayout::rgba8},
-    {"PF_R8G8B8A8", 0, 4, 4, PixelLayout::rgba8}, {"PF_FloatRGBA", 0, 8, 8, PixelLayout::rgba16f}};
+    {"PF_DXT1", 1, 8, 4, PixelLayout::rgba8},       {"PF_DXT3", 2, 16, 4, PixelLayout::rgba8},
+    {"PF_DXT5", 3, 16, 4, PixelLayout::rgba8},      {"PF_BC4", 4, 8, 1, PixelLayout::r8},
+    {"PF_BC5", 5, 16, 2, PixelLayout::rg8},         {"PF_BC6H", 6, 16, 6, PixelLayout::rgb16f},
+    {"PF_BC7", 7, 16, 4, PixelLayout::rgba8},       {"PF_G8", 0, 1, 1, PixelLayout::r8},
+    {"PF_B8G8R8A8", 0, 4, 4, PixelLayout::rgba8},   {"PF_R8G8B8A8", 0, 4, 4, PixelLayout::rgba8},
+    {"PF_FloatRGBA", 0, 8, 8, PixelLayout::rgba16f}};
 } // namespace
 std::expected<Texture, Error> Session::read_texture(std::string_view path,
                                                     std::optional<size_t> ordinal) {

@@ -185,6 +185,12 @@ bool check_meshes(const Inputs& inputs) {
         throw std::runtime_error("Unavailable LOD lost metadata or acquired invented geometry");
     if (s.read_mesh("/Game/Maps/Ascent/Ascent.Ascent"))
         throw std::runtime_error("Accepted a world as mesh");
+    auto cable = s.read_mesh(
+        "/Game/Environment/FoxTrot/Asset/Props/BoatShipCable/BoatShipCable_0.BoatShipCable_0");
+    if (!cable || !cable->collision ||
+        cable->issues != std::vector<std::string>{"Empty convex shape"} ||
+        !cable->lods.at(0).available())
+        throw std::runtime_error("Empty hull lost or rejected visual geometry");
     auto scene = s.read_scene("/Game/Maps/Ascent/Ascent_Art_A.Ascent_Art_A");
     if (!scene)
         throw std::runtime_error(scene.error().message);
@@ -415,6 +421,8 @@ bool cohort(const Inputs& inputs) {
               << " " << warm.count() << " RSS MiB " << rss() << '\n';
     bool ok = true;
     for (int pass = 0; pass < 2; ++pass) {
+        std::unordered_set<std::string> sampled;
+        std::unordered_map<std::string, size_t> formats;
         std::unordered_set<std::string> seen;
         size_t inherited_meshes = 0, inherited_overrides = 0, clusters = 0, culls = 0,
                visibility = 0;
@@ -431,6 +439,27 @@ bool cohort(const Inputs& inputs) {
                 return;
             }
             auto& p = result.progress;
+            for (auto& l : result.scene.levels)
+                for (auto& [id, fields] : l.environment)
+                    for (auto& field : fields)
+                        if (!field.unsupported.empty())
+                            std::cout << "unsupported " << field.name << " " << field.unsupported
+                                      << "\n";
+            for (auto& [path, t] : result.textures)
+                if (t) {
+                    ++formats[t->format.empty() ? t->identity.class_name : t->format];
+                    if (!t->mips.empty() &&
+                        sampled.insert(t->format + " " + t->identity.class_name).second) {
+                        auto mip = (*session)->read_texture(path, 0);
+                        if (!mip)
+                            throw std::runtime_error(mip.error().message);
+                        auto surface = decode(*mip);
+                        if (!surface)
+                            throw std::runtime_error(surface.error().message);
+                        std::cout << "surface " << path << " " << t->format << " " << t->slices
+                                  << " " << surface->pixels.size() << "\n";
+                    }
+                }
             auto* scene = &result.scene;
             auto& geometry = result.geometry;
             auto& stats = p.meshes;
@@ -493,7 +522,9 @@ bool cohort(const Inputs& inputs) {
                     ok = false;
                     continue;
                 }
-                if (mesh->identity.path != key || !mesh->issues.empty())
+                if (mesh->identity.path != key ||
+                    std::ranges::any_of(mesh->issues,
+                                        [](auto& issue) { return issue != "Empty convex shape"; }))
                     ok = false;
                 if (mesh->lods.empty() || !mesh->lods.front().available()) {
                     std::cerr << "Missing base geometry " << key << '\n';
@@ -660,6 +691,8 @@ bool cohort(const Inputs& inputs) {
         for (auto& map : maps)
             if (!seen.contains(folded(map)))
                 run(map);
+        for (auto& [format, total] : formats)
+            std::cout << "format " << format << " " << total << "\n";
         ok &= inherited_meshes == 21684 && inherited_overrides == 15682 && clusters == 34057 &&
               culls == 18 && visibility == 20464;
         std::cout << "inherited meshes " << inherited_meshes << " override arrays "

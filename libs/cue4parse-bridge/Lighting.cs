@@ -1,6 +1,7 @@
 using CUE4Parse.UE4.Assets.Exports;
 using CUE4Parse.UE4.Assets.Exports.BuildData;
 using CUE4Parse.UE4.Assets.Objects;
+using CUE4Parse.UE4.Assets.Objects.Properties;
 using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.Core.Misc;
 using CUE4Parse.UE4.Objects.UObject;
@@ -91,32 +92,45 @@ public static unsafe partial class Bridge
             {
                 string name = prefix + field.Name.Text;
                 var value = field.Tag?.GenericValue;
-                if (value is FScriptStruct wrapper) value = wrapper.StructType;
-                if (value is FStructFallback nested && field.Name.Text == "Settings")
+                if (field.Tag is ArrayProperty { Value: { } array })
                 {
-                    Fields(nested.Properties, "Settings.");
-                    continue;
+                    w.Write(name + ".Count");
+                    w.Write(field.ArrayIndex);
+                    w.Write((byte)3);
+                    w.Write(array.Properties.Count);
+                    for (int i = 0; i < array.Properties.Count; ++i)
+                        WriteField($"{name}[{i}]", i, array.Properties[i].GenericValue);
                 }
-                w.Write(name);
-                w.Write(field.ArrayIndex);
-                switch (value)
-                {
-                    case FVector v: w.Write((byte)8); w.Write(v.X); w.Write(v.Y); w.Write(v.Z); break;
-                    case FRotator rot: w.Write((byte)8); w.Write(rot.Pitch); w.Write(rot.Yaw); w.Write(rot.Roll); break;
-                    case float f: w.Write((byte)1); w.Write(f); break;
-                    case bool b: w.Write((byte)2); w.Write(b); break;
-                    case int i: w.Write((byte)3); w.Write(i); break;
-                    case FLinearColor c:
-                        w.Write((byte)4); w.Write(c.R); w.Write(c.G); w.Write(c.B); w.Write(c.A); break;
-                    case FColor c:
-                        w.Write((byte)5); w.Write(c.R); w.Write(c.G); w.Write(c.B); w.Write(c.A); break;
-                    case FPackageIndex link: w.Write((byte)6); Link(w, link); break;
-                    case FName n: w.Write((byte)7); w.Write(n.Text); break;
-                    case FGuid id: w.Write((byte)7); w.Write(id.ToString()); break;
-                    case FVector4 v:
-                        w.Write((byte)4); w.Write(v.X); w.Write(v.Y); w.Write(v.Z); w.Write(v.W); break;
-                    default: w.Write((byte)0); w.Write(value?.GetType().Name ?? "null"); break;
-                }
+                else WriteField(name, field.ArrayIndex, value);
+            }
+        }
+        void WriteField(string name, int index, object? value)
+        {
+            if (value is FScriptStruct wrapper) value = wrapper.StructType;
+            if (value is FStructFallback nested)
+            {
+                Fields(nested.Properties, name + ".");
+                return;
+            }
+            w.Write(name);
+            w.Write(index);
+            switch (value)
+            {
+                case FVector v: w.Write((byte)8); w.Write(v.X); w.Write(v.Y); w.Write(v.Z); break;
+                case FRotator rot: w.Write((byte)8); w.Write(rot.Pitch); w.Write(rot.Yaw); w.Write(rot.Roll); break;
+                case float f: w.Write((byte)1); w.Write(f); break;
+                case bool b: w.Write((byte)2); w.Write(b); break;
+                case int i: w.Write((byte)3); w.Write(i); break;
+                case FLinearColor c:
+                    w.Write((byte)4); w.Write(c.R); w.Write(c.G); w.Write(c.B); w.Write(c.A); break;
+                case FColor c:
+                    w.Write((byte)5); w.Write(c.R); w.Write(c.G); w.Write(c.B); w.Write(c.A); break;
+                case FPackageIndex link: w.Write((byte)6); Link(w, link); break;
+                case FName n: w.Write((byte)7); w.Write(n.Text); break;
+                case FGuid id: w.Write((byte)7); w.Write(id.ToString()); break;
+                case FVector4 v:
+                    w.Write((byte)4); w.Write(v.X); w.Write(v.Y); w.Write(v.Z); w.Write(v.W); break;
+                default: w.Write((byte)0); w.Write(value?.GetType().Name ?? "null"); break;
             }
         }
         Fields(obj.Properties, "");

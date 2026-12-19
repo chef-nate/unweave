@@ -65,11 +65,15 @@ int collision(void* context, const uint8_t* data, int length) noexcept {
                 hull.local.scale = vector();
                 hull.vertices = r.rows(vector);
                 hull.indices = r.rows([&] { return r.number(); });
-                if (hull.vertices.empty() || hull.indices.size() % 3 ||
-                    std::ranges::any_of(hull.indices, [&](int i) {
-                        return i < 0 || size_t(i) >= hull.vertices.size();
-                    }))
-                    mesh.issues.emplace_back("Invalid convex shape");
+                if (hull.vertices.empty() && hull.indices.empty())
+                    mesh.issues.emplace_back("Empty convex shape");
+                else if (hull.vertices.empty() || hull.indices.size() % 3 ||
+                         std::ranges::any_of(hull.indices, [&](int i) {
+                             return i < 0 || size_t(i) >= hull.vertices.size();
+                         }))
+                    mesh.issues.emplace_back(
+                        std::format("Invalid convex shape ({} vertices, {} indices)",
+                                    hull.vertices.size(), hull.indices.size()));
                 break;
             }
             default:

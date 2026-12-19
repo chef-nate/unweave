@@ -424,7 +424,7 @@ struct Texture {
     std::optional<size_t> ordinal;
     std::vector<std::uint8_t> payload;
 };
-enum class PixelLayout { r8, rg8, rgba8, rgba16f };
+enum class PixelLayout { r8, rg8, rgba8, rgb16f, rgba16f };
 struct Image {
     int width, height;
     PixelLayout layout;

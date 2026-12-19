@@ -109,6 +109,7 @@ public static unsafe partial class Bridge
                 3 => Bc3.Decompress<ColorRGBA<byte>, byte>(src, width, height, dst),
                 4 => Bc4.Decompress<ColorR<byte>, byte>(src, width, height, dst),
                 5 => Bc5.Decompress<ColorRG<byte>, byte>(src, width, height, dst),
+                6 => Bc6h.Decompress<ColorRGB<Half>, Half>(src, width, height, false, dst),
                 7 => Bc7.Decompress<ColorRGBA<byte>, byte>(src, width, height, dst),
                 _ => throw new InvalidDataException("Unsupported block format")
             };
