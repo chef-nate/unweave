@@ -261,7 +261,7 @@ static Run execute_request(asset::Session* session, const Request& request, std:
                 }
                 ++p.materials;
                 p.resources += m->resources.size();
-                p.parameters += m->parameters.size();
+                p.parameters += m->parameters.size() + m->defaults.size();
                 for (auto& issue : m->issues)
                     warn(issue + " · " + path, issue);
                 if (p.materials % 16 == 0)

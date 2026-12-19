@@ -48,6 +48,23 @@ int main() try {
             throw std::runtime_error("Missing property " + std::string(name));
         return *it;
     };
+    auto value = [&](std::string_view name, CachedDefault::Kind kind) -> const CachedDefault& {
+        auto it = std::ranges::find_if(base.defaults, [&](const auto& d) {
+            return d.kind == kind && d.key.name == name && d.key.index == -1 &&
+                   d.key.association == 2;
+        });
+        if (it == base.defaults.end())
+            throw std::runtime_error("Missing cached " + std::string(name));
+        return *it;
+    };
+    auto& roughness = value("Roughness", CachedDefault::Kind::scalar);
+    if (std::get<float>(roughness.value) != 0.6f || roughness.primitive_index != -1 ||
+        !value("Scale Normal B UVs", CachedDefault::Kind::static_switch)
+             .dynamic_switch.has_value() ||
+        !std::holds_alternative<std::string>(
+            value("Diffuse A", CachedDefault::Kind::texture).value) ||
+        std::get<int>(property(base, "MaterialLayers.Layers.Count").value) != 0)
+        throw std::runtime_error("Incorrect cached material data");
     if (low.uniforms->layout->name != "Material" ||
         std::get<std::string>(property(base, "ShadingModel").value) !=
             "EMaterialShadingModel::MSM_AresEnvironment" ||

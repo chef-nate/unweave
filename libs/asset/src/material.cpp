@@ -32,10 +32,7 @@ struct MaterialReader : Reader {
             break;
         case ParameterKind::layers:
             p.overrides = byte();
-            break;
-        case ParameterKind::cached_texture:
-            p.cache_slot = number();
-            p.soft_path = text();
+            p.layer_key = text();
             break;
         default:
             throw std::runtime_error("Invalid parameter kind");
@@ -123,6 +120,43 @@ struct MaterialReader : Reader {
         m.cached = byte();
         while (auto tag = byte())
             m.parameters.push_back(parameter(tag));
+        for (auto slot = byte(); slot != 255; slot = byte()) {
+            using enum CachedDefault::Kind;
+            auto& d = m.defaults.emplace_back();
+            d.kind = CachedDefault::Kind(slot);
+            d.key = key();
+            switch (d.kind) {
+            case scalar:
+                d.value = real();
+                break;
+            case vector:
+                d.value = Float4{real(), real(), real(), real()};
+                break;
+            case double_vector:
+                for (auto& x : d.value.emplace<std::array<double, 4>>())
+                    x = std::bit_cast<double>(wide());
+                break;
+            case static_switch:
+                d.value = bool(byte());
+                break;
+            case texture:
+            case font:
+            case runtime_virtual:
+            case sparse_volume:
+                d.value = text();
+                break;
+            default:
+                throw std::runtime_error("Invalid cached parameter kind");
+            }
+            if (byte()) {
+                if (d.kind == static_switch)
+                    d.dynamic_switch = bool(byte());
+                else if (d.kind == font)
+                    d.font_page = number();
+                else
+                    d.primitive_index = number();
+            }
+        }
         if (auto n = number(); n >= 0) {
             auto& remap = m.remap.emplace();
             for (int i = 0; i < n; ++i)

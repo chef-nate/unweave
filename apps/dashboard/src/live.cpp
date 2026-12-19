@@ -55,8 +55,8 @@ Explorer results(const unweave::Run& run) {
     for (auto& [_, m] : run.materials)
         if (m)
             asset(m->identity, "Material",
-                  std::format("{} parameters, {} resources", m->parameters.size(),
-                              m->resources.size()),
+                  std::format("{} parameters, {} resources",
+                              m->parameters.size() + m->defaults.size(), m->resources.size()),
                   m->issues.empty() ? "Read" : "Partial");
     auto texture = [&](const auto& t) {
         asset(t.identity, "Texture",

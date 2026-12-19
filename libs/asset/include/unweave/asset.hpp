@@ -333,15 +333,7 @@ struct ParameterKey {
     std::string name;
     int number, association, index; // -1 association means missing identity.
 };
-enum class ParameterKind {
-    scalar = 1,
-    vector,
-    texture,
-    static_switch,
-    static_mask,
-    layers,
-    cached_texture
-};
+enum class ParameterKind { scalar = 1, vector, texture, static_switch, static_mask, layers };
 struct Parameter {
     ParameterKind kind;
     ParameterKey key;
@@ -349,8 +341,24 @@ struct Parameter {
     std::optional<std::array<float, 4>> value;
     bool overrides{};
     ObjectLink texture;
-    int cache_slot{};
-    std::string soft_path;
+    std::string layer_key;
+};
+struct CachedDefault {
+    enum class Kind {
+        scalar,
+        vector,
+        double_vector,
+        texture,
+        font,
+        runtime_virtual,
+        sparse_volume,
+        static_switch
+    };
+    Kind kind;
+    ParameterKey key;
+    std::variant<float, Float4, std::array<double, 4>, std::string, bool> value;
+    std::optional<int> primitive_index, font_page;
+    std::optional<bool> dynamic_switch;
 };
 struct NumericExpression {
     ParameterKey key;
@@ -414,6 +422,7 @@ struct Material {
     // Serialized base and override fields only. Omission does not specify a default.
     std::vector<PropertyField> properties;
     std::vector<Parameter> parameters;
+    std::vector<CachedDefault> defaults;
     std::optional<std::vector<int>> remap;
     std::optional<std::vector<ObjectLink>> references;
     std::vector<std::optional<MaterialResource>> resources;

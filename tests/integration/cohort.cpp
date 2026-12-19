@@ -72,7 +72,7 @@ bool cohort(const Inputs& inputs) {
         std::unordered_set<std::string> sampled;
         std::unordered_map<std::string, size_t> formats;
         std::unordered_set<std::string> seen;
-        size_t placements = 0, matched = 0;
+        size_t placements = 0, matched = 0, stacks = 0, remaps = 0, nonempty = 0, defaults = 0;
         size_t inherited_meshes = 0, inherited_overrides = 0, clusters = 0, culls = 0,
                visibility = 0;
         std::cout << "mesh name placed instances hism custom paint null requested partial failed "
@@ -88,6 +88,17 @@ bool cohort(const Inputs& inputs) {
                 return;
             }
             auto& p = result.progress;
+            for (auto& [_, material] : result.materials) {
+                if (!material)
+                    continue;
+                defaults += material->defaults.size();
+                remaps += material->remap.has_value();
+                nonempty += material->remap && !material->remap->empty();
+                for (auto& f : material->properties)
+                    if (f.name == "MaterialLayers.Layers.Count" && std::get<int>(f.value) > 0)
+                        ++stacks;
+                ok &= material->issues.empty();
+            }
             placements += p.placements;
             matched += p.matched_resources;
             for (auto& l : result.scene.levels)
@@ -350,7 +361,10 @@ bool cohort(const Inputs& inputs) {
                 run(map);
         for (auto& [format, total] : formats)
             std::cout << "format " << format << " " << total << "\n";
+        std::cout << "defaults " << defaults << " stacks " << stacks << " remaps " << remaps
+                  << " populated " << nonempty << '\n';
         std::cout << "placements " << placements << " matched " << matched << '\n';
+        ok &= defaults == 61661 && stacks == 222 && remaps == 15245 && nonempty == 263;
         ok &= placements == 197937 && matched == 46744;
         ok &= inherited_meshes == 21684 && inherited_overrides == 15682 && clusters == 34057 &&
               culls == 18 && visibility == 20464;

@@ -4,6 +4,7 @@ using CUE4Parse.UE4.Assets;
 using CUE4Parse.UE4.Assets.Exports.Material;
 using CUE4Parse.UE4.Assets.Objects;
 using CUE4Parse.UE4.Assets.Objects.Properties;
+using CUE4Parse.UE4.Objects.Core.Math;
 using CUE4Parse.UE4.Objects.UObject;
 
 namespace Unweave;
@@ -122,34 +123,12 @@ public static unsafe partial class Bridge
             {
                 Parameter(6, p.ParameterInfo, null, p.ExpressionGuid.ToString());
                 w.Write(p.bOverride);
-                if (p.Value != null) issues.Add("Static material layer value unsupported");
-            }
-        }
-        if (cache != null)
-        {
-            foreach (var (slot, field) in new[] { (3, "TextureValues"), (5, "RuntimeVirtualTextureValues"),
-                (6, "SparseVolumeTextureValues") })
-            {
-                var tag = cache.Properties.Find(t => t.Name.Text == field);
-                if (tag == null) continue;
-                var entry = cache.Properties.Find(t => t.Name.Text == "RuntimeEntries" && t.ArrayIndex == slot);
-                if (tag.Tag is not ArrayProperty { Value: { } values } ||
-                    entry?.Tag?.GetValue(typeof(FStructFallback)) is not FStructFallback table ||
-                    !table.TryGetValue(out FMaterialParameterInfo[] names, "ParameterInfoSet") ||
-                    names.Length != values.Properties.Count)
-                {
-                    issues.Add($"Unpaired cached {field}");
-                    continue;
-                }
-                for (int i = 0; i < names.Length; ++i)
-                {
-                    Parameter(7, names[i], null, "");
-                    w.Write(slot);
-                    w.Write(((SoftObjectProperty)values.Properties[i]).Value.ToString());
-                }
+                w.Write(p.Value?.KeyString ?? "");
             }
         }
         w.Write((byte)0);
+        if (cache != null) WriteDefaults(w, cache, issues);
+        w.Write((byte)255);
         var remap = instance?.CachedData?.Properties.Find(t => t.Name.Text == "ParentLayerIndexRemap");
         var refs = cache?.Properties.Find(t => t.Name.Text == "ReferencedTextures");
         if (remap?.Tag is ArrayProperty { Value: { } indices } && indices.Properties.All(x => x is IntProperty))
@@ -185,6 +164,69 @@ public static unsafe partial class Bridge
             "MaterialDomain" or "bDisableDepthTest" or "bIsMasked" or "FontParameterValues" or
             "DoubleVectorParameterValues" or "RuntimeVirtualTextureParameterValues" or
             "SparseVolumeTextureParameterValues"));
+        if (cache != null)
+            WriteFields(w, cache.Properties.Where(t => t.Name.Text is "MaterialLayers" or "bHasMaterialLayers"));
+    }
+
+    // RuntimeEntries is a fixed array indexed by EMaterialParameterType.
+    private static void WriteDefaults(BinaryWriter w, FStructFallback cache, List<string> issues)
+    {
+        string[] fields = ["ScalarValues", "VectorValues", "DoubleVectorValues", "TextureValues",
+            "FontValues", "RuntimeVirtualTextureValues", "SparseVolumeTextureValues", "StaticSwitchValues"];
+        for (byte slot = 0; slot < fields.Length; ++slot)
+        {
+            string field = fields[slot];
+            var tag = cache.Properties.Find(t => t.Name.Text == field);
+            var entry = cache.Properties.Find(t => t.Name.Text == "RuntimeEntries" && t.ArrayIndex == slot);
+            if (tag == null && entry == null) continue;
+            if (tag?.Tag is not ArrayProperty { Value: { } values } ||
+                entry?.Tag?.GetValue(typeof(FStructFallback)) is not FStructFallback table ||
+                !table.TryGetValue(out FMaterialParameterInfo[] names, "ParameterInfoSet") ||
+                names.Length != values.Properties.Count)
+            {
+                issues.Add($"Unpaired cached {field}");
+                continue;
+            }
+            if (names.Length == 0) continue;
+            string? companion = slot switch {
+                0 => "ScalarPrimitiveDataIndexValues", 1 => "VectorPrimitiveDataIndexValues",
+                4 => "FontPageValues", 7 => "DynamicSwitchValues", _ => null
+            };
+            var extra = companion == null ? null :
+                (cache.Properties.Find(t => t.Name.Text == companion)?.Tag as ArrayProperty)?.Value;
+            if (companion != null && extra?.Properties.Count != names.Length)
+            {
+                issues.Add($"Unpaired cached {companion}");
+                extra = null;
+            }
+            for (int i = 0; i < names.Length; ++i)
+            {
+                var p = names[i];
+                w.Write(slot);
+                Key(w, p.Name, (int)p.Association, p.Index);
+                var value = values.Properties[i];
+                switch (slot)
+                {
+                    case 0: w.Write(((FloatProperty)value).Value); break;
+                    case 1:
+                        var c = (FLinearColor)value.GetValue(typeof(FLinearColor))!;
+                        w.Write(c.R); w.Write(c.G); w.Write(c.B); w.Write(c.A);
+                        break;
+                    case 2:
+                        var v = (TIntVector4<double>)value.GetValue(typeof(TIntVector4<double>))!;
+                        w.Write(v.X); w.Write(v.Y); w.Write(v.Z); w.Write(v.W);
+                        break;
+                    case 7: w.Write(((BoolProperty)value).Value); break;
+                    default: w.Write(((SoftObjectProperty)value).Value.ToString()); break;
+                }
+                w.Write(extra != null);
+                if (extra != null)
+                {
+                    if (slot == 7) w.Write(((BoolProperty)extra.Properties[i]).Value);
+                    else w.Write(((IntProperty)extra.Properties[i]).Value);
+                }
+            }
+        }
     }
 
     private static void WriteResource(BinaryWriter w, FMaterialResource resource, List<string> issues)
