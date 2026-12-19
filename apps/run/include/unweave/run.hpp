@@ -11,9 +11,9 @@ std::expected<Request, std::string> arguments(int argc, char** argv);
 std::string world_path(std::string map);
 
 enum class Status { running, complete, partial, cancelled, failed };
-enum class Phase { open, discover, levels, meshes, texture, decode, materials, textures };
-inline constexpr std::array phase_names{"Open",    "Discover", "Levels",    "Meshes",
-                                        "Texture", "Decode",   "Materials", "Textures"};
+enum class Phase { open, discover, levels, meshes, texture, decode, materials, textures, shaders };
+inline constexpr std::array phase_names{"Open",   "Discover",  "Levels",   "Meshes",     "Texture",
+                                        "Decode", "Materials", "Textures", "Shader data"};
 struct Progress {
     Status status = Status::running;
     Phase phase = Phase::open;
@@ -21,7 +21,8 @@ struct Progress {
     void tick(double seconds);
     asset::MeshProgress meshes;
     double elapsed{}, opening{}, discovery{}, traversal{}, geometry{}, texture_read{}, decoding{},
-        material_read{}, texture_metadata{};
+        material_read{}, texture_metadata{}, shader_read{};
+    size_t archives{}, shader_maps{}, outputs{}, groups{}, psos{}, matched_resources{};
     size_t materials{}, resources{}, parameters{}, textures{}, mips{}, failed_assets{},
         registries{}, builds{}, lit_lods{}, environment{}, unsupported_fields{};
     size_t containers{}, packages{}, maps{}, levels{}, actors{}, components{}, placements{},
@@ -33,6 +34,7 @@ struct Run {
     asset::Scene scene;
     asset::Geometry geometry;
     asset::Materials materials;
+    asset::ShaderCatalog shaders;
     std::unordered_map<std::string, std::expected<asset::Texture, asset::Error>> textures;
     std::optional<asset::Texture> texture;
     std::optional<asset::Image> image;
@@ -46,4 +48,6 @@ struct Run {
 };
 Run run(const Request&, std::stop_token stop = {},
         const std::function<void(const Progress&)>& publish = {});
+// Reuse a mounted provider for successive map selections.
+Run run_map(asset::Session&, std::string world, std::stop_token stop = {});
 } // namespace unweave

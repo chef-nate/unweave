@@ -42,10 +42,50 @@ struct MaterialReader : Reader {
         }
         return p;
     }
+    FrozenMetadata metadata() {
+        FrozenMetadata m{};
+        m.alignment = number();
+        m.flags = word();
+        auto integers = [&] { return rows([&] { return number(); }); };
+        auto hashes = [&] { return rows([&] { return wide(); }); };
+        auto names = [&] { return rows([&] { return FrozenMetadata::Name{text(), integers()}; }); };
+        m.script = names();
+        m.minimal = names();
+        m.vtables = rows([&] {
+            return FrozenMetadata::VTable{wide(),
+                                          rows([&] { return std::array{number(), number()}; })};
+        });
+        m.types = hashes();
+        m.factories = hashes();
+        m.dependencies = rows([&] { return FrozenMetadata::Dependency{text(), word(), text()}; });
+        auto slot = [&] {
+            FrozenSlot s{number(), {}};
+            if (byte())
+                s.shader = FrozenShader{wide(),
+                                        number(),
+                                        number(),
+                                        word(),
+                                        word(),
+                                        number(),
+                                        hashes(),
+                                        integers(),
+                                        rows([&] {return FrozenShader::Binding{number(),number(),number()}; })};
+            return s;
+        };
+        auto group = [&](std::optional<uint64_t> vf) {
+            return FrozenMap{vf, rows(slot),
+                             rows([&] { return FrozenMap::Pipeline{wide(), rows(slot)}; })};
+        };
+        m.root = group({});
+        m.meshes = rows([&] { return group(wide()); });
+        return m;
+    }
     std::optional<MaterialResource> resource() {
         if (!byte())
             return {};
-        MaterialResource r{text(), text(), text(), text(), text(), bytes(), {}};
+        MaterialResource r{text(), text(), text(), text(), text(), bytes(), {}, {}};
+        if (byte())
+            r.metadata = metadata();
         if (!byte())
             return r;
         auto& u = r.uniforms.emplace();

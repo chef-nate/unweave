@@ -194,6 +194,91 @@ public static unsafe partial class Bridge
         w.Write(map.ShaderMapId.FeatureLevel.ToString());
         w.Write(map.ShaderMapId.CookedShaderMapIdHash?.ToString() ?? "");
         Bytes(map.FrozenArchive?.FrozenObject);
+        if (map.FrozenArchive is { } image && map.PointerTable is FShaderMapPointerTable table &&
+            map.Content is FMaterialShaderMapContent content)
+        {
+            w.Write(true);
+            w.Write((int)image.LayoutParameters.MaxFieldAlignment);
+            w.Write((uint)image.LayoutParameters.Flags);
+            foreach (var names in new[] { image.ScriptNames, image.MinimalNames })
+            {
+                w.Write(names.Length);
+                foreach (var name in names)
+                {
+                    w.Write(name.Name.Text);
+                    w.Write(name.Patches.Length);
+                    foreach (var patch in name.Patches) w.Write((int)patch.Offset);
+                }
+            }
+            w.Write(image.VTables.Length);
+            foreach (var v in image.VTables)
+            {
+                w.Write(v.TypeNameHash);
+                w.Write(v.Patches.Length);
+                foreach (var p in v.Patches) { w.Write(p.VTableOffset); w.Write(p.Offset); }
+            }
+            foreach (var types in new[] { table.Types, table.VFTypes })
+            {
+                w.Write(types.Length);
+                foreach (var type in types) w.Write(type.Hash);
+            }
+            w.Write(table.TypeDependencies.Length);
+            foreach (var d in table.TypeDependencies)
+            {
+                w.Write(d.Name.ToString() ?? ""); w.Write(d.SavedLayoutSize); w.Write(d.SavedLayoutHash.ToString());
+            }
+            void Shader(FShader? shader, int permutation)
+            {
+                w.Write(permutation);
+                w.Write(shader != null);
+                if (shader == null) return;
+                w.Write(shader.Type.Hash);
+                w.Write((int)shader.Target.Frequency);
+                w.Write(shader.ResourceIndex);
+                w.Write(shader.SortKey);
+                w.Write(shader.Bindings.StructureLayoutHash);
+                w.Write((int)shader.Bindings.RootParameterBufferIndex);
+                w.Write(shader.UniformBufferParameterStructs.Length);
+                foreach (var item in shader.UniformBufferParameterStructs) w.Write(item.Hash);
+                w.Write(shader.UniformBufferParameters.Length);
+                foreach (var item in shader.UniformBufferParameters) w.Write((int)item.BaseIndex);
+                w.Write(shader.Bindings.ResourceParameters?.Length ?? 0);
+                foreach (var item in shader.Bindings.ResourceParameters ?? [])
+                {
+                    w.Write((int)item.ByteOffset); w.Write((int)item.BaseIndex); w.Write((int)item.BaseType);
+                }
+            }
+            void Rows(FShaderMapContent group)
+            {
+                if (group.Shaders.Length != group.ShaderPermutations.Length ||
+                    group.Shaders.Length != group.ShaderTypes.Length) throw new InvalidDataException("Shader array mismatch");
+                w.Write(group.Shaders.Length);
+                for (int i = 0; i < group.Shaders.Length; ++i)
+                {
+                    if (group.Shaders[i].Type.Hash != group.ShaderTypes[i].Hash)
+                        throw new InvalidDataException("Shader type mismatch");
+                    Shader(group.Shaders[i], group.ShaderPermutations[i]);
+                }
+                w.Write(group.ShaderPipelines.Length);
+                foreach (var pipeline in group.ShaderPipelines)
+                {
+                    w.Write(pipeline.TypeName.Hash);
+                    if (pipeline.Shaders.Length != pipeline.PermutationIds.Length)
+                        throw new InvalidDataException("Pipeline permutation mismatch");
+                    w.Write(pipeline.Shaders.Length);
+                    for (int i = 0; i < pipeline.Shaders.Length; ++i)
+                        Shader(pipeline.Shaders[i], pipeline.PermutationIds[i]);
+                }
+            }
+            Rows(content);
+            w.Write(content.OrderedMeshShaderMaps.Length);
+            foreach (var mesh in content.OrderedMeshShaderMaps)
+            {
+                w.Write(mesh.VertexFactoryTypeName.Hash);
+                Rows(mesh);
+            }
+        }
+        else w.Write(false);
         var u = (map.Content as FMaterialShaderMapContent)?.MaterialCompilationOutput.UniformExpressionSet;
         w.Write(u != null);
         if (u == null) { issues.Add("Missing uniform expressions"); return; }

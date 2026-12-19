@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unweave/shader_resources.hpp>
 #include <variant>
 #include <vector>
 
@@ -393,6 +394,7 @@ struct MaterialResource {
     std::string hash, platform, quality, feature, map_id;
     std::vector<uint8_t> frozen;
     std::optional<Uniforms> uniforms;
+    std::optional<FrozenMetadata> metadata;
 };
 struct Material {
     ObjectIdentity identity;
@@ -444,6 +446,8 @@ class Session {
     std::expected<PackageInfo, Error> read(std::string_view path);
 
     std::expected<Material, Error> read_material(std::string_view path);
+    std::expected<ShaderCatalog, Error> shader_catalog(std::stop_token stop = {});
+    std::expected<ShaderPayload, Error> read_group(const ShaderArchive&, size_t group);
     // Omit the serialized array ordinal for metadata alone.
     std::expected<Texture, Error> read_texture(std::string_view path,
                                                std::optional<size_t> ordinal = {});

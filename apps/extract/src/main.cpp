@@ -51,6 +51,10 @@ int main(int argc, char** argv) {
                                  "objects, {} unsupported fields\n",
                                  p.registries, p.builds, p.lit_lods, p.environment,
                                  p.unsupported_fields);
+        std::cout << std::format("{} archives, {} shader maps, {} outputs, {} groups, {} PSOs, {} "
+                                 "matched resources ({:.3f}s)\n",
+                                 p.archives, p.shader_maps, p.outputs, p.groups, p.psos,
+                                 p.matched_resources, p.shader_read);
         auto& m = p.meshes;
         std::cout << std::format("{} bodies, {} boxes, {} spheres, {} capsules, {} hulls ({} "
                                  "vertices), {} opaque physics payloads\n",

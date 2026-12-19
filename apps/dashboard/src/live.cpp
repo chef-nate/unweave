@@ -43,6 +43,7 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
         a.phases.push_back({"Meshes", p.geometry, ""});
         a.phases.push_back({"Materials", p.material_read, ""});
         a.phases.push_back({"Textures", p.texture_metadata, ""});
+        a.phases.push_back({"Shader data", p.shader_read, "Shaders"});
         auto& m = p.meshes;
         a.counts = {
             {"Levels / actors / components",
@@ -50,6 +51,8 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
             {"Environment / registries", std::format("{} / {}", p.environment, p.registries)},
             {"Bodies / primitives / hulls",
              std::format("{} / {} / {}", m.bodies, m.boxes + m.spheres + m.capsules, m.convex)},
+            {"Archives / groups / PSOs", std::format("{} / {} / {}", p.archives, p.groups, p.psos)},
+            {"Matched resources", style::grouped(p.matched_resources)},
             {"Builds / linked LODs", std::format("{} / {}", p.builds, p.lit_lods)},
             {"Placements / instances", std::format("{} / {}", p.placements, p.instances)},
             {"Unassigned components", style::grouped(p.unassigned)},

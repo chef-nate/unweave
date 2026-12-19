@@ -424,19 +424,28 @@ bool cohort(const Inputs& inputs) {
         std::cout << "world unique occurrences streams actors components links depth sockets "
                      "absolute moved nested cross issues nulls other models ms RSS_MiB\n";
         auto run = [&](const std::string& path) {
-            auto start = Clock::now();
-            auto scene = (*session)->read_scene(path, Scope::referenced);
-            auto ms = std::chrono::duration<double, std::milli>(Clock::now() - start);
-
-            if (!scene) {
-                std::cerr << scene.error().message << '\n';
+            auto result = unweave::run_map(**session, path);
+            if (result.error) {
+                std::cerr << result.error->message << '\n';
                 ok = false;
                 return;
             }
-            MeshProgress stats;
-            auto before = Clock::now();
-            auto geometry = (*session)->read_meshes(*scene, {}, [&](auto& p) { stats = p; });
-            auto mesh_ms = std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+            auto& p = result.progress;
+            auto* scene = &result.scene;
+            auto& geometry = result.geometry;
+            auto& stats = p.meshes;
+            auto mesh_ms = p.geometry * 1000;
+            auto ms = std::chrono::duration<double, std::milli>(p.traversal * 1000);
+            std::cout << "assets " << path << " " << p.materials << " " << p.textures << " "
+                      << p.resources << " " << p.matched_resources << " " << p.failed_assets << " "
+                      << p.builds << " " << p.lit_lods << " " << p.environment << " "
+                      << p.unsupported_fields << " " << stats.bodies << " " << stats.opaque << " "
+                      << p.elapsed << " " << p.material_read << " " << p.texture_metadata << " "
+                      << p.shader_read << "\n";
+            for (auto& d : result.diagnostics)
+                if (d.phase >= unweave::Phase::materials)
+                    std::cerr << path << " " << d.message << '\n';
+            ok &= !p.failed_assets && p.archives == 28 && p.resources == p.matched_resources;
             auto memory = rss();
             auto name = path.substr(path.rfind('.') + 1);
             size_t placed = 0, instances = 0, hism = 0, custom = 0, paint = 0, missing_mesh = 0,

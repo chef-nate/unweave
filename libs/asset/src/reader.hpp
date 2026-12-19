@@ -11,7 +11,7 @@ struct Reader {
     std::span<const uint8_t> input;
     std::span<const uint8_t> take(size_t size) {
         if (size > input.size())
-            throw std::runtime_error("Truncated bridge record");
+            throw std::runtime_error("Truncated binary record");
         auto result = input.first(size);
         input = input.subspan(size);
         return result;
@@ -23,6 +23,10 @@ struct Reader {
         if constexpr (std::endian::native == std::endian::big)
             value = std::byteswap(value);
         return value;
+    }
+    uint64_t wide() {
+        uint64_t v = word();
+        return v | (uint64_t(word()) << 32);
     }
     int number() { return std::bit_cast<int>(word()); }
     float real() { return std::bit_cast<float>(word()); }

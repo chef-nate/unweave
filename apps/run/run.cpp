@@ -2,6 +2,7 @@
 #include <charconv>
 #include <cstdlib>
 #include <format>
+#include <unordered_set>
 #include <unweave/run.hpp>
 namespace unweave {
 std::string world_path(std::string map) {
@@ -69,6 +70,8 @@ void Progress::tick(double seconds) {
         decoding = elapsed - opening - texture_read;
     else if (phase == Phase::materials)
         material_read = elapsed - opening - traversal - geometry;
+    else if (phase == Phase::shaders)
+        shader_read = elapsed - opening - traversal - geometry - material_read - texture_metadata;
     else if (phase == Phase::textures)
         texture_metadata = elapsed - opening - traversal - geometry - material_read;
     else if (phase == Phase::meshes)
@@ -76,8 +79,8 @@ void Progress::tick(double seconds) {
     else
         traversal = elapsed - opening;
 }
-Run run(const Request& request, std::stop_token stop,
-        const std::function<void(const Progress&)>& publish) {
+static Run execute_request(asset::Session* session, const Request& request, std::stop_token stop,
+                           const std::function<void(const Progress&)>& publish) {
     using Clock = std::chrono::steady_clock;
     Run out;
     auto& p = out.progress;
@@ -91,18 +94,23 @@ Run run(const Request& request, std::stop_token stop,
         update();
         if (stop.stop_requested())
             return;
-        auto session = asset::Session::open(request.inputs);
-        update();
+        std::unique_ptr<asset::Session> owned;
         if (!session) {
-            out.error = session.error();
-            return;
+            auto opened = asset::Session::open(request.inputs);
+            if (!opened) {
+                out.error = opened.error();
+                return;
+            }
+            owned = std::move(*opened);
+            session = owned.get();
         }
+        update();
         if (stop.stop_requested())
             return;
         if (!request.texture.empty()) {
             p.phase = Phase::texture;
             update();
-            auto texture = (*session)->read_texture(request.texture, request.mip);
+            auto texture = session->read_texture(request.texture, request.mip);
             if (!texture) {
                 out.error = texture.error();
                 return;
@@ -126,7 +134,7 @@ Run run(const Request& request, std::stop_token stop,
         if (request.world.empty()) {
             p.phase = Phase::discover;
             update();
-            auto inventory = (*session)->discover();
+            auto inventory = session->discover();
             if (!inventory) {
                 out.error = inventory.error();
                 return;
@@ -139,27 +147,27 @@ Run run(const Request& request, std::stop_token stop,
         }
         p.phase = Phase::levels;
         update();
-        auto scene = (*session)->read_scene(
-            request.world, asset::Scope::referenced, stop, [&](const asset::Level& l) {
-                ++p.levels;
-                p.registries += l.registry.target.has_value();
-                p.builds += l.builds.size();
-                p.environment += l.environment.size();
-                for (auto& [_, fields] : l.environment)
-                    for (auto& f : fields)
-                        p.unsupported_fields += !f.unsupported.empty();
-                for (auto& mesh : l.meshes)
-                    for (auto& lod : mesh.lods)
-                        p.lit_lods += l.builds.contains(lod.build_id);
-                p.actors += l.actors.size();
-                p.components += l.components.size();
-                for (auto& m : l.meshes) {
-                    p.placements += m.placement_count();
-                    p.instances += m.instances.size();
-                    p.unassigned += !m.mesh.package_index;
-                }
-                update();
-            });
+        auto scene = session->read_scene(request.world, asset::Scope::referenced, stop,
+                                         [&](const asset::Level& l) {
+                                             ++p.levels;
+                                             p.registries += l.registry.target.has_value();
+                                             p.builds += l.builds.size();
+                                             p.environment += l.environment.size();
+                                             for (auto& [_, fields] : l.environment)
+                                                 for (auto& f : fields)
+                                                     p.unsupported_fields += !f.unsupported.empty();
+                                             for (auto& mesh : l.meshes)
+                                                 for (auto& lod : mesh.lods)
+                                                     p.lit_lods += l.builds.contains(lod.build_id);
+                                             p.actors += l.actors.size();
+                                             p.components += l.components.size();
+                                             for (auto& m : l.meshes) {
+                                                 p.placements += m.placement_count();
+                                                 p.instances += m.instances.size();
+                                                 p.unassigned += !m.mesh.package_index;
+                                             }
+                                             update();
+                                         });
         if (!scene) {
             out.error = scene.error();
             return;
@@ -180,7 +188,7 @@ Run run(const Request& request, std::stop_token stop,
         if (stop.stop_requested())
             return;
         p.phase = Phase::meshes;
-        out.geometry = (*session)->read_meshes(out.scene, stop, [&](auto& stats) {
+        out.geometry = session->read_meshes(out.scene, stop, [&](auto& stats) {
             p.meshes = stats;
             update();
         });
@@ -236,8 +244,7 @@ Run run(const Request& request, std::stop_token stop,
                 if (out.materials.contains(path))
                     return;
                 chain.push_back(path);
-                auto& m =
-                    out.materials.emplace(path, (*session)->read_material(path)).first->second;
+                auto& m = out.materials.emplace(path, session->read_material(path)).first->second;
                 if (m && (m->identity.export_index != id.export_index ||
                           m->identity.container != id.container))
                     m = std::unexpected(
@@ -277,8 +284,7 @@ Run run(const Request& request, std::stop_token stop,
             auto& id = *link.target;
             if (out.textures.contains(id.path))
                 return;
-            auto& t =
-                out.textures.emplace(id.path, (*session)->read_texture(id.path)).first->second;
+            auto& t = out.textures.emplace(id.path, session->read_texture(id.path)).first->second;
             if (t && (t->identity.export_index != id.export_index ||
                       t->identity.container != id.container))
                 t = std::unexpected(
@@ -303,6 +309,44 @@ Run run(const Request& request, std::stop_token stop,
                     for (auto& ref : *m->references)
                         inspect(ref);
             }
+        if (stop.stop_requested())
+            return;
+        update();
+        p.phase = Phase::shaders;
+        update();
+        auto catalog = session->shader_catalog(stop);
+        if (!catalog) {
+            out.error = catalog.error();
+            return;
+        }
+        out.shaders = std::move(*catalog);
+        for (auto& issue : out.shaders.issues)
+            warn(issue);
+        p.archives = out.shaders.archives.size();
+        std::unordered_set<std::string_view> sm5, sm6;
+        for (auto& a : out.shaders.archives) {
+            p.shader_maps += a.maps.size();
+            p.outputs += a.shaders.size();
+            p.groups += a.groups.size();
+            if (!a.path.contains("PCD3D_SM6") && !a.path.contains("PCD3D_SM5"))
+                continue;
+            auto& hashes = a.path.contains("PCD3D_SM6") ? sm6 : sm5;
+            for (auto& m : a.maps)
+                hashes.insert(m.hash);
+        }
+        for (auto& pipeline : out.shaders.pipelines)
+            p.psos += pipeline.states.size();
+        for (auto& [path, m] : out.materials)
+            if (m)
+                for (auto& resource : m->resources)
+                    if (resource) {
+                        auto& r = *resource;
+                        if ((r.platform == "SP_PCD3D_SM6" && sm6.contains(r.hash)) ||
+                            (r.platform == "SP_PCD3D_SM5" && sm5.contains(r.hash)))
+                            ++p.matched_resources;
+                        else
+                            warn("Missing shader archive membership " + r.hash + " · " + path);
+                    }
     };
     execute();
     if (stop.stop_requested()) {
@@ -314,5 +358,12 @@ Run run(const Request& request, std::stop_token stop,
                                                                         : Status::complete;
     update();
     return out;
+}
+Run run(const Request& request, std::stop_token stop,
+        const std::function<void(const Progress&)>& publish) {
+    return execute_request(nullptr, request, stop, publish);
+}
+Run run_map(asset::Session& session, std::string world, std::stop_token stop) {
+    return execute_request(&session, Request{.world = std::move(world)}, stop, {});
 }
 } // namespace unweave
