@@ -61,3 +61,42 @@
 +                        InlineReadError = e.GetBaseException().Message;
                          Log.Error(e, "Failed to deserialize inline shader maps.");
                          Ar.Position = saved;
+--- a/CUE4Parse/UE4/IO/Objects/FIoContainerHeader.cs
++++ b/CUE4Parse/UE4/IO/Objects/FIoContainerHeader.cs
+@@ -1,2 +1,3 @@
++using System.Collections.Generic;
+ using System.Runtime.InteropServices;
+ using CUE4Parse.UE4.Exceptions;
+@@ -66,4 +67,6 @@
+
+         public FPackageId[] PackageIds;
++        private readonly Dictionary<FPackageId, int> _storeIndices;
++        internal int StoreIndex(FPackageId id) => _storeIndices.TryGetValue(id, out var index) ? index : -1;
+         public FFilePackageStoreEntry[] StoreEntries;
+         public FFilePackageStoreEntry[] OptionalSegmentStoreEntries;
+@@ -107,4 +110,7 @@
+
+             ReadPackageIdsAndEntries(Ar, out PackageIds, out StoreEntries);
++            _storeIndices = new(PackageIds.Length);
++            for (var i = 0; i < PackageIds.Length; i++)
++                _storeIndices.TryAdd(PackageIds[i], i); // First match, like Array.IndexOf.
+
+             if (Version >= EIoContainerHeaderVersion.OptionalSegmentPackages)
+--- a/CUE4Parse/UE4/Assets/IoPackage.cs
++++ b/CUE4Parse/UE4/Assets/IoPackage.cs
+@@ -366,5 +366,5 @@
+         if (containerHeader != null)
+         {
+-            var storeEntryIdx = Array.IndexOf(containerHeader.PackageIds, packageId);
++            var storeEntryIdx = containerHeader.StoreIndex(packageId);
+             var optionalSegmentStoreEntryIdx = containerHeader.OptionalSegmentPackageIds is { Length: > 0 }
+                 ? Array.IndexOf(containerHeader.OptionalSegmentPackageIds, packageId)
+--- a/CUE4Parse/FileProvider/Vfs/AbstractVfsFileProvider.cs
++++ b/CUE4Parse/FileProvider/Vfs/AbstractVfsFileProvider.cs
+@@ -589,5 +589,5 @@
+                     continue;
+
+-                var idx = Array.IndexOf(header.PackageIds, packageId);
++                var idx = header.StoreIndex(packageId);
+                 if (idx != -1)
+                 {

@@ -96,7 +96,8 @@ Install a stable .NET 10 SDK in the 10.0.1xx feature band as selected by
 `global.json`. CMake locates the SDK host pack, downloads the SHA-256 pinned CUE4Parse source
 and applies `libs/cue4parse-bridge/reader.patch` with Git. The patch exposes
 serialized index widths, cooked LOD availability and caught inline material
-read errors. The first restore may need network access. For offline use pass
+read errors. A per-container index preserves the first package ID match and avoids
+linear scans on each package load. The first restore may need network access. For offline use pass
 `-DUNWEAVE_CUE4PARSE_URL=/absolute/path/to/archive.tar.gz` at configure time
 with the same source archive. Build just the bridge after configuration with
 
