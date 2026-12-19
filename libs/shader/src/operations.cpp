@@ -78,7 +78,8 @@ struct SampleOp {
     unsigned arguments;
     bool comparison = false;
 };
-constexpr SampleOp sample_ops[] = {{Op::Sample, "sample", 11},
+constexpr SampleOp sample_ops[] = {{Op::TextureGather, "textureGather", 10},
+                                   {Op::Sample, "sample", 11},
                                    {Op::SampleBias, "sampleBias", 12},
                                    {Op::SampleLevel, "sampleLevel", 11},
                                    {Op::SampleGrad, "sampleGrad", 17},
@@ -195,8 +196,8 @@ llvm::StringRef suffix(llvm::Type* type) {
     return {};
 }
 bool math(Op op) {
-    return (op >= Op::FAbs && op <= Op::UMin) || (op >= Op::FMad && op <= Op::UMad) ||
-           (op >= Op::Dot2 && op <= Op::Dot4);
+    return (op >= Op::DerivCoarseX && op <= Op::DerivFineY) || (op >= Op::FAbs && op <= Op::UMin) ||
+           (op >= Op::FMad && op <= Op::UMad) || (op >= Op::Dot2 && op <= Op::Dot4);
 }
 bool check_math(CallBase& c, Op op) {
     if (!math(op) || c.arg_size() < 2)
@@ -219,7 +220,10 @@ bool check_math(CallBase& c, Op op) {
         return false;
     llvm::StringRef name;
     unsigned count;
-    if (op >= Op::Dot2) {
+    if (op >= Op::DerivCoarseX && op <= Op::DerivFineY) {
+        name = "unary";
+        count = 2;
+    } else if (op >= Op::Dot2) {
         name = op == Op::Dot2 ? "dot2" : op == Op::Dot3 ? "dot3" : "dot4";
         count = 5 + 2 * (unsigned(op) - unsigned(Op::Dot2));
     } else if (op >= Op::FMad) {
@@ -242,6 +246,8 @@ bool check_math(CallBase& c, Op op) {
 }
 
 bool optional_slot(const Node& n, unsigned i, unsigned count) {
+    if (n.kind == Kind::dxil && Op(n.dxil) == Op::GetDimensions)
+        return i == 2;
     if (n.kind == Kind::input)
         return i == 4; // Vertex axis.
     if (n.kind == Kind::read) {
@@ -251,6 +257,8 @@ bool optional_slot(const Node& n, unsigned i, unsigned count) {
     }
     if (n.kind != Kind::sample || n.issue != UINT32_MAX || i < 4)
         return false;
+    if (Op(n.dxil) == Op::TextureGather)
+        return i < 9;
     if (i <= 9)
         return true; // Padded coordinates and offsets.
     switch (Op(n.dxil)) {
@@ -438,6 +446,23 @@ void Trace::operations() {
             signature(*call, uint32_t(op));
             continue;
         }
+        if (op == Op::SampleIndex || op == Op::GetDimensions) {
+            if (op == Op::SampleIndex)
+                require(fn->getName() == "dx.op.sampleIndex.i32" && call->arg_size() == 1 &&
+                            call->getType()->isIntegerTy(32) && p.stage == Stage::pixel,
+                        "Invalid sample index");
+            else {
+                require(fn->getName() == "dx.op.getDimensions" && call->arg_size() == 3 &&
+                            call->getArgOperand(2)->getType()->isIntegerTy(32),
+                        "Invalid dimension query");
+                handle_type(call->getArgOperand(1)->getType());
+                for (auto* field : structure(call->getType(), "dx.types.Dimensions", 4)->elements())
+                    require(field->isIntegerTy(32), "Invalid dimension result");
+            }
+            auto id = value(call);
+            g.nodes[uint32_t(id)].kind = Kind::dxil;
+            continue;
+        }
         if (op == Op::Discard) {
             require(fn->getName() == "dx.op.discard" && call->arg_size() == 2 &&
                         call->getType()->isVoidTy() &&
@@ -515,7 +540,8 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
         } else
             args.push_back(value(arg));
     }
-    if (n.kind == Kind::input || n.kind == Kind::sample || n.kind == Kind::read)
+    if (n.kind == Kind::dxil || n.kind == Kind::input || n.kind == Kind::sample ||
+        n.kind == Kind::read)
         return;
     if (dxil && check_math(c, Op(n.dxil))) {
         n.kind = Kind::dxil;

@@ -11,6 +11,7 @@ declare float @dx.op.loadInput.f32(i32,i32,i32,i8,i32)
 declare void @dx.op.storeOutput.f32(i32,i32,i32,i8,float)
 declare void @dx.op.discard(i32,i1)
 declare float @missing(float) nounwind willreturn memory(none)
+declare float @dx.op.unary.f32(i32,float)
 declare void @effect()
 define void @Main() {
 entry:
@@ -308,6 +309,43 @@ void numerical_flags() {
               g[g.operands(choice)[2]].bits == 0x80000000,
           "Missing scalar type or signed zero");
 }
+void tables() {
+    auto p = trace(shader(R"(
+ %a = alloca [2 x float]
+ %b = getelementptr [2 x float], ptr %a, i32 0, i32 1
+ store float 0.0, ptr %a
+ store float %u, ptr %a
+ %dx = call float @dx.op.unary.f32(i32 83, float %u)
+ store float %dx, ptr %b
+ %index = zext i1 %test to i32
+ %ptr = getelementptr [2 x float], ptr %a, i32 0, i32 %index
+ %v = load float, ptr %ptr
+ %fixed = load float, ptr %a
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %v)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %fixed)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto v = out(g, 0).value;
+    auto table = g.operands(v)[0];
+    auto lanes = g.operands(table);
+    check(p->issues.empty() && g[v].kind == Kind::lookup && g[table].kind == Kind::table &&
+              lanes.size() == 2 && g[lanes[0]].kind == Kind::input && g[lanes[1]].dxil == 83 &&
+              g.operands(lanes[1])[0] == lanes[0] && !reaches(g, out(g, 1).value, lanes[1]) &&
+              g.instructions.at(g[g.operands(v)[1]].index).opcode == "zext",
+          "Private lookup, derivative or fixed slice");
+    auto unsafe = trace(shader(R"(
+ %a = alloca [2 x float]
+ %b = getelementptr [2 x float], ptr %a, i32 0, i32 1
+ store float 0.0, ptr %a
+ store float %u, ptr %b
+ %v = load float, ptr %b
+ store float 1.0, ptr %b
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %v)
+ ret void
+)"));
+    check(!unsafe->graph.slice(out(unsafe->graph, 0).value).complete(), "Forwarded a later write");
+}
 void depth() {
     std::string body = "%v0 = fmul float %u, %u\n";
     for (unsigned i = 1; i <= 300; ++i)
@@ -348,6 +386,34 @@ declare %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32,%dx.types.Handle,i32,i
 !19 = !{i32 2,ptr undef,!"structured",i32 0,i32 7,i32 2,i32 12,i32 0,!20}
 !20 = !{i32 1,i32 32}
 )";
+void queries() {
+    auto p = trace(shader(R"(
+ %a = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 0,i32 4,i1 false)
+ %s = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 3,i32 0,i32 3,i1 false)
+ %m = call i32 @dx.op.sampleIndex.i32(i32 90)
+ %size = call %dx.types.Dimensions @dx.op.getDimensions(i32 72,%dx.types.Handle %a,i32 %m)
+ %w = extractvalue %dx.types.Dimensions %size,0
+ %v = uitofp i32 %w to float
+ %x = call %dx.types.ResRet.f32 @dx.op.textureGather.f32(i32 73,%dx.types.Handle %a,%dx.types.Handle %s,float %u,float %v,float undef,float undef,i32 0,i32 0,i32 2)
+ %r = extractvalue %dx.types.ResRet.f32 %x, 1
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %r)
+ ret void
+)",
+                          std::string(resources) + R"(
+%dx.types.Dimensions = type {i32,i32,i32,i32}
+declare i32 @dx.op.sampleIndex.i32(i32)
+declare %dx.types.Dimensions @dx.op.getDimensions(i32,%dx.types.Handle,i32)
+declare %dx.types.ResRet.f32 @dx.op.textureGather.f32(i32,%dx.types.Handle,%dx.types.Handle,float,float,float,float,i32,i32,i32)
+)"));
+    auto& g = p->graph;
+    auto& sample = p->samples.at(0);
+    auto args = g.operands(sample.node);
+    auto dimensions = g.operands(g.operands(args[3])[0])[0];
+    check(p->issues.empty() && sample.opcode == 73 && sample.texture == 0 && sample.sampler == 1 &&
+              g[args[8]].bits == 2 && g[dimensions].dxil == 72 &&
+              g[g.operands(dimensions)[1]].dxil == 90,
+          "Gather channel or dimension dependencies");
+}
 void accesses() {
     auto p = trace(shader(R"(
  %a = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 0,i32 4,i1 false)
@@ -466,9 +532,11 @@ void fixture::trace_tests() {
     selection();
     cycles();
     effects();
+    tables();
     depth();
     vectors();
     numerical_flags();
+    queries();
     accesses();
     packing();
 }

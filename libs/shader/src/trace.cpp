@@ -274,6 +274,8 @@ void Trace::instruction(llvm::Instruction* inst, Node& n, ArrayRef<unsigned> pat
     n.index = uint32_t(it - g.instructions.begin());
     if (it == g.instructions.end())
         g.instructions.push_back(std::move(op));
+    if (auto* load = llvm::dyn_cast<llvm::LoadInst>(inst); load && lookup(*load, n, args))
+        return;
     if (auto* load = llvm::dyn_cast<llvm::LoadInst>(inst); load && !p.legacy_override)
         if (auto* stored = local_store(*load)) {
             args.push_back(value(stored));
@@ -297,6 +299,102 @@ void Trace::instruction(llvm::Instruction* inst, Node& n, ArrayRef<unsigned> pat
                      ? "Unresolved memory layout or reaching store"
                      : std::string("Unsupported instruction ") + inst->getOpcodeName());
     }
+}
+
+// DXC flattens dynamically indexed private data (notably ResolvedView)
+// into scalar arrays. Accept a single initialized snapshot only. No inferred
+// strides or byte offsets, including under the legacy layout override.
+bool Trace::lookup(llvm::LoadInst& load, Node& n, Args& args) {
+    auto* ptr = load.getPointerOperand();
+    auto* gep = llvm::dyn_cast<llvm::GEPOperator>(ptr);
+    auto* base = gep ? gep->getPointerOperand() : ptr;
+    auto* global = llvm::dyn_cast<llvm::GlobalVariable>(base);
+    auto* slot = llvm::dyn_cast<llvm::AllocaInst>(base);
+    auto* ty = load.getType();
+    if (!load.isSimple() || load.getPointerAddressSpace() ||
+        (!ty->isFloatTy() && !ty->isIntegerTy(32)))
+        return false;
+    if (global ? (!global->hasLocalLinkage() || global->isExternallyInitialized())
+               : (!slot || !slot->isStaticAlloca() || slot->isArrayAllocation()))
+        return false;
+    auto* array =
+        llvm::dyn_cast<llvm::ArrayType>(global ? global->getValueType() : slot->getAllocatedType());
+    if (!array || array->getElementType() != ty || !array->getNumElements() ||
+        array->getNumElements() > 4096)
+        return false;
+    auto [it, fresh] = tables.try_emplace(base, NodeId::none);
+    if (fresh) {
+        llvm::SmallVector<llvm::StoreInst*> stores(array->getNumElements(), nullptr);
+        Site earliest = UINT32_MAX;
+        auto check = [&](Value* address, llvm::ConstantInt* index) {
+            for (auto* u : address->users()) {
+                if (address == base && llvm::isa<llvm::GEPOperator>(u))
+                    continue;
+                auto* inst = llvm::dyn_cast<llvm::Instruction>(u);
+                if (!inst || inst->getFunction() != &entry)
+                    return false;
+                if (auto* read = llvm::dyn_cast<llvm::LoadInst>(inst)) {
+                    if (!read->isSimple() || read->getType() != ty)
+                        return false;
+                    if (read->getParent() == &entry.getEntryBlock())
+                        earliest = std::min(earliest, sites.at(read));
+                    continue;
+                }
+                auto* write = llvm::dyn_cast<llvm::StoreInst>(inst);
+                if (!write || !index || !write->isSimple() ||
+                    write->getValueOperand()->getType() != ty ||
+                    write->getParent() != &entry.getEntryBlock() ||
+                    index->getZExtValue() >= stores.size())
+                    return false;
+                auto& last = stores[index->getZExtValue()];
+                if (!last || last->comesBefore(write))
+                    last = write;
+            }
+            return true;
+        };
+        if (!check(base, llvm::ConstantInt::get(llvm::Type::getInt32Ty(entry.getContext()), 0)))
+            return false;
+        for (auto* u : base->users()) {
+            auto* address = llvm::dyn_cast<llvm::GEPOperator>(u);
+            if (!address)
+                continue;
+            if (address->getSourceElementType() != array || address->getNumIndices() != 2 ||
+                !llvm::isa<llvm::ConstantInt>(address->getOperand(1)) ||
+                !llvm::cast<llvm::ConstantInt>(address->getOperand(1))->isZero() ||
+                !address->getOperand(2)->getType()->isIntegerTy(32) ||
+                !check(address, llvm::dyn_cast<llvm::ConstantInt>(address->getOperand(2))))
+                return false;
+        }
+        auto* init = global && global->isConstant() && global->hasInitializer()
+                         ? global->getInitializer()
+                         : nullptr;
+        for (auto* store : stores)
+            if (store ? sites.at(store) >= earliest : !init)
+                return false;
+        Args elements;
+        for (unsigned i = 0; i < stores.size(); ++i) {
+            auto* element = stores[i] ? stores[i]->getValueOperand() : init->getAggregateElement(i);
+            if (!element)
+                return false;
+            elements.push_back(value(element));
+        }
+        it->second = add({.kind = Kind::table, .type = type(array)}, elements);
+    }
+    auto table = it->second;
+    if (table == NodeId::none)
+        return false;
+    Value* index = gep ? gep->getOperand(2) : nullptr;
+    if (!index || llvm::isa<llvm::ConstantInt>(index)) {
+        auto lane = index ? llvm::cast<llvm::ConstantInt>(index)->getZExtValue() : 0;
+        if (lane >= array->getNumElements())
+            return false;
+        args.push_back(g.operands(table)[lane]);
+    } else {
+        n.kind = Kind::lookup;
+        args.push_back(table);
+        args.push_back(value(index));
+    }
+    return true;
 }
 
 NodeId Trace::vector_operand(Value* operand, llvm::ExtractElementInst* extract) {

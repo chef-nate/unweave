@@ -91,10 +91,16 @@ void check_binding(const Program& p, const Handle& h, const Sample& sample, bool
         require(missing(coord + i) == (i >= coords),
                 "Sample coordinates disagree with texture dimension");
     bool has_offsets = !missing(offset);
-    for (unsigned i = 0; i < 3; ++i) {
+    bool gather = sample.opcode == uint32_t(dx::OpCode::TextureGather);
+    if (gather) {
+        const auto& channel = p.graph[args[dx::OperandIndex::kTextureGatherChannelOpIdx - 1]];
+        require((offsets == 2 || !offsets) && channel.kind == Kind::constant && channel.bits < 4,
+                "Invalid gather channel or dimension");
+    }
+    for (unsigned i = 0; i < (gather ? 2 : 3); ++i) {
         require(missing(offset + i) == (!has_offsets || i >= offsets),
                 "Sample offsets disagree with texture dimension");
-        if (has_offsets && i < offsets && p.model.minor < 7) {
+        if (!gather && has_offsets && i < offsets && p.model.minor < 7) {
             const auto& n = p.graph[args[offset + i]];
             require(n.kind == Kind::constant && int32_t(n.bits) >= -8 && int32_t(n.bits) <= 7,
                     "Sample offset out of range");

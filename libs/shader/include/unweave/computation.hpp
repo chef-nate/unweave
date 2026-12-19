@@ -33,6 +33,8 @@ enum class Kind : uint8_t {
     read,
     projection,
     vector,
+    table,  // Private scalar array in element order.
+    lookup, // Table followed by its dynamic i32 index.
     select,
     phi,
     edge,
