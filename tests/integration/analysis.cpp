@@ -87,8 +87,9 @@ void associations(const Run& run) {
     for (auto& entry : result.entries) {
         auto& row = catalog.archives.at(entry.archive).shaders.at(entry.index);
         for (auto& state : entry.states) {
-            check(catalog.pipelines.at(state.cache).states.at(state.state).stages.at(state.stage) ==
-                      row.hash,
+            auto& stages = catalog.pipelines.at(state.cache).states.at(state.state).stages;
+            check(stages.at(state.stage) == row.hash && ((state.stage == 0 && row.frequency == 0) ||
+                                                         (state.stage == 1 && row.frequency == 3)),
                   "Broken PSO association");
             ++states;
         }

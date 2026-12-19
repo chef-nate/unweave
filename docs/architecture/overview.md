@@ -39,7 +39,10 @@ The dependency on a library's result types need not load its runtime. Keep nativ
 **Batch analysis.** The [shared runner](../development/setup.md#integrated-shader-analysis)
 matches every archive map for a declaring SM6 material resource. It retains
 the parent chain, ordered memberships, frozen root, mesh and pipeline slot
-indices, archive and group identities and PSO stage references. These are
+indices, archive and group identities and PSO stage references. Within a
+map the frozen ordinal, shader frequency and output hash prefix must agree.
+PSO links require the matching stage and full hash. The source tables
+remain available even when a link fails validation. These are
 candidate associations. Effective resource and draw selection belong to
 material. The explicit member and full-cook scopes enter the same group
 scheduler directly from the catalog.

@@ -1,6 +1,7 @@
 #include "analysis.hpp"
 #include "executable.hpp"
 #include <algorithm>
+#include <bit>
 #include <format>
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/task_arena.h>
@@ -56,8 +57,14 @@ void select(Run& run, const Request& request, std::stop_token stop) {
                         }
                         auto& member = use.members[slot->resource];
                         auto& entry = a.shaders[out.entries[member.entry].index];
-                        if (entry.frequency != uint32_t(slot->frequency))
-                            warn("Frozen frequency mismatch · " + entry.hash + " · " + use.owner);
+                        // FShader copies the first four output hash bytes into SortKey.
+                        if (entry.frequency != uint32_t(slot->frequency) ||
+                            !entry.hash.starts_with(
+                                std::format("{:08X}", std::byteswap(slot->sort_key)))) {
+                            warn("Frozen shader identity mismatch · " + entry.hash + " · " +
+                                 use.owner);
+                            continue;
+                        }
                         member.slots.push_back({mesh, pipeline, i});
                     }
             };
@@ -71,13 +78,15 @@ void select(Run& run, const Request& request, std::stop_token stop) {
     }
     if (request.scope != ShaderScope::materials) {
         for (size_t a = 0; a < catalog.archives.size(); ++a) {
+            if (stop.stop_requested())
+                return;
             auto& archive = catalog.archives[a];
             if (!archive.path.contains("PCD3D_SM6"))
                 continue;
             for (size_t i = 0; i < archive.shaders.size(); ++i)
                 if (request.scope == ShaderScope::audit ||
                     archive.shaders[i].hash == request.member)
-                    add(a, i);
+                    out.entries.push_back({a, i});
         }
         if (out.entries.empty())
             run.error = asset::Error{asset::Stage::reading, "No matching SM6 shader entries"};
@@ -85,6 +94,8 @@ void select(Run& run, const Request& request, std::stop_token stop) {
     stats.selected = out.entries.size();
     std::unordered_multimap<std::string_view, size_t> hashes;
     for (size_t i = 0; i < out.entries.size(); ++i) {
+        if (stop.stop_requested())
+            return;
         auto& e = out.entries[i];
         hashes.emplace(catalog.archives[e.archive].shaders[e.index].hash, i);
     }
@@ -95,9 +106,19 @@ void select(Run& run, const Request& request, std::stop_token stop) {
         for (size_t i = 0; i < cache.states.size(); ++i) {
             auto& stages = cache.states[i].stages;
             for (size_t j = 0; j < stages.size(); ++j) {
+                // UE graphics descriptor order is VS, PS, GS, MS, AS.
+                constexpr uint32_t graphics[]{0, 3, 4, 1, 2};
+                auto frequency = stages.size() == 1 ? 5u : graphics[j];
+                if (stages[j].find_first_not_of('0') == std::string::npos)
+                    continue;
                 auto [it, end] = hashes.equal_range(stages[j]);
-                for (; it != end; ++it)
-                    out.entries[it->second].states.push_back({c, i, j});
+                for (; it != end; ++it) {
+                    auto& e = out.entries[it->second];
+                    if (catalog.archives[e.archive].shaders[e.index].frequency == frequency)
+                        e.states.push_back({c, i, j});
+                    else
+                        warn("Pipeline frequency mismatch · " + stages[j]);
+                }
             }
         }
     }
@@ -281,6 +302,8 @@ void analyse_entries(Run& run, asset::Session& session, const Request& request,
     size_t comparison_bytes = 0;
     std::map<std::pair<size_t, uint32_t>, std::vector<size_t>> groups;
     for (size_t i = 0; i < out.entries.size(); ++i) {
+        if (stop.stop_requested())
+            return;
         auto& e = out.entries[i];
         auto& row = run.shaders->archives[e.archive].shaders[e.index];
         ++candidates[row.hash].remaining;
