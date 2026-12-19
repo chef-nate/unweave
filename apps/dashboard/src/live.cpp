@@ -6,14 +6,14 @@ namespace dashboard {
 Explorer results(const unweave::Run& run) {
     Explorer x;
     x.extraction = true;
-    std::unordered_map<std::string_view, int> uses;
-    auto count = [&](const unweave::asset::ObjectLink& ref, int n = 1) {
+    std::unordered_map<std::string_view, size_t> uses;
+    auto count = [&](const unweave::asset::ObjectLink& ref, size_t n = 1) {
         if (ref.target)
             uses[ref.target->path] += n;
     };
     for (auto& l : run.scene.levels)
         for (auto& m : l.meshes) {
-            count(m.mesh, int(m.placement_count()));
+            count(m.mesh, m.placement_count());
             for (auto& link : m.overrides)
                 count(link);
         }

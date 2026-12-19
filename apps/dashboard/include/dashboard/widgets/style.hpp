@@ -6,7 +6,7 @@
 
 namespace dashboard::style {
 using namespace ftxui;
-inline std::string grouped(int n) {
+inline std::string grouped(uint64_t n) {
     return n >= 1000 ? std::format("{},{:03}", grouped(n / 1000), n % 1000) : std::to_string(n);
 }
 inline Element label(std::string s, Color c = fg, bool strong = false) {

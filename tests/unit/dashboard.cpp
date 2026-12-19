@@ -141,6 +141,15 @@ void check_navigation() {
 }
 
 void check_report() {
+    unweave::Progress progress;
+    progress.packages = 3000000000U;
+    check(report(progress, "")[Page::assets].counts.at(1).second == "3,000,000,000",
+          "discovery count above INT_MAX");
+    Rule rule{.field = Field::uses, .op = 2, .input = "3000000000"};
+    check(rule.matches(Issue{.uses = progress.packages}), "wide use count filter");
+    rule.input = "-1";
+    check(!rule.valid(), "negative use count");
+
     Report data;
     auto& assets = data.stages[int(Page::assets)];
     assets.result = Result::complete;

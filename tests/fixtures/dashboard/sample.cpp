@@ -95,7 +95,7 @@ Explorer issues() {
         {1, 0xc1, 42, 1, 2},  {0, 0xc2, 28, 2, 2},  {0, 0xc3, 41, 0, 2},  {1, 0xc4, 103, 2, 2},
         {0, 0xc5, 64, 0, 2},  {1, 0xc6, 126, 1, 2}, {0, 0xc7, 72, 0, 2},  {0, 0xc8, 83, 3, 2},
     };
-    auto add = [&](int kind, int id, int mesh, int lod, int count) {
+    auto add = [&](int kind, int id, int mesh, int lod, size_t count) {
         auto& ex = examples[kind];
         bool shader = kind >= 3;
         auto context = shader ? std::format("DXIL / PS / {}", mesh)

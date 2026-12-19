@@ -29,5 +29,5 @@ inline Element result_label(Result value, bool compact = false) {
                  result_color(value));
 }
 inline std::string percentage(double fraction) { return std::format("{:.1f}%", 100 * fraction); }
-inline Color error_color(int count) { return count ? failure : success; }
+inline Color error_color(size_t count) { return count ? failure : success; }
 } // namespace dashboard::style

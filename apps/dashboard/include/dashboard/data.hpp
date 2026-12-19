@@ -42,8 +42,9 @@ struct Coverage {
 struct Report {
     std::string activity;
     std::string scope, configuration;
-    int workers = 0, warnings = 0, errors = 0, material_warnings = 0;
-    int levels = 0, actors = 0, instances = 0;
+    int workers = 0;
+    size_t warnings = 0, errors = 0, material_warnings = 0;
+    size_t levels = 0, actors = 0, instances = 0;
     Coverage shaders, bindings, surfaces;
     std::vector<Coverage> unresolved;
     std::vector<std::pair<std::string, std::string>> short_labels;

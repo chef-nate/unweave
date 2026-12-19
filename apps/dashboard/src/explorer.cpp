@@ -18,11 +18,11 @@ const std::string& value(const Issue& issue, Field field) {
         return issue.subject;
     }
 }
-std::optional<int> number(const std::string& input) {
-    int n;
+std::optional<size_t> number(const std::string& input) {
+    size_t n;
     const auto end = input.data() + input.size();
     auto [ptr, error] = std::from_chars(input.data(), end, n);
-    if (error != std::errc{} || ptr != end || n < 0)
+    if (error != std::errc{} || ptr != end)
         return {};
     return n;
 }

@@ -9,7 +9,7 @@ enum class Field { cause, origin, subject, context, uses, count };
 inline constexpr int field_count = int(Field::count);
 struct Issue {
     std::string subject, origin, cause, context;
-    int uses;
+    size_t uses{};
     std::string detail, candidates, reason, missing, operation, affected;
 };
 struct Rule {
