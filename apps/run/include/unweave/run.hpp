@@ -6,6 +6,7 @@ struct Request {
     std::string world;
     std::string texture;
     std::optional<size_t> mip;
+    int workers = 1;
 };
 std::expected<Request, std::string> arguments(int argc, char** argv);
 std::string world_path(std::string map);
@@ -19,6 +20,7 @@ struct Progress {
     Phase phase = Phase::open;
     const char* phase_name() const { return phase_names[int(phase)]; }
     void tick(double seconds);
+    int workers = 1;
     asset::MeshProgress meshes;
     double elapsed{}, opening{}, discovery{}, traversal{}, geometry{}, texture_read{}, decoding{},
         material_read{}, texture_metadata{}, shader_read{};
@@ -50,5 +52,5 @@ struct Run {
 Run run(const Request&, std::stop_token stop = {},
         const std::function<void(const Progress&)>& publish = {});
 // Reuse a mounted provider for successive map selections.
-Run run_map(asset::Session&, std::string world, std::stop_token stop = {});
+Run run_map(asset::Session&, std::string world, std::stop_token stop = {}, int workers = 1);
 } // namespace unweave

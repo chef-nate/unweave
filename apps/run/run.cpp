@@ -17,6 +17,17 @@ std::string world_path(std::string map) {
 }
 std::expected<Request, std::string> arguments(int argc, char** argv) {
     Request r;
+    if (argc >= 2 && std::string_view(argv[1]) == "--workers") {
+        if (argc < 3)
+            return std::unexpected("Missing worker count");
+        std::string_view value = argv[2];
+        auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), r.workers);
+        if (ec != std::errc{} || end != value.data() + value.size() || r.workers < 1 ||
+            r.workers > asset::mesh_batch_size)
+            return std::unexpected(std::format("Expected 1 to {} workers", asset::mesh_batch_size));
+        argv += 2;
+        argc -= 2;
+    }
     if (argc >= 3 && std::string_view(argv[1]) == "--map") {
         r.world = world_path(argv[2]);
         if (r.world.empty())
@@ -50,8 +61,9 @@ std::expected<Request, std::string> arguments(int argc, char** argv) {
     else if (argc == 5 || argc == 6)
         r.inputs = {argv[1], argv[2], argv[3], argv[4], argc == 6 ? argv[5] : ""};
     else
-        return std::unexpected("Expected [--map WORLD | --texture EXPORT [--mip N]] [CONTAINERS "
-                               "KEY_FILE USMAP OODLE [ZLIB]]");
+        return std::unexpected(
+            "Expected [--workers N] [--map WORLD | --texture EXPORT [--mip N]] [CONTAINERS "
+            "KEY_FILE USMAP OODLE [ZLIB]]");
     if (r.inputs.containers.empty() || r.inputs.key.empty() || r.inputs.mappings.empty() ||
         r.inputs.oodle.empty())
         return std::unexpected("Set UNWEAVE_CONTAINERS, UNWEAVE_KEY, UNWEAVE_MAPPINGS and "
@@ -84,6 +96,7 @@ static Run execute_request(asset::Session* session, const Request& request, std:
     using Clock = std::chrono::steady_clock;
     Run out;
     auto& p = out.progress;
+    p.workers = std::clamp(request.workers, 1, asset::mesh_batch_size);
     auto start = Clock::now();
     auto update = [&] {
         p.tick(std::chrono::duration<double>(Clock::now() - start).count());
@@ -193,10 +206,13 @@ static Run execute_request(asset::Session* session, const Request& request, std:
         if (stop.stop_requested())
             return;
         p.phase = Phase::meshes;
-        out.geometry = session->read_meshes(out.scene, stop, [&](auto& stats) {
-            p.meshes = stats;
-            update();
-        });
+        out.geometry = session->read_meshes(
+            out.scene, stop,
+            [&](auto& stats) {
+                p.meshes = stats;
+                update();
+            },
+            p.workers);
         for (auto& [path, mesh] : out.geometry) {
             if (!mesh) {
                 out.diagnostics.push_back({p.phase, mesh.error().message, true});
@@ -370,7 +386,8 @@ Run run(const Request& request, std::stop_token stop,
         const std::function<void(const Progress&)>& publish) {
     return execute_request(nullptr, request, stop, publish);
 }
-Run run_map(asset::Session& session, std::string world, std::stop_token stop) {
-    return execute_request(&session, Request{.world = std::move(world)}, stop, {});
+Run run_map(asset::Session& session, std::string world, std::stop_token stop, int workers) {
+    return execute_request(&session, Request{.world = std::move(world), .workers = workers}, stop,
+                           {});
 }
 } // namespace unweave

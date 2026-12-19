@@ -1,6 +1,7 @@
 #include "cook.hpp"
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -31,7 +32,7 @@ std::string folded(std::string path) {
 }
 
 // Optional snapshot validation. All data comes from the same public session calls.
-bool cohort(const Inputs& inputs) {
+bool cohort(const Inputs& inputs, int workers, int passes) {
     using Clock = std::chrono::steady_clock;
     auto session = Session::open(inputs);
     if (!session)
@@ -68,7 +69,7 @@ bool cohort(const Inputs& inputs) {
               << elapsed.mounting.count() / 1000000 << " " << elapsed.discovery.count() / 1000000
               << " " << warm.count() << " RSS MiB " << rss() << '\n';
     bool ok = true;
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = 0; pass < passes; ++pass) {
         std::unordered_set<std::string> sampled;
         std::unordered_map<std::string, size_t> formats;
         std::unordered_set<std::string> seen;
@@ -81,7 +82,7 @@ bool cohort(const Inputs& inputs) {
         std::cout << "world unique occurrences streams actors components links depth sockets "
                      "absolute moved nested cross issues nulls other models ms RSS_MiB\n";
         auto run = [&](const std::string& path) {
-            auto result = unweave::run_map(**session, path);
+            auto result = unweave::run_map(**session, path, {}, workers);
             if (result.error) {
                 std::cerr << result.error->message << '\n';
                 ok = false;
@@ -379,11 +380,20 @@ bool cohort(const Inputs& inputs) {
     return ok;
 }
 } // namespace
-int main() try {
+int main(int argc, char** argv) try {
     auto inputs = cook_inputs();
     if (!inputs)
         throw std::runtime_error("Set UNWEAVE_CONTAINERS for cohort validation");
-    return !cohort(*inputs);
+    auto count = [](std::string_view arg) {
+        int value{};
+        auto [end, ec] = std::from_chars(arg.data(), arg.data() + arg.size(), value);
+        return ec == std::errc{} && end == arg.data() + arg.size() ? value : 0;
+    };
+    int workers = argc > 1 ? count(argv[1]) : 1;
+    int passes = argc > 2 ? count(argv[2]) : 2;
+    if (argc > 3 || workers < 1 || workers > mesh_batch_size || passes < 1)
+        throw std::runtime_error("Expected [workers [passes]] with positive counts");
+    return !cohort(*inputs, workers, passes);
 } catch (const std::exception& ex) {
     std::cerr << ex.what() << '\n';
     return 1;

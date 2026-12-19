@@ -49,11 +49,14 @@ bool check_meshes(const Inputs& inputs) {
         throw std::runtime_error("Unexpected boat custom data");
     std::stop_source stop;
     MeshProgress stats;
-    auto partial = s.read_meshes(*scene, stop.get_token(), [&](auto& current) {
-        stats = current;
-        if (current.complete + current.partial >= 32)
-            stop.request_stop();
-    });
+    auto partial = s.read_meshes(
+        *scene, stop.get_token(),
+        [&](auto& current) {
+            stats = current;
+            if (current.complete + current.partial >= 32)
+                stop.request_stop();
+        },
+        8);
     if (partial.size() != 32 || stats.requested != 142 || stats.failed)
         throw std::runtime_error("Mesh cancellation");
     Scene conflict;

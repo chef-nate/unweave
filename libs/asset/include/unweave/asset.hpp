@@ -322,6 +322,7 @@ struct StaticMesh {
     std::vector<std::string> issues;
 };
 using Geometry = std::unordered_map<std::string, std::expected<StaticMesh, Error>>;
+inline constexpr int mesh_batch_size = 32;
 struct MeshProgress {
     std::size_t requested{}, complete{}, partial{}, failed{}, lods{}, sections{}, vertices{},
         triangles{};
@@ -477,7 +478,8 @@ class Session {
     std::expected<StaticMesh, Error> read_mesh(std::string_view path);
     // Keys are exact resolved export paths. Cancelled batches contain only attempted resources.
     Geometry read_meshes(const Scene&, std::stop_token stop = {},
-                         const std::function<void(const MeshProgress&)>& progress = {});
+                         const std::function<void(const MeshProgress&)>& progress = {},
+                         int workers = 1);
 
     // Select a virtual world export. Referenced streams do not imply runtime visibility.
     std::expected<Scene, Error> read_scene(std::string_view world, Scope scope = Scope::persistent,

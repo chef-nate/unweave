@@ -3,7 +3,7 @@
 ## Native build
 
 Run from the repository root. Use CMake 3.24 or newer, Ninja, and Clang with
-a C++23 standard library with `std::expected` and the .NET SDK described below. On Arch Linux the
+a C++23 standard library with `std::expected`, oneTBB for the asset library and the .NET SDK described below. On Arch Linux the
 sanitizer preset also needs the Clang sanitizer runtimes (`compiler-rt`).
 
 ```sh
@@ -56,6 +56,9 @@ Use a UTF-8 terminal of at least 80 columns by 24 rows. Configure the
 the environment or positional paths and an optional leading
 `--map /Game/Maps/Ascent/Ascent` to run a world directly with all serialized streams.
 A physical game map path from discovery also works.
+
+Pass `--workers N` before `--map` to set the native mesh validation budget
+(1–32, including the caller). The default is one. Provider access stays serial.
 
 Without a map both applications discover packages. In the dashboard press
 **m** after discovery, type part of a path, select with ↑ ↓ and press Enter
@@ -180,6 +183,9 @@ The 13.11 snapshot has six unresolved skeletal attachments, three empty convex e
 ```sh
 build/clang-release/tests/asset_cohort
 ```
+
+For comparisons, `asset_cohort 8 4` uses eight native workers and four passes.
+The default is one worker and two passes.
 
 To reduce peak managed memory during long runs, try setting
 `DOTNET_GCConserveMemory=5` for that command only. See the

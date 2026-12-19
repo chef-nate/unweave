@@ -1,6 +1,8 @@
 #include "reader.hpp"
 #include <algorithm>
 #include <format>
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/task_arena.h>
 #include <unordered_map>
 
 namespace unweave::asset {
@@ -259,15 +261,18 @@ std::expected<StaticMesh, Error> Session::load_mesh(std::string_view path, uint6
                           reserve_lod, collision, &allocated, error.data(), error.size()))
             return std::unexpected(Error{Stage::reading, error.data()});
     }
-    validate(mesh);
     return mesh;
 }
 std::expected<StaticMesh, Error> Session::read_mesh(std::string_view path) {
     uint64_t allocated{};
-    return load_mesh(path, allocated);
+    auto mesh = load_mesh(path, allocated);
+    if (mesh)
+        validate(*mesh);
+    return mesh;
 }
 Geometry Session::read_meshes(const Scene& scene, std::stop_token stop,
-                              const std::function<void(const MeshProgress&)>& progress) {
+                              const std::function<void(const MeshProgress&)>& progress,
+                              int workers) {
     Geometry result;
     MeshProgress p;
     std::vector<const ObjectIdentity*> requests;
@@ -287,23 +292,7 @@ Geometry Session::read_meshes(const Scene& scene, std::stop_token stop,
     result.reserve(p.requested);
     if (progress)
         progress(p);
-    for (auto* id : requests) {
-        if (stop.stop_requested()) {
-            if (progress && result.size() % 32)
-                progress(p);
-            break;
-        }
-        uint64_t allocated{};
-        auto& mesh = result.try_emplace(id->path).first->second;
-        if (!seen.at(id->path))
-            mesh = std::unexpected(Error{Stage::reading, "Conflicting mesh origins: " + id->path});
-        else
-            mesh = load_mesh(id->path, allocated);
-        p.allocated_bytes += allocated;
-        if (mesh && (mesh->identity.container != id->container ||
-                     mesh->identity.export_index != id->export_index))
-            mesh =
-                std::unexpected(Error{Stage::reading, "Resolved mesh origin changed: " + id->path});
+    auto account = [&](const auto& mesh) {
         if (!mesh)
             ++p.failed;
         else {
@@ -340,9 +329,49 @@ Geometry Session::read_meshes(const Scene& scene, std::stop_token stop,
             else
                 ++p.complete;
         }
-        if (progress && (result.size() % 32 == 0 || result.size() == p.requested))
-            progress(p);
-    }
+    };
+    // Validate only detached meshes, then publish in request order.
+    auto process = [&] {
+        for (size_t first = 0; first < requests.size() && !stop.stop_requested();
+             first += mesh_batch_size) {
+            std::array<Geometry::mapped_type*, mesh_batch_size> batch;
+            int count = 0;
+            auto end = std::min(first + mesh_batch_size, requests.size());
+            for (size_t i = first; i < end && !stop.stop_requested(); ++i) {
+                auto* id = requests[i];
+                uint64_t allocated{};
+                auto& mesh = result.try_emplace(id->path).first->second;
+                if (!seen.at(id->path))
+                    mesh = std::unexpected(
+                        Error{Stage::reading, "Conflicting mesh origins: " + id->path});
+                else
+                    mesh = load_mesh(id->path, allocated);
+                p.allocated_bytes += allocated;
+                if (mesh && (mesh->identity.container != id->container ||
+                             mesh->identity.export_index != id->export_index))
+                    mesh = std::unexpected(
+                        Error{Stage::reading, "Resolved mesh origin changed: " + id->path});
+                batch[count++] = &mesh;
+            }
+            auto check = [&](int i) {
+                if (*batch[i])
+                    validate(**batch[i]);
+            };
+            if (workers > 1)
+                oneapi::tbb::parallel_for(0, count, check);
+            else
+                for (int i = 0; i < count; ++i)
+                    check(i);
+            for (int i = 0; i < count; ++i)
+                account(*batch[i]);
+            if (progress)
+                progress(p);
+        }
+    };
+    if (workers > 1)
+        oneapi::tbb::task_arena(std::min(workers, mesh_batch_size)).execute(process);
+    else
+        process();
     return result;
 }
 } // namespace unweave::asset

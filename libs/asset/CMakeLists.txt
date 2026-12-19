@@ -3,6 +3,7 @@ set(bridge "${PROJECT_SOURCE_DIR}/libs/cue4parse-bridge")
 set(assembly Unweave.Cue4ParseBridge)
 include(FetchContent)
 find_package(Git REQUIRED)
+find_package(TBB CONFIG REQUIRED COMPONENTS tbb)
 set(UNWEAVE_CUE4PARSE_URL "https://codeload.github.com/FabianFG/CUE4Parse/tar.gz/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c" CACHE STRING "Pinned CUE4Parse archive or local copy")
 set(patch "${bridge}/reader.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${patch}")
@@ -40,5 +41,5 @@ add_library(unweave_asset STATIC src/asset.cpp src/host.cpp src/lighting.cpp src
 add_dependencies(unweave_asset cue4parse_bridge)
 target_include_directories(unweave_asset PUBLIC include PRIVATE "${host}")
 target_compile_definitions(unweave_asset PRIVATE NETHOST_USE_AS_STATIC UNWEAVE_BRIDGE_DIR="${output}")
-target_link_libraries(unweave_asset PRIVATE
+target_link_libraries(unweave_asset PRIVATE TBB::tbb
     "${host}/${CMAKE_STATIC_LIBRARY_PREFIX}nethost${CMAKE_STATIC_LIBRARY_SUFFIX}" ${CMAKE_DL_LIBS})

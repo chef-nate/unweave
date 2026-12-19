@@ -95,7 +95,7 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
     if (auto dot = r.scope.find('.'); dot != std::string::npos)
         r.scope.resize(dot);
     r.activity = p.phase_name();
-    r.workers = 1;
+    r.workers = p.workers;
     r.levels = p.levels;
     r.actors = p.actors;
     r.instances = p.instances;
