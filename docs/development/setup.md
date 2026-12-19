@@ -54,8 +54,11 @@ build/gcc-debug/apps/shader/unweave-shader /path/to/container.dxbc
 ```
 
 The last command takes a complete DXBC container containing DXIL. It prints
-the profile, entry and inventory counts. Exit status 0 means decoded, 1
-means the request failed and 2 means decoded with diagnostics. CMake
+the profile, entry, inputs, output dependency roots, discard predicates and
+gaps. Append `--output ELEMENT ROW COLUMN` once per requested signature
+component. Supply the DXIL element ID and zero-based relative row
+and column. Node numbers are local to that invocation. Exit status 0 means
+decoded, 1 means the request failed and 2 means decoded with diagnostics. CMake
 remembers the build options. Set both back to `ON` to restore the full build.
 
 Link `unweave_shader`, include `<unweave/shader.hpp>` and call
@@ -100,6 +103,7 @@ an explicit `unwritten` alternative. The graph retains matching individual
 writes, all reachable samples and reads, and discard sites even with a
 narrow selection.
 
+Use `graph.slice(root)` on an `Output` to visit all three roots together.
 Use `graph[id]` and `graph.operands(id)` at any retained node.
 `graph.types[node.type]` gives the display name, numeric scalar category,
 bit width and fixed lane count. Integer signedness follows the operation.
@@ -121,7 +125,7 @@ shared program, keyed by the program and the relevant node or use.
 | Instruction | Original operand order. Look up opcode and comparison predicate in `graph.instructions` by node index and precision in `Program::precision` by site. A proven local load points to its stored value. |
 | DXIL math or input | The node retains the opcode separately. Input arguments are element ID, row, column and vertex axis. An omitted optional slot has kind `unused`. |
 | Select or phi | Select has condition, true value, false value. Phi has alternating guard and value pairs. An edge retains source reachability, then test and case operands when applicable. |
-| Sample | Texture handle, sampler handle, four coordinates, three offsets, then opcode-specific arguments. For SampleBias the final two are bias and clamp. Projections 0–3 share the occurrence and 4 is status. |
+| Sample | Texture handle, sampler handle, four coordinates, three offsets, then opcode-specific arguments. For SampleBias the final two are bias and clamp. TextureGather has two offsets followed by a channel. Projections 0–3 share the occurrence and 4 is status. |
 | Handle | Descriptor index expression, or source handle for an annotation. Follow select and phi alternatives with their guards. Direct `Sample::texture` and `Sample::sampler` indices into `Program::handles` are independent and optional. |
 | Read | Handle and ordered address operands. `Read::byte_offset(graph, lane)` returns a known byte location for an enabled lane. Dynamic indices stay in the graph. Typed element indices and texels require view information. |
 
@@ -133,13 +137,69 @@ the access and its alternatives in the graph with a local issue.
 
 A trace preserves numerical operations without evaluating them.
 Iteration, opaque call effects, UAV dependencies and uncertain memory
-accesses can leave reachable issues. Only simple same-block scalar loads
-from native-layout stack slots with proven stores are resolved.
+accesses can leave reachable issues. The tracer recognizes proven same-block native scalar
+stack stores and fully initialized private i32 or float arrays of up to
+4,096 elements. A `table` holds ordered element values. A dynamic `lookup`
+takes the table and index. A fixed load depends on just its selected
+element. Derivatives retain the DXIL opcode and source. Neighbouring pixel
+values, sample indices, resource dimensions and texture gathers remain
+runtime inputs or operations.
 
 With extraction and local inputs enabled, run
-`ctest --preset clang-release -R 'shader_|dxil_controls'` to include
+`ctest --preset clang-release -R 'shader_|dxil_controls|ascent_analysis'` to include
 StoneBrickWall VS/PS and SmRocks PS directly in decompressed groups.
 See the [control identities and layout caveats](../research/dxil-tracing.md#real-program-checks).
+
+## Integrated shader analysis
+
+With [local inputs](#local-discovery) configured and both libraries built,
+use the same request options in `unweave-extract` and `unweave-dashboard`.
+
+```sh
+build/clang-release/apps/extract/unweave-extract --workers 8 --map /Game/Maps/Ascent/Ascent --shaders
+build/clang-release/apps/extract/unweave-extract --shader 1615ACEF7A76E5A6E8A9C903DFBF26FA84FC4C0D
+build/clang-release/apps/extract/unweave-extract --workers 8 --audit-sm6
+```
+
+A map without `--shaders` ends at extraction. With it, the runner analyses
+all matching SM6 archive memberships from the extracted material hierarchy.
+The member request selects every SM6 archive row matching a UE shader hash.
+The explicit audit reads the entire mounted SM6 collection, including entries
+unreferenced by a material. It also inventories storage in verified modules
+and imports other stages for verification only. Neither of the last two
+requests reads a map. The full audit is outside CTest.
+
+Each membership identifies a declaring resource, archive map and ordered
+ordinal. Many memberships can reference one entry. Several entries can
+share a single executable. Reflection counts refer to entries. Output,
+discard and operation counts refer to unique programs. A complete component
+has no reachable issue in its value, write or visibility slice. Several
+causes can affect the same component. Worker times overlap. Group time
+includes provider access, decompression and copying into native memory.
+
+For downstream callers, link `unweave_run`, include `<unweave/run.hpp>` and
+pass a `Request` with `scope = ShaderScope::materials`, a world and
+`retain = true` to `unweave::run`. Use `ShaderScope::member` and an uppercase
+`member` hash to analyse one shader without a map. All outputs are traced.
+
+- `Run::analysis.maps` indexes `Run::materials` by declaring path and resource
+  ordinal and `Run::shaders->archives` by archive and map index. Each ordered
+  member lists matching frozen slots. An absent mesh selects the root map.
+  An absent pipeline selects the standalone list.
+- `member.entry` indexes `analysis.entries`. That row identifies the catalog
+  archive and shader index, actual group container, matching pipeline cache
+  stages and optional program index. Its retained `wrapper` has member-relative
+  byte ranges and bindings. Its `analysis` owns per-container signatures and
+  reflection. Its graph is shared with `analysis.programs[index].computation`.
+- Check `processed`, per-entry errors, diagnostics, program errors and
+  `gaps`. Cancellation can leave unprocessed entries. Each gap lists affected
+  components. Summary mode (the default) releases computations and keeps
+  associations, counts and diagnostics. The dashboard always uses this mode.
+  For headless retained-memory measurements, place `--retain` before the
+  workload option. Full-cook retention can require many GiB.
+
+See [the measured audit](../research/dxil-tracing.md#phase-2c-cook-audit)
+for scope and remaining limitations.
 
 ## Dashboard
 
@@ -164,7 +224,7 @@ the environment or positional paths and an optional
 `--map /Game/Maps/Ascent/Ascent` to run a world directly with all serialized streams.
 A physical game map path from discovery also works.
 
-Pass `--workers N` before `--map` to set the native mesh validation budget
+Pass `--workers N` before `--map` to set the native mesh validation and shader analysis budget
 (1–32, including the caller). The default is one. Provider access stays serial.
 
 Without a map both applications discover packages. In the dashboard press
@@ -174,7 +234,13 @@ Cancellation waits for the current provider operation. The dashboard keeps
 the map list and report between runs. Each run reopens the cook.
 After extraction press **i** to browse real results on Assets. Use **/** to search, **s** to cycle the sort column, **S** to reverse, **+** to add a filter and **m** to switch between matching all or any rules. **d** opens the selected record. **e** writes the filtered rows in display order to a new `unweave-<timestamp>.csv` in the working directory. Escape returns to Assets. Mesh uses count placements, while material and texture uses count direct references. Archive and level rows are inventory entries. Component selection narrows counts and diagnostics. Repeated causes appear in the event list with a count before their individual messages.
 
-Shader analysis, material resolution and packaging views are unavailable. Extracted metadata for these later stages lives on Assets.
+For interactive map selection launch with `--shaders` and choose a map
+after discovery. During analysis open **3** for entry and program progress,
+component coverage, timings and diagnostic events. Press **i** on Shaders
+to browse archive entries. The same search, filtering, sorting, inspection
+and CSV controls apply. Uses count selected map memberships. Search by
+hash, profile or diagnostic text. Asset and shader filters are independent.
+Material resolution and packaging remain unavailable.
 
 Click a view, component or footer shortcut
 to use it directly. Every panel accepts click focus, including

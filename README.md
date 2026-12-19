@@ -9,13 +9,15 @@ Use [unweave-extract](docs/development/setup.md#local-discovery) or call the
 Decode a standalone SM6 vertex or pixel shader with
 [unweave-shader](docs/development/setup.md#standalone-shader-decoding)
 or the [C++ shader library](libs/shader/include/unweave/shader.hpp).
+Use [integrated analysis](docs/development/setup.md#integrated-shader-analysis)
+to inspect a map's SM6 programs, a shader hash or the full mounted cook.
 Shader decoding requires LLVM 23. Extraction alone can be built with
 `-DUNWEAVE_BUILD_SHADER=OFF`.
 
 [Development setup, builds and tests](docs/development/setup.md) · [Documentation index](docs/index.md) · [Knowledge recovery](docs/research/legacy-knowledge-recovery.md)
 
 The [architecture](docs/architecture/overview.md) and
-[implementation roadmap](docs/development/roadmap.md) describe the agreed direction and first milestone.
+[implementation roadmap](docs/development/roadmap.md) describe the agreed direction and milestone boundaries.
 
 Try the [interactive dashboard](docs/development/setup.md#dashboard) to select and run a map.
 

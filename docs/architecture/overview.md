@@ -36,6 +36,33 @@ The dependency on a library's result types need not load its runtime. Keep nativ
 
 **Shader import.** [Standalone decoding](../development/setup.md#standalone-shader-decoding) reads ISG1 and OSG1 directly and preserves the PSV0 range. Each DXIL or optional STAT import uses a fresh LLVM context and verifier. A parser callback adjusts only the [known legacy layout](../research/dxil-tracing.md#import-contract) for import. The original layout remains on the program. LLVM-derived i8 strides, padding and implied alignments need independent proof before use for memory addressing. A metadata callback distinguishes typed resource placeholders during pointer upgrade. No compiler objects or input views survive the call. Container reflection stays separate from the executable so different containers can later share the same computation.
 
+**Batch analysis.** The [shared runner](../development/setup.md#integrated-shader-analysis)
+matches every archive map for a declaring SM6 material resource. It retains
+the parent chain, ordered memberships, frozen root, mesh and pipeline slot
+indices, archive and group identities and PSO stage references. These are
+candidate associations. Effective resource and draw selection belong to
+material. The explicit member and full-cook scopes enter the same group
+scheduler directly from the catalog.
+
+One caller reads each selected archive group once. Native work detaches in
+batches of up to 256 entries and 32 MiB of group payloads, with one larger
+validated group allowed alone (64 MiB maximum). A group can span batches.
+A oneTBB arena uses the requested participant budget including the caller.
+A barrier separates import from per-entry checks. The caller merges results
+in source order and publishes progress between batches. Cancellation keeps
+finished batches and stops further provider requests.
+
+The run interns the profile, DXIL version and exact executable bytes using
+a hash and equality comparison. All entries request every output. One
+representative byte copy and declarations per distinct program live until
+the run ends. A separate bounded comparison table (96 MiB of bytes) can
+reuse inspection of identical DXBC containers for repeated UE hashes.
+The hash alone never establishes equality. Each entry checks the archive
+frequency against the VS/PS profile and keeps its own wrapper association.
+Summary requests release graphs after collecting component diagnostics.
+Retained requests share immutable computations independently of reflection.
+There is no cross-run cache.
+
 **Shader computations.** The entry function supplies SSA values, predecessor edges and stable instruction ordinals. Dominator, post-dominator and loop analyses are transient. The builder assigns an ID before following each demanded value and component, so it retains sharing and back edges without recursive expansion. A [program-local graph](../development/setup.md#querying-shader-computations) stores ordered operands, typed constants, guarded alternatives and indexed accesses. Sample occurrences remain distinct even with identical operands. Output values, write coverage and visibility have separate roots. Material can inspect a sample lane or replace a particular use in its own evaluation context while sharing the immutable program.
 
 ## Production data flow

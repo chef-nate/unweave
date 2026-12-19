@@ -7,8 +7,9 @@ that callers can inspect and bind. Keep one bounded container reader and
 use LLVM's signature reader directly. No DXC runtime, text parser, GPU or
 translation stage is needed for the tested profiles. This resolves the
 [reader choice](legacy-knowledge-recovery.md#choosing-a-representation-for-analysis).
-The tracing design and [implementation plan](#implementation-plan) below
-are proposals. Only import and structured access were exercised.
+The original investigation covered import and structured access. The
+[implementation plan](#implementation-plan) led to the [production cook
+audit](#phase-2c-cook-audit) and [integrated workloads](../development/setup.md#integrated-shader-analysis).
 
 ## Real program checks
 
@@ -432,29 +433,150 @@ The initial vectors retained 512, 1024 and 1024 node slots respectively
 at 48 bytes per node. Trimming nodes, operands and precision once at the
 end of import trades a final copy for lower retained capacity. Precision
 flags now share storage. The control sizes imply roughly 30–58 MiB per
-thousand similar retained programs. Actual distributions, throughput and
-peak memory still need a deduplicated batch measurement.
+thousand similar retained programs. The batch measurements below use graph vectors at capacity
+and report process memory separately.
 
-### Scale and remaining risks
+## Phase 2C cook audit
 
-[Catalog reuse](interop.md#performance-review) cut inventory and matching
-from 4.87 to 0.34 seconds across two passes. That excludes bulk analysis.
-The [historical cohort](legacy-knowledge-recovery.md#historical-shader-association-and-trace-counts)
-had 9,739 digests. Repeated group decompression, reflection parsing,
-per-output graph duplication and retaining compiler contexts are the first
-risks. No throughput estimate follows from three shaders.
+Linux x86-64, Clang Release, LLVM 23.1.7, Ryzen 7 5800X3D, local
+13.11.00.6022148 cook. The explicit `--workers 8 --audit-sm6` workload
+read all 27,821 SM6 archive groups without a map filter. All 177,620
+entries passed wrapper and container framing. Exact comparison of the
+profile, DXIL version and executable bytes yielded **162,822 programs**.
+Every one imported and verified. No verifier failures, malformed programs
+or unsupported VS/PS profiles occurred. Other stages received module
+verification and storage inspection only.
 
-Keep one provider caller and bound detached batches by bytes and item count.
-Use the existing oneTBB budget, one context per active import, deterministic
-merge by source order and cancellation between groups/programs. With budget
-B, use B native participants in a detached phase or at most B−1 during
-provider overlap. At one, alternate synchronously. Retain compact shared
-graphs for the selected scope. Let material narrow memberships before
-analysis in Milestone 3. Avoid persistent caches initially.
+| SM 6.6 stage | Entries | Unique programs | Complete components | Partial components | Programs with partial components |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pixel | 136,734 | 124,931 | 504,919 | 3,726 | 916 |
+| Vertex | 39,895 | 36,900 | 929,801 | 45,641 | 2,010 |
+| Compute | 987 | 987 | — | — | — |
+| Geometry | 4 | 4 | — | — | — |
 
-Review the LLVM pin, private DXC constants dependency and shared framing
-target before implementation. Remaining coverage risks are different writer
-profiles, unusual precision and pointer storage, dynamic descriptors,
-loop/alias effects and missing runtime or variant evidence. Extend the
-decoder according to affected outputs and uses. None requires another
-production reader for the demonstrated workload.
+All 176,629 VS/PS entries had usable STAT reflection, with zero missing,
+failed or conflicting reports. The other 991 entries had STAT parts
+that were left unchecked. The runner reused 6,181 byte-identical container
+inspections. Different containers sharing an executable still received
+their own signature and reflection checks.
+
+The 161,831 traced programs had 25,792 discard sites. Of 1,484,087 declared
+output components, 1,434,720 (96.67%) had complete combined value, write
+and visibility slices. The other 49,367 were partial in 2,926 programs.
+Completeness describes dependency recovery. Symbolic runtime inputs,
+unwritten alternatives and conditional execution still matter.
+
+### Remaining gaps
+
+Counts are per unique program. Each row counts a component once even if
+several sites or roots reach that cause. Rows overlap. A side effect can
+occur in a shader with no declared output components. Use the UE hash with
+`--shader` for a representative member.
+
+| Cause | Sites | Programs | Affected components | Example UE shader hash |
+| --- | ---: | ---: | ---: | --- |
+| Loop iteration | 17,784 | 2,908 | 49,305 | `60FA25DD6504ECAC253B83B6FB0DCBA3EF1A9A52` |
+| Memory or reaching store | 40,064 | 1,646 | 38,384 | `9094D09F72FB06D9A075EB8DCB29AAB50D03294D` |
+| Unsupported alloca | 19,493 | 1,646 | 38,384 | `9094D09F72FB06D9A075EB8DCB29AAB50D03294D` |
+| Call effects on writes or continuation | 21 | 11 | 48 | `1E6BF7B93DF10C2BC43B07E8F56ABE36354683F4` |
+| Texture2DMSGetSamplePosition (75) | 18 | 9 | 36 | `5DC57F47116864026D0E6DE962DA860F27A23B84` |
+| LegacyF16ToF32 (131) | 2 | 1 | 12 | `B72F689E0552BA14C7F4D398CAA1B595976D66E4` |
+| TextureStore (67) and possible discard effect | 1 each | 1 | 0 | `1E6BF7B93DF10C2BC43B07E8F56ABE36354683F4` |
+| Unsupported compute stage | — | 987 | — | `6E632DFB56318907FB0FCF4405CCB7855DA6EC6D` |
+| Unsupported geometry stage | — | 4 | — | `2BB7AD1BD541499FB68FDC5CE8406BA0B8F8F5B8` |
+
+The first pass had 231,842 partial components in 39,308 programs.
+Coarse and fine derivatives (83–86) accounted for 102,311 unsupported
+calls. They now retain the opcode and operand without introducing an
+unknown continuation effect. TextureGather (756 calls), GetDimensions
+(347) and SampleIndex (165) also have typed symbolic dependencies.
+
+The other large class involved indexed private arrays. Examples include
+constant colour conversion tables and a 48-float ResolvedView array
+initialized from uniform reads. The tracer accepts scalar float and i32
+tables when every access is accounted for and initialization precedes
+every read. It checks LLVM uses and instruction order, preserving the last
+entry-block store per element and the dynamic index. It needs no inferred
+byte layout. Dynamic stores, escapes and uncertain initialization remain
+partial. The memory example above includes a dynamic write into a private
+array in a loop. Loop-carried values, back edges and guards remain available
+for inspection. Iteration counts and final memory state are unresolved.
+Only 62 partial components lack a loop issue. Further loop and alias work
+should follow actual selected material uses.
+
+### Legacy layout compatibility
+
+162,807 executable modules used the exact legacy layout above. The other
+15 used DXC's native low-precision layout with i8 alignment 8 and i16/f16
+alignment 16. There were no other layouts. The inventory visited all
+functions and globals of verified executables, including compute and
+geometry. It checked typed loads, stores, allocations, global value types,
+atomic accesses, GEP source types, array elements and struct fields.
+It followed constant operands including constant-expression GEPs in
+initializers. LLVM pointer types alone do not describe their pointees.
+
+| Observation | Programs |
+| --- | ---: |
+| i8 call argument | 162,817 |
+| Load / store | 19,197 / 19,154 |
+| GEP / aggregate storage | 19,196 / 19,196 |
+| Global / alloca | 18,021 / 1,680 |
+| Constant expression / atomic | 17,868 / 10 |
+| Other pointer uses flagged by the inventory | 0 |
+| Scalar i8 storage, including nested storage | 0 |
+
+No executable showed storage that depends on the changed i8 alignment.
+**Zero programs and zero unresolved dependencies were attributed to the
+override.** Identifiers, masks, metadata and ordinary argument values
+require no such storage. This is evidence for this cook only. LLVM's
+adjusted layout remains unsuitable for inferring arbitrary original
+pointer offsets or implied alignments. The tracer still rejects uncertain
+memory dependencies. Authored tests exercise both a nested i8 allocation
+and a constant i8 GEP, plus a scalar argument without storage.
+
+### Batch measurements
+
+These are individual local runs with warm filesystem caches. Catalog time
+includes resource matching. Selection includes membership and group
+planning. Group time includes serialized provider reads, decompression
+and transfer. Analysis wall time includes selection and groups. The three
+worker columns are sums of overlapping intervals in seconds. Import
+includes verification and executable metadata, plus the storage inventory
+for the audit. Trace includes component summaries. Reflection includes
+container inspection and signature matching. Total is runner wall time
+including startup and any scene extraction. Throughput uses analysis wall
+time and distinct programs. Peak RSS is Linux child maximum RSS including
+the managed runtime.
+
+| Workload | Catalog s | Selection s | Groups s | Import worker s | Trace worker s | Reflection worker s | Analysis s | Total s | Programs/s | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ascent retained, 1 | 0.119 | 0.010 | 0.176 | 0.918 | 0.358 | 2.142 | 3.654 | 7.699 | 771 | 1,340 |
+| Ascent retained, 8 | 0.113 | 0.009 | 0.196 | 1.115 | 0.425 | 2.441 | 0.776 | 4.834 | 3,630 | 1,417 |
+| Ascent summary, 8 | 0.114 | 0.010 | 0.195 | 1.092 | 0.379 | 2.245 | 0.744 | 4.773 | 3,788 | 1,049 |
+| Full SM6 summary, 8 | 0.116 | 0.103 | 4.753 | 62.505 | 20.598 | 129.425 | 33.783 | 34.505 | 4,820 | 2,524 |
+
+Ascent selected 50,913 ordered memberships and 4,972 archive entries in
+913 groups. These shared 2,818 programs (655 VS and 2,163 PS), including
+cases with distinct wrappers. The retained graph estimate was 80,286,704
+bytes (76.57 MiB), excluding metadata, reflection, heap string contents
+and allocator overhead. Summary runs retained zero graph bytes. Across
+the full cook the cumulative graph estimate was 4.25 GiB. Summary mode
+still needs one executable byte copy per unique key, declarations for
+later container checks and the native catalog and result records.
+
+The first Ascent summary runs spent 3.78–4.01 worker seconds on reflection.
+Bounded reuse of 2,150 identical containers reduced that to 2.24 worker
+seconds in the final eight-participant run. Full-cook reflection remains
+the largest worker cost. The first full-cook group pass took 11.0 seconds
+versus 4.75 seconds warm. Cache state matters for this comparison.
+
+The one- and eight-participant runs produced identical graphs and
+associations, including 74,936 linked frozen slots (3,056 pipeline slots)
+and 1,204 PSO stage links. All 8,629 pixel components and 9,054 vertex
+components were complete. The remaining 4,496 vertex components in 233
+programs had loop issues. The 760 components with additional memory
+issues were a subset. Example `5F8171CF971226385FB3507BF4B2F5B868F30243`.
+The placement control `M_SuperGrid_Metal` had no directly owned resources.
+The test reached retained computations through the declaring
+`M_SuperGrid_Base_Physical` parent without deciding which quality or
+permutation to use. That decision belongs to Milestone 3.
