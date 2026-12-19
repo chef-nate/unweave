@@ -48,11 +48,19 @@ Analysis control(asset::Session& session, const asset::ShaderCatalog& catalog,
     throw std::runtime_error("Missing SM6 control");
 }
 // Start at the material multiplier and inspect consumers before lighting.
-bool wall_roughness(const Program& p) {
+bool wall_roughness(const Analysis& ps) {
+    const auto& p = *ps.program;
+    auto named = [&](NodeId handle, std::string_view name) {
+        auto resource = p.handles.at(p.graph[handle].index).resource;
+        return std::ranges::any_of(ps.reflection->names, [&](auto& entry) {
+            return entry.resource == resource && entry.name == name;
+        });
+    };
     const auto& g = p.graph;
     auto uses = g.uses();
     for (auto& read : g.reads) {
-        if (read.address != Read::Address::legacy_row || read.byte_offset(g, 3) != 156)
+        if (read.address != Read::Address::legacy_row || read.byte_offset(g, 3) != 156 ||
+            !named(g.operands(read.node).front(), "UniformBufferConstants_Material"))
             continue;
         for (auto use : uses.at(uint32_t(read.node))) {
             auto lane = use.user;
@@ -66,7 +74,9 @@ bool wall_roughness(const Program& p) {
                 if (g[green].kind != Kind::projection || g[green].index != 1 ||
                     g[g.operands(green).front()].kind != Kind::sample)
                     continue;
-                if (std::ranges::any_of(uses.at(uint32_t(id)),
+                auto sample = g.operands(green).front();
+                if (named(g.operands(sample).front(), "Material_Texture2D_2") &&
+                    std::ranges::any_of(uses.at(uint32_t(id)),
                                         [&](Use u) { return g[u.user].dxil == 7; }))
                     return true;
             }
@@ -109,44 +119,54 @@ void computations(const Program& p) {
     };
     check(args(a)[2] == args(b)[2] && args(a)[3] == args(b)[3] && args(a)[9] != args(b)[9],
           "Expected shared UVs and distinct bias");
+    for (unsigned col : {0, 1}) {
+        auto coord = args(a)[2 + col];
+        check(g[coord].kind == Kind::input && g[coord].index == 4 && g[args(coord)[2]].bits == col,
+              "Unexpected Diffuse A coordinate source");
+    }
     check(g[cube].dxil == 62 && lane(cube, a, 3) && !lane(cube, b, 3),
           "Cube coordinates lost the transitive alpha dependency");
     // A + (B-A)*saturate(x <= 0 ? 0 : exp2(log2(x)*p)).
-    auto* red = g.output({0, 0, 0});
-    auto* target_alpha = g.output({0, 0, 3});
-    check(red && target_alpha, "Missing target components");
-    auto rgb = red->value;
-    check(uses(rgb, cube), "Cube does not reach target");
-    bool blend = false;
-    for (auto id : g.slice(rgb, false).nodes) {
-        if (!instruction(id, "fadd"))
-            continue;
-        auto product = args(id)[0], base = args(id)[1];
-        if (!instruction(product, "fmul") || !lane(base, a, 0))
-            continue;
-        auto diff = args(product)[0], weight = args(product)[1];
-        if (!instruction(diff, "fsub") || args(diff)[1] != base || !lane(args(diff)[0], b, 0) ||
-            g[weight].dxil != 7)
-            continue;
-        auto choice = args(weight)[0];
-        if (g[choice].kind != Kind::select || !instruction(args(choice)[0], "fcmp", "ole") ||
-            g[args(choice)[2]].dxil != 21)
-            continue;
-        auto exponent = args(args(choice)[2])[0];
-        if (!instruction(exponent, "fmul") || !material(args(exponent)[1], 116))
-            continue;
-        auto log = args(exponent)[0];
-        if (g[log].dxil != 23)
-            continue;
-        auto x = args(log)[0];
-        if (x != args(args(choice)[0])[0] || !lane(x, a, 3) || lane(x, b, 3))
-            continue;
-        blend = std::ranges::any_of(g.slice(x, false).nodes,
-                                    [&](auto child) { return material(child, 112); });
-        if (blend)
-            break;
+    auto zero = [&](NodeId id) { return g[id].kind == Kind::constant && g[id].bits == 0; };
+    NodeId shared_weight = NodeId::none;
+    for (unsigned col : {0, 1, 2}) {
+        auto* channel = g.output({0, 0, col});
+        check(channel && uses(channel->value, cube), "Cube does not reach target");
+        bool blend = false;
+        for (auto id : g.slice(channel->value, false).nodes) {
+            if (!instruction(id, "fadd"))
+                continue;
+            auto product = args(id)[0], base = args(id)[1];
+            if (!instruction(product, "fmul") || !lane(base, a, col))
+                continue;
+            auto diff = args(product)[0], weight = args(product)[1];
+            if (!instruction(diff, "fsub") || args(diff)[1] != base ||
+                !lane(args(diff)[0], b, col) || g[weight].dxil != 7)
+                continue;
+            auto choice = args(weight)[0];
+            if (g[choice].kind != Kind::select || !instruction(args(choice)[0], "fcmp", "ole") ||
+                !zero(args(args(choice)[0])[1]) || !zero(args(choice)[1]) ||
+                g[args(choice)[2]].dxil != 21)
+                continue;
+            auto exponent = args(args(choice)[2])[0];
+            if (!instruction(exponent, "fmul") || !material(args(exponent)[1], 116))
+                continue;
+            auto log = args(exponent)[0];
+            if (g[log].dxil != 23)
+                continue;
+            auto x = args(log)[0];
+            if (x != args(args(choice)[0])[0] || !lane(x, a, 3) || lane(x, b, 3))
+                continue;
+            blend = std::ranges::any_of(g.slice(x, false).nodes,
+                                        [&](auto child) { return material(child, 112); });
+            if (blend) {
+                check(!col || weight == shared_weight, "RGB channels lost their shared weight");
+                shared_weight = weight;
+                break;
+            }
+        }
+        check(blend, "Missing guarded Diffuse A alpha blend");
     }
-    check(blend, "Missing guarded Diffuse A alpha blend");
     auto& d = g.discards.front();
     check(instruction(d.predicate, "fcmp", "olt") && uses(d.effective, d.predicate) &&
               uses(d.effective, d.guard),
@@ -164,6 +184,8 @@ void computations(const Program& p) {
     check(g[color].kind == Kind::input && input != p.inputs.end() && input->name == "COLOR" &&
               input->indices.at(0) == 1 && g[args(color)[2]].bits == 2,
           "Expected COLOR1.z");
+    auto* target_alpha = g.output({0, 0, 3});
+    check(target_alpha, "Missing alpha");
     auto& alpha = *target_alpha;
     check(g[alpha.value].kind == Kind::constant && !g[alpha.value].bits &&
               !uses(alpha.written, d.effective) && uses(alpha.visible, d.effective),
@@ -257,7 +279,7 @@ int main() try {
                                               vertex[read.index].kind != Kind::constant);
                                   }),
           "Vertex fetch indices or invented typed stride");
-    check(wall_roughness(*ps.program), "Missing saturated green times row 9.w");
+    check(wall_roughness(ps), "Missing saturated green times row 9.w");
     bindings(rocks);
     computations(*rocks.program);
     for (auto* p : {vs.program.get(), ps.program.get(), rocks.program.get()}) {
