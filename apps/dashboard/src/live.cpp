@@ -19,7 +19,21 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
     a.result = states[int(p.status)];
     a.elapsed = p.elapsed;
     a.phases = {{"Open", p.opening, ""}};
-    if (map.empty()) {
+    if (p.phase == unweave::Phase::texture || p.phase == unweave::Phase::decode) {
+        a.phases.push_back({"Texture", p.texture_read, ""});
+        if (p.phase == unweave::Phase::decode)
+            a.phases.push_back({"Decode", p.decoding, ""});
+        if (run && run->texture) {
+            auto& t = *run->texture;
+            a.counts = {{"Format", t.format},
+                        {"Dimensions", std::format("{} x {}", t.width, t.height)},
+                        {"Mips / slices", std::format("{} / {}", t.mips.size(), t.slices)},
+                        {"Selected mip", t.ordinal ? std::to_string(*t.ordinal) : "N/A"},
+                        {"Payload / decoded bytes",
+                         std::format("{} / {}", t.payload.size(),
+                                     run->image ? run->image->pixels.size() : 0)}};
+        }
+    } else if (map.empty()) {
         a.phases.push_back({"Discover", p.discovery, ""});
         a.counts = {{"Containers", style::grouped(p.containers)},
                     {"Packages", style::grouped(p.packages)},

@@ -166,6 +166,18 @@ The host currently loads its bridge from the configured build directory.
 Keep that directory in place when running the executable. See the
 [hosting and discovery results](../research/interop.md#linux-discovery-results).
 
+### Inspect a texture
+
+With the same environment variables as discovery, either executable accepts a full texture export path. Omit `--mip` for metadata only. An explicit zero-based serialized ordinal reads that payload and decodes slice zero.
+
+```sh
+atlas=/Game/Maps/Ascent/Ascent_Art_A_BuiltData.Ascent_Art_A_BuiltData:HQ_Lightmap0_14
+build/clang-release/apps/extract/unweave-extract --texture "$atlas" --mip 0
+build/clang-release/apps/dashboard/unweave-dashboard --texture "$atlas" --mip 10
+```
+
+The native `Session::read_texture` returns the original bytes for the selected mip. Call `decode(texture, slice)` separately for other cube faces. Pixel values retain the source transfer function. Unsupported formats can still be inspected through the raw API.
+
 ## Python tooling
 
 Use uv for Python 3.14 and all Python dependencies. Keep `.python-version`,

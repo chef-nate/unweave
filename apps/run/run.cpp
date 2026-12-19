@@ -1,3 +1,4 @@
+#include <charconv>
 #include <cstdlib>
 #include <format>
 #include <unweave/run.hpp>
@@ -20,6 +21,22 @@ std::expected<Request, std::string> arguments(int argc, char** argv) {
             return std::unexpected("Empty map");
         argv += 2;
         argc -= 2;
+    } else if (argc >= 3 && std::string_view(argv[1]) == "--texture") {
+        r.texture = argv[2];
+        if (r.texture.empty())
+            return std::unexpected("Empty texture path");
+        argc -= 2;
+        argv += 2;
+        if (argc >= 3 && std::string_view(argv[1]) == "--mip") {
+            std::string_view value = argv[2];
+            size_t mip{};
+            auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), mip);
+            if (ec != std::errc{} || end != value.data() + value.size())
+                return std::unexpected("Invalid mip ordinal");
+            r.mip = mip;
+            argc -= 2;
+            argv += 2;
+        }
     }
     auto env = [](const char* name) {
         auto s = std::getenv(name);
@@ -31,7 +48,8 @@ std::expected<Request, std::string> arguments(int argc, char** argv) {
     else if (argc == 5 || argc == 6)
         r.inputs = {argv[1], argv[2], argv[3], argv[4], argc == 6 ? argv[5] : ""};
     else
-        return std::unexpected("Expected [--map WORLD] [CONTAINERS KEY_FILE USMAP OODLE [ZLIB]]");
+        return std::unexpected("Expected [--map WORLD | --texture EXPORT [--mip N]] [CONTAINERS "
+                               "KEY_FILE USMAP OODLE [ZLIB]]");
     if (r.inputs.containers.empty() || r.inputs.key.empty() || r.inputs.mappings.empty() ||
         r.inputs.oodle.empty())
         return std::unexpected("Set UNWEAVE_CONTAINERS, UNWEAVE_KEY, UNWEAVE_MAPPINGS and "
@@ -44,6 +62,10 @@ void Progress::tick(double seconds) {
         opening = elapsed;
     else if (phase == Phase::discover)
         discovery = elapsed - opening;
+    else if (phase == Phase::texture)
+        texture_read = elapsed - opening;
+    else if (phase == Phase::decode)
+        decoding = elapsed - opening - texture_read;
     else if (phase == Phase::meshes)
         geometry = elapsed - opening - traversal;
     else
@@ -72,6 +94,30 @@ Run run(const Request& request, std::stop_token stop,
         }
         if (stop.stop_requested())
             return;
+        if (!request.texture.empty()) {
+            p.phase = Phase::texture;
+            update();
+            auto texture = (*session)->read_texture(request.texture, request.mip);
+            if (!texture) {
+                out.error = texture.error();
+                return;
+            }
+            out.texture = std::move(*texture);
+            update();
+            if (request.mip && !stop.stop_requested()) {
+                p.phase = Phase::decode;
+                update();
+                auto image = asset::decode(*out.texture);
+                if (!image)
+                    out.error = image.error();
+                else
+                    out.image = std::move(*image);
+            } else if (out.texture->virtual_texture || out.texture->mips.empty()) {
+                ++p.warnings;
+                out.diagnostics.push_back({p.phase, "Virtual texture or no ordinary mip data"});
+            }
+            return;
+        }
         if (request.world.empty()) {
             p.phase = Phase::discover;
             update();

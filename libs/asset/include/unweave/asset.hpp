@@ -239,6 +239,30 @@ struct MeshProgress {
     std::uint64_t allocated_bytes{}; // Managed allocation on the reader thread.
 };
 
+struct Mip {
+    std::int64_t offset;
+    int width, height, depth, elements;
+    std::uint32_t disk_size, bulk_flags;
+};
+struct Texture {
+    ObjectIdentity identity;
+    std::string format, compression, filter, group;
+    std::array<std::string, 3> address;
+    int width, height, slices, first_serialized;
+    bool srgb, cube, virtual_texture;
+    std::vector<Mip> mips;
+    std::optional<size_t> ordinal;
+    std::vector<std::uint8_t> payload;
+};
+enum class PixelLayout { r8, rg8, rgba8, rgba16f };
+struct Image {
+    int width, height;
+    PixelLayout layout;
+    std::vector<std::uint8_t> pixels;
+};
+// One stored slice, without gamma conversion or normal reconstruction.
+std::expected<Image, Error> decode(const Texture&, size_t slice = 0);
+
 class Session {
   public:
     static std::expected<std::unique_ptr<Session>, Error> open(const Inputs&);
@@ -251,6 +275,9 @@ class Session {
     // Package-only reads leave selected empty. Discovery is independent.
     std::expected<PackageInfo, Error> read(std::string_view path);
 
+    // Omit the serialized array ordinal for metadata alone.
+    std::expected<Texture, Error> read_texture(std::string_view path,
+                                               std::optional<size_t> ordinal = {});
     std::expected<StaticMesh, Error> read_mesh(std::string_view path);
     // Keys are exact resolved export paths. Cancelled batches contain only attempted resources.
     Geometry read_meshes(const Scene&, std::stop_token stop = {},

@@ -19,6 +19,9 @@ int main(int argc, char** argv) {
     auto& state = app.state;
     state.start = true;
     state.selected_map = request->world;
+    auto scope = [&]() -> const std::string& {
+        return request->texture.empty() ? request->world : request->texture;
+    };
     auto screen = ScreenInteractive::Fullscreen();
     screen.ForceHandleCtrlC(false);
     auto root = Renderer([&] {
@@ -62,7 +65,7 @@ int main(int argc, char** argv) {
                     if (p.status == unweave::Status::running)
                         snapshot = p;
                 });
-                return Display{dashboard::report(result.progress, request->world, &result),
+                return Display{dashboard::report(result.progress, scope(), &result),
                                std::move(result.inventory.maps)};
             });
         }
@@ -90,7 +93,7 @@ int main(int argc, char** argv) {
                 p = snapshot;
             }
             p.tick(std::chrono::duration<double>(now - started).count());
-            state.report = dashboard::report(p, request->world);
+            state.report = dashboard::report(p, scope());
             state.filter_events();
             refresh = now + 100ms;
             screen.PostEvent(Event::Custom);

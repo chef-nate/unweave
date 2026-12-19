@@ -14,7 +14,23 @@ int main(int argc, char** argv) {
         std::cerr << p.phase_name() << " failed: " << result.error->message << '\n';
         return 1;
     }
-    if (request->world.empty()) {
+    if (result.texture) {
+        auto& t = *result.texture;
+        std::cout << std::format("{} ({}) {} {}x{} {} slices, {} mips, sRGB {}\n", t.identity.path,
+                                 t.identity.container, t.format, t.width, t.height, t.slices,
+                                 t.mips.size(), t.srgb);
+        for (size_t i = 0; i < t.mips.size(); ++i) {
+            auto& m = t.mips[i];
+            std::cout << std::format("Mip {} {}x{}x{} {} bytes flags {:#x}\n", i, m.width, m.height,
+                                     m.depth, m.elements, m.bulk_flags);
+        }
+        for (auto& issue : result.diagnostics)
+            std::cerr << issue.message << '\n';
+        std::cout << std::format(
+            "Read {:.6f}s, decode {:.6f}s, payload {} bytes, decoded slice 0 {} bytes\n",
+            p.texture_read, p.decoding, t.payload.size(),
+            result.image ? result.image->pixels.size() : 0);
+    } else if (request->world.empty()) {
         for (auto& c : result.inventory.containers)
             std::cout << c.name << " " << c.packages.size() << " packages\n";
         for (auto& m : result.inventory.maps)

@@ -81,6 +81,12 @@ struct LodData {
 using ReceiveMesh = int (*)(void*, const MeshInfo*);
 using ReserveLod = int (*)(void*, LodData*);
 extern std::mutex provider_mutex;
+struct TextureInfo {
+    PathView path, type, container, format, compression, filter, group, x, y, z;
+    int index, width, height, slices, first, srgb, cube, vt, count, length;
+    const std::uint8_t* bytes;
+};
+using ReceiveTexture = int (*)(void*, const TextureInfo*, const Mip*);
 struct Bridge {
     void* (*open)(const PathView*, int, std::int64_t*, char*, int);
     int (*discover)(void*, int, void*, Receive, char*, int);
@@ -89,6 +95,8 @@ struct Bridge {
                  char*, int);
     int (*mesh)(void*, const PathView*, int, int, void*, ReceiveMesh, ReserveLod, std::uint64_t*,
                 char*, int);
+    int (*texture)(void*, const PathView*, int, int, int, void*, ReceiveTexture, char*, int);
+    int (*decode_blocks)(int, int, int, const std::uint8_t*, int, std::uint8_t*, int, char*, int);
     void (*close)(void*);
 };
 const Bridge& bridge();
