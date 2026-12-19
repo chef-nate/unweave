@@ -26,9 +26,12 @@ int main(int argc, char** argv) {
     }
     auto& p = *result->program;
     std::cout << (p.stage == Stage::vertex ? "vs" : "ps") << '_' << p.model.major << '_'
-              << p.model.minor << " DXIL " << p.dxil.major << '.' << p.dxil.minor << " inputs "
-              << result->inputs.size() << " outputs " << result->outputs.size() << '\n';
+              << p.model.minor << " DXIL " << p.dxil.major << '.' << p.dxil.minor << ' ' << p.entry
+              << " inputs " << p.inputs.size() << " outputs " << p.outputs.size() << " resources "
+              << p.resources.size() << " samples " << p.samples.size() << '\n';
+    for (auto& issue : p.issues)
+        std::cerr << "Instruction " << issue.site << " " << issue.message << '\n';
     for (auto& message : result->diagnostics)
         std::cerr << message << '\n';
-    return result->diagnostics.empty() ? 0 : 2;
+    return result->diagnostics.empty() && p.issues.empty() ? 0 : 2;
 }

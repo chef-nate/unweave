@@ -12,7 +12,7 @@ if(NOT LLVM_VERSION_MAJOR EQUAL 23)
     message(FATAL_ERROR "Shader analysis requires LLVM 23, found ${LLVM_PACKAGE_VERSION}")
 endif()
 
-add_library(unweave_shader STATIC src/analyse.cpp)
+add_library(unweave_shader STATIC src/analyse.cpp src/metadata.cpp src/operations.cpp)
 target_include_directories(unweave_shader PUBLIC include PRIVATE dxc)
 target_include_directories(unweave_shader SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(unweave_shader PRIVATE unweave_dxbc)

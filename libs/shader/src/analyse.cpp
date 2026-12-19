@@ -1,6 +1,11 @@
 #include "DxilConstants.h"
+#include "decode.hpp"
 #include "dxbc.hpp"
+#include <algorithm>
 #include <llvm/Bitcode/BitcodeReader.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DiagnosticInfo.h>
+#include <llvm/IR/DiagnosticPrinter.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
@@ -11,6 +16,49 @@
 namespace unweave::shader {
 namespace {
 namespace dx = hlsl::DXIL;
+// DXC serializes component types and system values in the container's
+// D3D numbering, independently of the DXIL metadata enums.
+void reconcile(Analysis& out, bool input) {
+    auto& p = *out.program;
+    auto& rows = input ? out.inputs : out.outputs;
+    auto& signature = input ? p.inputs : p.outputs;
+    constexpr uint32_t components[] = {0, 1, 5, 4, 2, 1, 8, 7, 6, 3, 9};
+    constexpr uint32_t precision[] = {0, 0, 4, 5, 0, 0, 0, 0, 1, 0, 0};
+    // Indexed by DXIL::SemanticKind through CullPrimitive. Unmapped kinds
+    // have no VS/PS system value in this container format.
+    constexpr int system[] = {0,  6,  8,  1,  4,  5,  2,  3,  -1, -1, 7,  -1, 10, 9,  66, 70,
+                              64, 65, 68, 67, 69, -1, -1, -1, -1, -1, -1, -1, 23, 24, 25};
+    for (auto& e : signature) {
+        unsigned shift = std::max(e.start_column, 0);
+        unsigned mask = ((1u << e.columns) - 1) << shift;
+        for (unsigned i = 0; i < e.rows; ++i) {
+            auto reg = e.start_row < 0 ? UINT32_MAX : uint32_t(e.start_row) + i;
+            auto it = std::ranges::find_if(rows, [&](auto& r) {
+                return r.name == e.name && r.index == e.indices[i] && r.stream == e.stream &&
+                       r.reg == reg && r.mask == mask;
+            });
+            if (it == rows.end()) {
+                out.diagnostics.push_back("Missing packed signature row for " + e.name +
+                                          std::to_string(e.indices[i]));
+                continue;
+            }
+            auto used = input ? it->exclusive_mask : (~it->exclusive_mask & 15);
+            bool compatible =
+                !it->element && e.component < std::size(components) &&
+                (it->component_type == components[e.component] ||
+                 (e.component == uint32_t(dx::ComponentType::I1) && !it->component_type)) &&
+                (!it->min_precision || it->min_precision == precision[e.component]) &&
+                (e.semantic >= std::size(system) || system[e.semantic] < 0 ||
+                 it->system_value == uint32_t(system[e.semantic])) &&
+                (!e.usage || (*e.usage << shift) == (used & mask));
+            require(compatible, "Conflicting DXIL and container signature fields");
+            it->element = e.id;
+        }
+    }
+    for (auto& row : rows)
+        if (!row.element)
+            out.diagnostics.push_back("Unmatched container signature row for " + row.name);
+}
 llvm::StringRef view(dxbc::Bytes bytes) {
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
@@ -27,11 +75,11 @@ void signature(const dxbc::Part& part, std::vector<SignatureRow>& rows) {
     for (auto row : sig) {
         if (row.NameOffset < names || row.NameOffset >= data.size() ||
             data.find('\0', row.NameOffset) == data.npos || !row.Mask || row.Mask > 15 ||
-            row.ExclusiveMask > 15)
+            data[row.NameOffset] == 0)
             throw std::runtime_error("Invalid signature name or component mask");
         rows.push_back({sig.getName(row.NameOffset).str(), row.Index, row.Stream, row.Register,
                         uint32_t(row.SystemValue), uint32_t(row.CompType),
-                        uint32_t(row.MinPrecision), row.Mask, row.ExclusiveMask});
+                        uint32_t(row.MinPrecision), row.Mask, uint8_t(row.ExclusiveMask & 15)});
     }
 }
 
@@ -40,8 +88,27 @@ constexpr auto legacy =
 constexpr auto native =
     "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64";
 
-void decode(const dxbc::Program& header, Program& p) {
+void decode(const dxbc::Program& header, Program& p, std::vector<std::string>& diagnostics,
+            bool reflection = false) {
+    struct Log {
+        std::vector<std::string>& diagnostics;
+        bool reflection;
+        std::string error;
+    } messages{diagnostics, reflection};
     llvm::LLVMContext context;
+    context.setDiagnosticHandlerCallBack(
+        [](const llvm::DiagnosticInfo* info, void* ctx) {
+            auto& messages = *static_cast<Log*>(ctx);
+            std::string message = messages.reflection ? "STAT: " : "DXIL: ";
+            llvm::raw_string_ostream stream(message);
+            llvm::DiagnosticPrinterRawOStream printer(stream);
+            info->print(printer);
+            if (info->getSeverity() == llvm::DS_Error)
+                messages.error += message;
+            else
+                messages.diagnostics.push_back(std::move(message));
+        },
+        &messages);
     bool unsupported = false;
     llvm::ParserCallbacks callbacks(
         [&](llvm::StringRef triple, llvm::StringRef layout) -> std::optional<std::string> {
@@ -54,6 +121,19 @@ void decode(const dxbc::Program& header, Program& p) {
             p.legacy_override = true;
             return layout.str().replace(layout.find("i8:32"), 5, "i8:8");
         });
+    Pointees pointees;
+    callbacks.MDType = [&](llvm::Metadata** md, unsigned id, auto get, auto child) {
+        auto* symbol = llvm::dyn_cast<llvm::ValueAsMetadata>(*md);
+        if (!symbol || !symbol->getValue()->getType()->isPointerTy() ||
+            !llvm::isa<llvm::UndefValue>(symbol->getValue()))
+            return;
+        if (auto* type = get(child(id, 0)); type && (type->isStructTy() || type->isArrayTy())) {
+            // BitReader uniques distinct typed placeholders into the same ptr undef.
+            // Tag just the metadata reference, keeping its value and all IR intact.
+            *md = llvm::MDTuple::getDistinct(context, {*md});
+            pointees[*md] = type;
+        }
+    };
     auto module = llvm::parseBitcodeFile({view(header.bitcode), "DXIL"}, context, callbacks);
     if (!module) {
         auto reason = llvm::toString(module.takeError());
@@ -63,10 +143,13 @@ void decode(const dxbc::Program& header, Program& p) {
     }
     if (unsupported || p.layout.empty())
         throw dxbc::Unsupported("Unsupported DXIL triple or layout");
+    if (!messages.error.empty())
+        throw std::runtime_error(messages.error);
     std::string reason;
     llvm::raw_string_ostream log(reason);
     if (llvm::verifyModule(**module, &log))
         throw std::runtime_error("DXIL verification: " + reason);
+    metadata(**module, pointees, p, reflection);
 }
 } // namespace
 
@@ -89,19 +172,46 @@ std::expected<Analysis, Error> analyse(dxbc::Bytes bytes, Options options) try {
 
     Analysis result{program, {code.offset, code.bitcode.size()}};
     bool input = false, output = false;
+    const dxbc::Part* stat = nullptr;
+    bool duplicate = false;
     for (auto& part : container.parts) {
         if (part.tag == "ISG1" || part.tag == "OSG1") {
             bool in = part.tag == "ISG1";
             if (std::exchange(in ? input : output, true))
                 throw std::runtime_error("Duplicate signature");
             signature(part, in ? result.inputs : result.outputs);
+        } else if (part.tag == "STAT") {
+            duplicate |= stat != nullptr;
+            stat = &part;
+        } else if (part.tag == "SFI0") {
+            require(!result.features && part.bytes.size() == 8, "Invalid or repeated SFI0");
+            result.features =
+                dxbc::word(part.bytes, 0) | (uint64_t(dxbc::word(part.bytes, 4)) << 32);
         } else if (part.tag == "PSV0") {
             if (result.psv)
                 throw std::runtime_error("Duplicate PSV0");
             result.psv = {part.offset, part.bytes.size()};
         }
     }
-    decode(code, p);
+    decode(code, p, result.diagnostics);
+    reconcile(result, true);
+    reconcile(result, false);
+    if (!stat || duplicate)
+        result.diagnostics.emplace_back(duplicate ? "Ambiguous STAT reflection"
+                                                  : "Missing STAT reflection");
+    else
+        try {
+            auto header = dxbc::program(*stat);
+            require(header.stage == code.stage && header.model == code.model &&
+                        header.version == code.version,
+                    "STAT profile mismatch");
+            Program info{p.stage, p.model, p.dxil};
+            decode(header, info, result.diagnostics, true);
+            require(info.layout == p.layout, "STAT layout mismatch");
+            reflect(result, std::move(info));
+        } catch (const std::runtime_error& e) {
+            result.diagnostics.push_back(std::string("Unavailable STAT reflection: ") + e.what());
+        }
     return result;
 } catch (const dxbc::Unsupported& e) {
     return std::unexpected(Error{Failure::unsupported, e.what()});

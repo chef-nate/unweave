@@ -14,6 +14,8 @@ flowchart LR
     P --> A[asset]
     M --> A
     M --> S[shader]
+    S --> D[DXBC framing]
+    A --> D
     A -. runtime .-> C[.NET bridge and CUE4Parse]
 ```
 
@@ -30,7 +32,9 @@ flowchart LR
 
 The dependency on a library's result types need not load its runtime. Keep native records usable without a live provider, public headers free of managed and compiler types, and the hosting implementation private to asset. In particular, a shader-only build should configure without .NET, CUE4Parse, FTXUI or an export SDK. A library caller can package an already populated scene without running the application.
 
-**No general common library initially.** Asset owns cooked identities, scene data and unpacked resource tables. Shader owns program-local IDs and operations. Material owns the associations between them. Use standard vocabulary types for spans, paths, cancellation and durations. If two independent consumers later need the same domain invariants, extract just those types with their tests. A dependency on an unrelated runtime is a reason to revisit a boundary.
+**Shared framing.** The LLVM-free `unweave_dxbc` target in `libs/shader` checks unaligned DXBC views, part coverage and DXIL program ranges. Asset owns UE wrapper tables and translates ranges to member-relative offsets. Shader owns program-local IDs and operations. Material owns the associations between them.
+
+**Shader import.** [Standalone decoding](../development/setup.md#standalone-shader-decoding) reads ISG1 and OSG1 directly and preserves the PSV0 range. Each DXIL or optional STAT import uses a fresh LLVM context and verifier. A parser callback adjusts only the [known legacy layout](../research/dxil-tracing.md#import-contract) for import. The original layout remains on the program. LLVM-derived i8 strides, padding and implied alignments need independent proof before use for memory addressing. A metadata callback distinguishes typed resource placeholders during pointer upgrade. No compiler objects or input views survive the call. Container reflection stays separate from the executable so different containers can later share the same computation.
 
 ## Production data flow
 
@@ -140,7 +144,7 @@ Follow the existing `libs/` and `apps/` layout. Give each native library a CMake
 | --- | --- | --- |
 | Extraction | .NET 10 hosting, CUE4Parse core with locked NuGet dependencies, compatible local mappings and compression support | Keep Conversion optional. Select an in-process BC decoder such as [bcdec](https://github.com/iOrange/bcdec) only for formats that need it. |
 | First dashboard and parallel loops | FTXUI for the executable, oneTBB for native parallel work | Link privately where used. Preserve headless and single-worker operation. |
-| Analysis | Evaluate a structured DXIL reader and DXC reflection or diagnostics [during milestone 2](../research/legacy-knowledge-recovery.md#choosing-a-representation-for-analysis) | Choose one production reader. Use pinned in-memory DXC disassembly if structured access costs too much. |
+| Analysis | Private LLVM 23 BitcodeReader and signature reader with [pinned Microsoft DXC constants](../research/dxil-tracing.md#what-needs-a-dxil-decoder) | Keep LLVM and DXC types private. The extraction-only build shares just the container reader. |
 | Packaging | Evaluate [fastgltf](https://github.com/spnda/fastgltf) for glTF 2.0/GLB writing and an image encoder appropriate to the chosen texture format | Check writer support, memory use, target readers and licensing before adopting. Use the [Khronos validator](https://github.com/KhronosGroup/glTF-Validator) as an independent development check. |
 
 Pin selected dependency versions when introduced. Avoid unconditional downloads or repository-wide links for optional targets. Keep the existing CMake/Ninja presets and SDK policy. No new application dependency is needed for this plan.

@@ -36,6 +36,55 @@ ASAN_OPTIONS=detect_leaks=0 ctest --preset clang-sanitize -L integration
 Each build has its own `build/<preset>/` directory and compilation database.
 Pass `-DBUILD_TESTING=OFF` at configure time to omit tests. Use `-DUNWEAVE_BUILD_ASSET=OFF` to omit the asset library, CLI and .NET requirement. Windows and macOS builds remain unverified.
 
+## Standalone shader decoding
+
+Shader decoding defaults on. Install LLVM 23 with development headers,
+libraries, CMake config files and a C compiler for LLVM's configure checks.
+The Linux reference is 23.1.7. Set `LLVM_DIR` to the directory containing
+`LLVMConfig.cmake` if needed. Extraction alone can use
+`-DUNWEAVE_BUILD_SHADER=OFF` without LLVM.
+
+To build and test without .NET, game data or the dashboard, run
+
+```sh
+cmake --preset gcc-debug -DUNWEAVE_BUILD_ASSET=OFF -DUNWEAVE_BUILD_DASHBOARD=OFF
+cmake --build --preset gcc-debug
+ctest --preset gcc-debug
+build/gcc-debug/apps/shader/unweave-shader /path/to/container.dxbc
+```
+
+The last command takes a complete DXBC container containing DXIL. It prints
+the profile, entry and inventory counts. Exit status 0 means decoded, 1
+means the request failed and 2 means decoded with diagnostics. CMake
+remembers the build options. Set both back to `ON` to restore the full build.
+
+Link `unweave_shader`, include `<unweave/shader.hpp>` and call
+`unweave::shader::analyse(bytes, options)`. The input is a read-only
+`std::span<const uint8_t>`. Optional stage and shader model expectations
+produce a distinct mismatch error. The returned `Analysis` owns the
+container signature rows, bitcode and PSV ranges, feature flags, reflection
+and a shared immutable `Program`. Ranges are byte locations in the original
+container. All decoded records survive release of the input.
+
+Follow `Sample::texture` and `Sample::sampler` independently into
+`Program::handles`. A declared handle's `resource` indexes
+`Program::resources`. Its absolute register index and relative array offset
+are separate. A dynamic index points to a program-local instruction site.
+Heap references stay symbolic. Only consistent STAT names link to resource
+indices. Check `Analysis::diagnostics` for missing or conflicting metadata
+and `Program::issues` for unresolved uses.
+
+The initial scope is single-entry SM6 vertex and pixel shaders with the
+known DXC native or legacy layouts. The decoder inventories direct handle
+and sample operations. Propagation through select and phi, expression
+tracing and output selection belong to Phase 2B. Structural checks and
+LLVM verification cover analysis inputs. Use trusted shader sources.
+
+With extraction and local inputs enabled, run
+`ctest --preset clang-release -R 'shader_|dxil_controls'` to include
+StoneBrickWall VS/PS and SmRocks PS directly in decompressed groups.
+See the [control identities and layout caveats](../research/dxil-tracing.md#real-program-checks).
+
 ## Dashboard
 
 On a fresh configure, the dashboard defaults to the same setting as

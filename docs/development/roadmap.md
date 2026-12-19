@@ -58,7 +58,7 @@ Nanite cluster reconstruction, general virtual texture assembly and full gamepla
 
 **Objective.** Deliver program analysis that answers which inputs and calculations affect each requested output or discard condition.
 
-**Dependencies and scope.** The public input is a byte view over a shader container. The asset library supplies real integration examples. Use the [reader comparison](../research/legacy-knowledge-recovery.md#choosing-a-representation-for-analysis) to select one native DXIL path. Try structured access first, with DXC for reflection or diagnostics. Fall back to pinned in-memory disassembly if needed. Avoid a production dependency on dump files, command-line tools or a general-purpose LLVM installation without a demonstrated need.
+**Dependencies and scope.** The public input is a byte view over a shader container. The asset library supplies real integration examples. Follow the [LLVM investigation and implementation plan](../research/dxil-tracing.md#implementation-plan). Phase 2A covers [standalone decoding](setup.md#standalone-shader-decoding) using LLVM 23 for both executable and reflection bitcode. Phase 2B adds computational tracing. Phase 2C integrates selected workloads and the dashboard, measures performance and completes the milestone.
 
 - Validate DXBC part boundaries and the DXIL program, decode stage and signatures, follow handle creation and annotation, and preserve typed instructions, components and control dependencies relevant to the result.
 - Build expressions and dependencies for vertex outputs, pixel outputs, discard, texture sampling, coordinate generation and buffer reads. Preserve sample identity, dynamic accesses and predicates. Identify gaps for unsupported memory, calls or control flow at the affected output.
@@ -108,7 +108,7 @@ If approved, build a small consumer of the public libraries or final products. K
 | When | Question and basis for deciding |
 | --- | --- |
 | During extraction | Which BC decoder and local codecs are needed? Change the reader only for a demonstrated incompatibility or inaccessible required field. Can measured reader costs justify bounded concurrent access? Use the [specific reader checks](../research/interop.md#concurrent-reader-access). |
-| During analysis | Which DXIL interface reliably exposes the required operations? Are legacy SM5 programs common enough in the chosen workload to justify a separate decoder? |
+| During analysis | Are legacy SM5 programs common enough in the chosen workload to justify a separate decoder? |
 | During resolution | Which missing operations or variant rules materially affect coverage? Choose by affected uses and surfaces. Keep assumptions visible without waiting for unavailable runtime state. |
 | Before packaging | Which consumer, export fidelity, format limits and permitted approximations matter? Test a small representative export before committing to target-specific dependencies. |
 | Only after measurement or deployment needs | Persistent caching, alternative .NET deployment, GPU compute and a custom viewer. Each needs a concrete cost or user requirement. |

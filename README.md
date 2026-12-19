@@ -6,6 +6,12 @@ lighting, texture data, material metadata and cooked shader resources.
 Use [unweave-extract](docs/development/setup.md#local-discovery) or call the
 [C++ asset library](libs/asset/include/unweave/asset.hpp) directly.
 
+Decode a standalone SM6 vertex or pixel shader with
+[unweave-shader](docs/development/setup.md#standalone-shader-decoding)
+or the [C++ shader library](libs/shader/include/unweave/shader.hpp).
+Shader decoding requires LLVM 23. Extraction alone can be built with
+`-DUNWEAVE_BUILD_SHADER=OFF`.
+
 [Development setup, builds and tests](docs/development/setup.md) · [Documentation index](docs/index.md) · [Knowledge recovery](docs/research/legacy-knowledge-recovery.md)
 
 The [architecture](docs/architecture/overview.md) and
