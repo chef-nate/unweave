@@ -66,6 +66,16 @@ Summary requests release graphs after collecting component diagnostics.
 Retained requests share immutable computations independently of reflection.
 There is no cross-run cache.
 
+A material consumer needs a retained run. Keep the declaring resource
+and ordered slot together with the chosen entry when binding a program.
+The program key alone cannot identify a uniform layout, texture, sampler
+or placement. Use the resource's preshader programs and fields with the
+wrapper's tables and the graph's byte or lane addresses. Match stages
+through signature semantics and components, keeping any unresolved
+alternatives. Runtime values and per-use substitutions belong in the
+consumer. A value inside a [fixed recurrence](../research/dxil-tracing.md#ascent-loop-and-memory-review)
+can change on each visit even though the node ID stays the same.
+
 **Shader computations.** The entry function supplies SSA values, predecessor edges and stable instruction ordinals. Dominator, post-dominator and loop analyses are transient. The builder assigns an ID before following each demanded value and component, so it retains sharing and back edges without recursive expansion. A [program-local graph](../development/setup.md#querying-shader-computations) stores ordered operands, typed constants, guarded alternatives and indexed accesses. Sample occurrences remain distinct even with identical operands. Output values, write coverage and visibility have separate roots. Material can inspect a sample lane or replace a particular use in its own evaluation context while sharing the immutable program.
 
 ## Production data flow

@@ -449,8 +449,8 @@ verification and storage inspection only.
 
 | SM 6.6 stage | Entries | Unique programs | Complete components | Partial components | Programs with partial components |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Pixel | 136,734 | 124,931 | 504,919 | 3,726 | 916 |
-| Vertex | 39,895 | 36,900 | 929,801 | 45,641 | 2,010 |
+| Pixel | 136,734 | 124,931 | 506,843 | 1,802 | 453 |
+| Vertex | 39,895 | 36,900 | 934,797 | 40,645 | 1,737 |
 | Compute | 987 | 987 | — | — | — |
 | Geometry | 4 | 4 | — | — | — |
 
@@ -460,11 +460,24 @@ that were left unchecked. The runner reused 6,181 byte-identical container
 inspections. Different containers sharing an executable still received
 their own signature and reflection checks.
 
-The 161,831 traced programs had 25,792 discard sites. Of 1,484,087 declared
-output components, 1,434,720 (96.67%) had complete combined value, write
-and visibility slices. The other 49,367 were partial in 2,926 programs.
-Completeness describes dependency recovery. Symbolic runtime inputs,
-unwritten alternatives and conditional execution still matter.
+The audit starts at archive entries, so it makes no material membership
+selection. Count each declared component once per unique executable,
+including unwritten alternatives. Of the 161,831 traced programs, 17 had
+no output components. Of 1,484,087 declared components, **1,441,640
+(97.14%)** had complete combined value, write and visibility slices. The
+other 42,447 were partial in 2,190 programs. Complete means the symbolic
+slice has no reachable issue. It can still depend on external state,
+undefined values, branch choices, iteration or sampling. This metric says
+nothing about numerical evaluation, effective draw selection or recovered
+material attributes.
+
+Of 25,792 explicit discard sites, 25,791 had complete predicate and guard
+dependencies. A loop left the one site and all four components partial in
+`E83E9637500AE6628F776C6BFD7403D6E27AAD1B`. The combined discard root
+was partial in two programs. The second is the TextureStore example below,
+where the tracer conservatively reports unknown effects even though there
+are no explicit discard sites or output components. Actual pixel kills
+cannot be inferred from this diagnostic.
 
 ### Remaining gaps
 
@@ -475,7 +488,7 @@ occur in a shader with no declared output components. Use the UE hash with
 
 | Cause | Sites | Programs | Affected components | Example UE shader hash |
 | --- | ---: | ---: | ---: | --- |
-| Loop iteration | 17,784 | 2,908 | 49,305 | `60FA25DD6504ECAC253B83B6FB0DCBA3EF1A9A52` |
+| Loop iteration | 16,977 | 2,172 | 42,385 | `60FA25DD6504ECAC253B83B6FB0DCBA3EF1A9A52` |
 | Memory or reaching store | 40,064 | 1,646 | 38,384 | `9094D09F72FB06D9A075EB8DCB29AAB50D03294D` |
 | Unsupported alloca | 19,493 | 1,646 | 38,384 | `9094D09F72FB06D9A075EB8DCB29AAB50D03294D` |
 | Call effects on writes or continuation | 21 | 11 | 48 | `1E6BF7B93DF10C2BC43B07E8F56ABE36354683F4` |
@@ -500,9 +513,16 @@ entry-block store per element and the dynamic index. It needs no inferred
 byte layout. Dynamic stores, escapes and uncertain initialization remain
 partial. The memory example above includes a dynamic write into a private
 array in a loop. Loop-carried values, back edges and guards remain available
-for inspection. Iteration counts and final memory state are unresolved.
-Only 62 partial components lack a loop issue. Further loop and alias work
-should follow actual selected material uses.
+for inspection.
+
+The pre-review audit had 49,367 partial components, including 49,305
+with loop issues and 38,384 with memory issues. The bounded recurrence
+change below recovered 6,920 components and removed 736 programs from
+the partial set. Intersecting the per-program component lists in
+`Program::gaps` gives 38,334 components with both causes in 1,629
+programs. Another 4,051 had loop issues without memory issues, 50 had
+memory issues without loop issues and 12 had neither. Clearing
+a loop issue alone would leave the overlapping memory dependencies.
 
 ### Legacy layout compatibility
 
@@ -550,33 +570,116 @@ the managed runtime.
 
 | Workload | Catalog s | Selection s | Groups s | Import worker s | Trace worker s | Reflection worker s | Analysis s | Total s | Programs/s | Peak MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Ascent retained, 1 | 0.119 | 0.010 | 0.176 | 0.918 | 0.358 | 2.142 | 3.654 | 7.699 | 771 | 1,340 |
-| Ascent retained, 8 | 0.113 | 0.009 | 0.196 | 1.115 | 0.425 | 2.441 | 0.776 | 4.834 | 3,630 | 1,417 |
-| Ascent summary, 8 | 0.114 | 0.010 | 0.195 | 1.092 | 0.379 | 2.245 | 0.744 | 4.773 | 3,788 | 1,049 |
-| Full SM6 summary, 8 | 0.116 | 0.103 | 4.753 | 62.505 | 20.598 | 129.425 | 33.783 | 34.505 | 4,820 | 2,524 |
+| Ascent retained, 1 | 0.118 | 0.016 | 0.180 | 0.897 | 0.343 | 2.101 | 3.586 | 7.550 | 786 | 1,371 |
+| Ascent retained, 8 | 0.115 | 0.016 | 0.186 | 1.078 | 0.410 | 2.374 | 0.752 | 4.764 | 3,749 | 1,403 |
+| Ascent summary, 8 | 0.116 | 0.015 | 0.189 | 1.089 | 0.371 | 2.200 | 0.731 | 4.717 | 3,855 | 1,058 |
+| Full SM6 summary, 8 | 0.114 | 0.068 | 4.739 | 60.389 | 19.983 | 124.628 | 32.695 | 33.364 | 4,980 | 2,548 |
 
 Ascent selected 50,913 ordered memberships and 4,972 archive entries in
 913 groups. These shared 2,818 programs (655 VS and 2,163 PS), including
-cases with distinct wrappers. The retained graph estimate was 80,286,704
-bytes (76.57 MiB), excluding metadata, reflection, heap string contents
+cases with distinct wrappers. The retained graph estimate was 79,254,108
+bytes (75.58 MiB), excluding metadata, reflection, heap string contents
 and allocator overhead. Summary runs retained zero graph bytes. Across
 the full cook the cumulative graph estimate was 4.25 GiB. Summary mode
 still needs one executable byte copy per unique key, declarations for
 later container checks and the native catalog and result records.
 
 The first Ascent summary runs spent 3.78–4.01 worker seconds on reflection.
-Bounded reuse of 2,150 identical containers reduced that to 2.24 worker
+Bounded reuse of 2,150 identical containers reduced that to 2.20 worker
 seconds in the final eight-participant run. Full-cook reflection remains
 the largest worker cost. The first full-cook group pass took 11.0 seconds
-versus 4.75 seconds warm. Cache state matters for this comparison.
+versus 4.74 seconds warm. The previous review measured 33.783 seconds
+of audit analysis and 3.654 / 0.776 seconds for retained Ascent. The
+small timing differences are within the variation expected from single
+runs. The retained Ascent graph estimate fell from 76.57 MiB as fixed
+loops no longer need synthetic loop-carried output definitions.
 
 The one- and eight-participant runs produced identical graphs and
 associations, including 74,936 linked frozen slots (3,056 pipeline slots)
-and 1,204 PSO stage links. All 8,629 pixel components and 9,054 vertex
-components were complete. The remaining 4,496 vertex components in 233
-programs had loop issues. The 760 components with additional memory
-issues were a subset. Example `5F8171CF971226385FB3507BF4B2F5B868F30243`.
+and 1,204 PSO stage links. All 8,629 pixel components, all 1,282 discard
+sites and 12,632 of 13,550 vertex components were complete. Ten programs
+had no output components. No combined discard dependencies were partial.
 The placement control `M_SuperGrid_Metal` had no directly owned resources.
 The test reached retained computations through the declaring
 `M_SuperGrid_Base_Physical` parent without deciding which quality or
 permutation to use. That decision belongs to Milestone 3.
+
+### Ascent loop and memory review
+
+The original 233 partial vertex programs accounted for 4,496 components.
+Every one of their 932 position components had an explicit operand path
+to a cycle. The combined slice also includes normal exit, so a partial
+colour or texture coordinate can have a fully known raw value. For
+example, 1,028 of 2,077 affected plain `TEXCOORD` components had a cycle
+on the explicit path. Centroid semantics are separate. Semantic names
+alone cannot identify material UVs. These are candidate programs across
+declaring resources, including parents, passes and permutations. Counting
+a candidate establishes neither its use in a draw nor its frequency.
+
+Frozen vertex factory and shader type hashes were matched against UE
+registration names using the uppercase seeded CityHash in UE 5.3
+`Core/Private/Serialization/MemoryImage.cpp`. The pass references are
+`DepthRendering.cpp`, `ShadowDepthRendering.cpp` and
+`MobileBasePassRendering.cpp` under `Renderer/Private`. The review
+joined the existing in-memory slot associations to each unique program
+and checked its component slices. Shader types can share an executable.
+
+| Vertex programs | Structure and evidence | Result |
+| --- | --- | --- |
+| 176 | Single block, three visits, material constants and `View_PerlinNoise3DTexture` | 3,578 components recovered |
+| 33 | Landscape, XY offset and tile factories, 11 each. Two-block loop, four visits, indexed local memory | Loop and memory gaps |
+| 11 | Ten-block loop with a runtime influence count | Loop gaps |
+| 13 | Four-block loop with memory, five also have the ten-block loop | Loop and memory gaps |
+
+**Static and instanced candidates.** Of 183 local and 174 instanced
+vertex programs, 61 in each group had the three-visit pattern. These
+122 distinct programs accounted for 2,878 partial components. All 488
+position components and 472 of 1,204 plain `TEXCOORD` components depended
+directly on the recurrence. The five declaring exports under
+`/Game/VFX/Radianite/Meshes/building/` include the trim kit, BaseEnv and
+three roof variants. The 14 shader type hashes include `TDepthOnlyVS<false>` in the depth-only
+pipeline, three shadow depth modes (perspective correct, output depth
+and one-pass point light) and mobile base-pass variants.
+The other 54 programs with this pattern cover default GPU skinning (36),
+GPU sprites, particle sprites and mesh particles (six each).
+
+In local depth VS `2C75389A7CA112D33DD371EB867BF624443902EF`, the body
+reads a noise sample at explicit LOD, computes a weighted contribution,
+doubles three coordinates and halves the weight. Six phis carry the
+coordinates, sum, weight and integer counter. Compare the Perlin lookup
+in UE `Shaders/Private/Random.ush`. The tracer uses LLVM LoopInfo and
+ScalarEvolution's exact small constant trip count for an isolated
+single-block cycle with a canonical integer counter and positive constant
+limit. The body excludes output, discard and mutable storage, allowing
+read-only DXIL calls. It retains the original cyclic instructions and
+one static sample, with the exact visit count on the block. No unrolling,
+floating-point reassociation or pointer layout inference is involved.
+All linked local and instanced VS component traces now pass. Evaluating
+this material expression still needs the correct per-use constants,
+view data and noise texture, with simultaneous phi updates per visit.
+
+**Remaining candidates.** All 918 partial components in 57 vertex
+programs still have loop issues. Of these, 760 in 46 programs also have
+memory issues. The remaining set includes 228 position and 572 plain
+`TEXCOORD` components, with explicit paths to cycles in 228 and 418
+respectively. There is no direct pixel shader or discard gap on Ascent.
+A linked pixel input can still depend on an unresolved vertex result.
+
+- Landscape example `5F8171CF971226385FB3507BF4B2F5B868F30243` matches
+  the four-neighbour LOD calculation in UE `LandscapeVertexFactory.ush`.
+  Knowing the count leaves the indexed writes and subsequent reads to
+  prove. Revisit when landscape reconstruction needs them.
+- The other 24 programs divide equally between unlimited GPU skinning
+  and the default and unlimited APEX cloth factories. Shadow, depth and
+  mobile base-pass candidates occur in the remaining set. Compare the
+  bone and cloth influence loops in UE `GpuSkinVertexFactory.ush`.
+  ScalarEvolution gave an upper bound of 255 for the ten-block pattern
+  and no useful bound for the four-block one. Neither gave an exact
+  count. Runtime buffers and influence counts matter here. Revisit
+  these during skinned or cloth work.
+
+For this cook there is no demonstrated need for general loop evaluation
+or memory disambiguation to start static and instanced material work.
+If a selected use requires it, first try proving the specific indexed
+stores and their order. A MemorySSA clobber alone cannot identify the
+element value across all iterations.
