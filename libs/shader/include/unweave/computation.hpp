@@ -79,6 +79,9 @@ struct Block {
     Site first;
     NodeId guard;
     enum class Cycle { none, natural, irreducible } cycle{};
+    // Exact header visits per entry for a proven single-block recurrence.
+    // Take external phi operands first, then update simultaneously on the self edge.
+    uint32_t trip_count{};
     bool operator==(const Block&) const = default;
 };
 struct Edge {

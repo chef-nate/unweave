@@ -167,6 +167,39 @@ void selection() {
     auto missing = analyse(bytes, {.outputs = selected});
     check(!missing && missing.error().kind == Failure::mismatch, "Invalid output selection");
 }
+void counted_loop() {
+    auto loop = [](std::string effect) {
+        return trace(shader(R"(
+ br label %loop
+loop:
+ %i = phi i32 [ 0, %entry ], [ %step, %loop ]
+ %acc = phi float [ %u, %entry ], [ %next, %loop ]
+ %next = fadd float %acc, 1.0
+)" + effect + R"(
+ %step = add nuw nsw i32 %i, 1
+ %done = icmp eq i32 %step, 3
+ br i1 %done, label %end, label %loop
+end:
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %next)
+ ret void
+)"));
+    };
+    auto p = loop("");
+    auto& g = p->graph;
+    auto next = out(g, 0).value;
+    auto acc = g.operands(next).front();
+    auto args = g.operands(acc);
+    check(g.blocks.at(g[acc].block).trip_count == 3 && g[acc].kind == Kind::phi &&
+              args.size() == 4 && g[args[1]].kind == Kind::input && args[3] == next &&
+              g.edges.at(g[args[2]].index).test == Edge::Test::when_false &&
+              g.slice(out(g, 0)).complete(),
+          "Lost fixed-trip recurrence");
+    auto effect = loop("call void @dx.op.discard(i32 82,i1 %test)");
+    auto& h = effect->graph;
+    check(!h.blocks.at(1).trip_count && !h.slice(h.discarded).complete() &&
+              !h.slice(out(h, 0)).complete(),
+          "Repeated discard treated as a pure recurrence");
+}
 void cycles() {
     auto p = trace(shader(R"(
  call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 2,float %u)
@@ -530,6 +563,7 @@ void fixture::trace_tests() {
     branches();
     switches();
     selection();
+    counted_loop();
     cycles();
     effects();
     tables();

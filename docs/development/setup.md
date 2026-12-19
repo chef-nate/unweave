@@ -103,6 +103,12 @@ an explicit `unwritten` alternative. The graph retains matching individual
 writes, all reachable samples and reads, and discard sites even with a
 narrow selection.
 
+A nonzero `Block::trip_count` is the exact number of visits per entry
+to a single-block loop. Initialise each phi from its external predecessor,
+execute the body that many times and update phis simultaneously on each
+back edge. A sample in the body is one static site with potentially
+different coordinates on each visit. Other cycles remain unresolved.
+
 Use `graph.slice(root)` on an `Output` to visit all three roots together.
 Use `graph[id]` and `graph.operands(id)` at any retained node.
 `graph.types[node.type]` gives the display name, numeric scalar category,

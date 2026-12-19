@@ -2,11 +2,44 @@
 #include <algorithm>
 #include <llvm/ADT/PostOrderIterator.h>
 #include <llvm/ADT/SCCIterator.h>
+#include <llvm/Analysis/AssumptionCache.h>
 #include <llvm/Analysis/LoopInfo.h>
 #include <llvm/Analysis/PostDominators.h>
+#include <llvm/Analysis/ScalarEvolution.h>
+#include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/IR/Constants.h>
 
 namespace unweave::shader {
+namespace {
+// Only accept a canonical counter with a positive, representable exit limit.
+// Keep the original SSA recurrence, including the order of floating-point ops.
+unsigned fixed_visits(llvm::Loop& loop, llvm::ScalarEvolution& se) {
+    auto* header = loop.getHeader();
+    auto* branch = llvm::dyn_cast<llvm::CondBrInst>(header->getTerminator());
+    if (!branch || !header->hasNPredecessors(2))
+        return 0;
+    auto* induction = loop.getCanonicalInductionVariable();
+    auto* cmp = llvm::dyn_cast<llvm::ICmpInst>(branch->getCondition());
+    auto exit_test =
+        branch->getSuccessor(0) == header ? llvm::ICmpInst::ICMP_NE : llvm::ICmpInst::ICMP_EQ;
+    if (!induction || !cmp || cmp->getPredicate() != exit_test ||
+        cmp->getOperand(0) != induction->getIncomingValueForBlock(header))
+        return 0;
+    auto* limit = llvm::dyn_cast<llvm::ConstantInt>(cmp->getOperand(1));
+    if (!limit || !limit->getValue().isStrictlyPositive())
+        return 0;
+    for (auto& inst : *header) {
+        if (auto* call = llvm::dyn_cast<llvm::CallBase>(&inst)) {
+            auto* fn = call->getCalledFunction();
+            if (!fn || !fn->getName().starts_with("dx.op.") || call->getType()->isVoidTy() ||
+                !call->onlyReadsMemory())
+                return 0;
+        } else if (inst.mayReadOrWriteMemory() || llvm::isa<llvm::AllocaInst>(inst))
+            return 0;
+    }
+    return se.getSmallConstantTripCount(&loop);
+}
+} // namespace
 void Trace::control() {
     llvm::DominatorTree dom(entry);
     llvm::PostDominatorTree post(entry);
@@ -21,12 +54,24 @@ void Trace::control() {
         for (auto& inst : block)
             sites[&inst] = site++;
     }
+    llvm::SmallVector<llvm::Loop*, 2> candidates;
     for (auto it = llvm::scc_begin(&entry); !it.isAtEnd(); ++it) {
         if (!it.hasCycle())
             continue;
+        if (it->size() == 1)
+            if (auto* loop = loops.getLoopFor(it->front()))
+                candidates.push_back(loop);
         for (auto* b : *it)
             g.blocks[block_ids.at(b)].cycle =
                 loops.getLoopFor(b) ? Block::Cycle::natural : Block::Cycle::irreducible;
+    }
+    if (!candidates.empty()) {
+        llvm::TargetLibraryInfoImpl impl(entry.getParent()->getTargetTriple());
+        llvm::TargetLibraryInfo tli(impl);
+        llvm::AssumptionCache ac(entry);
+        llvm::ScalarEvolution se(entry, tli, ac, dom, loops);
+        for (auto* loop : candidates)
+            g.blocks[block_ids.at(loop->getHeader())].trip_count = fixed_visits(*loop, se);
     }
     incoming.resize(blocks.size());
     std::vector<Args> controls(blocks.size());
@@ -79,16 +124,16 @@ void Trace::control() {
         order.push_back(i);
         auto& b = g.blocks[i];
         Node reach{.kind = Kind::any, .type = boolean, .site = b.first};
-        depends_on_loop[i] =
-            b.cycle != Block::Cycle::none || std::ranges::any_of(incoming[i], [&](auto e) {
-                return depends_on_loop[g.edges[e].from];
-            });
+        bool unresolved = b.cycle != Block::Cycle::none && !b.trip_count;
+        depends_on_loop[i] = unresolved || std::ranges::any_of(incoming[i], [&](auto e) {
+                                 return depends_on_loop[g.edges[e].from];
+                             });
         if (depends_on_loop[i]) {
             controls[i].clear();
             for (auto e : incoming[i])
                 controls[i].push_back(g.edges[e].guard);
         }
-        if (b.cycle != Block::Cycle::none)
+        if (unresolved)
             issue(reach, b.cycle == Block::Cycle::natural ? "Loop iteration unresolved"
                                                           : "Irreducible control flow");
         if (!controls[i].empty())
@@ -178,7 +223,13 @@ void Trace::outputs() {
         };
         for (auto i : order) {
             auto state = initial;
-            if (g.blocks[i].cycle != Block::Cycle::none) {
+            if (g.blocks[i].trip_count) {
+                // Proven bodies cannot write outputs. Forward the incoming
+                // definitions without synthesising a cyclic output phi.
+                for (auto index : incoming[i])
+                    if (auto from = g.edges[index].from; from != i)
+                        state = last[from];
+            } else if (g.blocks[i].cycle != Block::Cycle::none) {
                 state = {add({.kind = Kind::phi, .type = ty}),
                          add({.kind = Kind::phi, .type = boolean})};
                 deferred.push_back({i, state});

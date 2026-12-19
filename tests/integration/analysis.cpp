@@ -1,6 +1,7 @@
 #include "cook.hpp"
 #include <algorithm>
 #include <iostream>
+#include <set>
 #ifdef CHECK_DASHBOARD
 #include <dashboard/dashboard.hpp>
 #include <dashboard/live.hpp>
@@ -19,6 +20,9 @@ void associations(const Run& run) {
     auto& result = run.analysis;
     auto& catalog = *run.shaders;
     size_t slots = 0, states = 0, pipelines = 0;
+    constexpr uint64_t local_factory = 0x9F41D10D68BB52D8ULL,
+                       instanced_factory = 0x7E6253DCC60D6EBBULL;
+    std::set<size_t> local, instanced;
     bool shared = false, different = false;
     for (auto& map : result.maps) {
         auto& owner = run.materials.at(map.owner).value();
@@ -42,10 +46,43 @@ void associations(const Run& run) {
                 check(slot.shader.value().resource == int(i) &&
                           uint32_t(slot.shader->frequency) == archive.shaders[e.index].frequency,
                       "Incorrect frozen slot");
+                if (slot.shader->frequency == 0 && (group.vertex_factory == local_factory ||
+                                                    group.vertex_factory == instanced_factory)) {
+                    auto& program = result.programs.at(e.program.value());
+                    check(!program.partial, "Incomplete local or instanced vertex shader");
+                    auto& g = program.computation->graph;
+                    if (std::ranges::any_of(g.blocks,
+                                            [](auto& block) { return block.trip_count == 3; }))
+                        (group.vertex_factory == local_factory ? local : instanced)
+                            .insert(*e.program);
+                }
                 pipelines += s.pipeline.has_value();
                 ++slots;
             }
         }
+    }
+    check(local.size() == 61 && instanced.size() == 61,
+          "Missing fixed-trip vertex shader variants");
+    for (auto index : local) {
+        auto& program = *result.programs.at(index).computation;
+        auto& g = program.graph;
+        size_t positions = 0;
+        for (auto& output : program.outputs) {
+            if (output.name != "SV_Position")
+                continue;
+            for (unsigned lane = 0; lane < output.columns; ++lane) {
+                auto* root = g.output({output.id, 0, lane});
+                check(root && std::ranges::any_of(g.slice(root->value, false).nodes,
+                                                  [&](auto id) {
+                                                      return g[id].kind == shader::Kind::sample &&
+                                                             g.blocks.at(g[id].block).trip_count ==
+                                                                 3;
+                                                  }),
+                      "Vertex position lost the repeated noise sample");
+                ++positions;
+            }
+        }
+        check(positions == 4, "Missing vertex position");
     }
     for (auto& entry : result.entries) {
         auto& row = catalog.archives.at(entry.archive).shaders.at(entry.index);
@@ -108,8 +145,8 @@ int main() try {
     auto one = run(request);
     auto& p = one.progress.analysis;
     check(!one.error && p.memberships == 50913 && p.selected == 4972 && p.processed == p.selected &&
-              p.groups == 913 && p.unique == 2818 && p.decoded == p.unique && p.complete == 17683 &&
-              p.partial == 4496 && p.affected == 233 && p.discards == 1282 &&
+              p.groups == 913 && p.unique == 2818 && p.decoded == p.unique && p.complete == 21261 &&
+              p.partial == 918 && p.affected == 57 && p.discards == 1282 &&
               p.retained_bytes == p.graph_bytes && p.reflected == p.selected &&
               p.unchecked_stat == 0 && p.reused == 2150 &&
               one.analysis.profiles.at("ps_6_6").entries +
@@ -123,14 +160,14 @@ int main() try {
     auto& stage = report[Page::shaders];
     check(stage.result == dashboard::Result::partial && stage.elapsed == p.elapsed &&
               report.shaders.done == int(p.decoded) && report.shaders.total == int(p.unique) &&
-              stage.counts.at(5).second == "17683 / 4496" && !report[Page::materials].available(),
+              stage.counts.at(5).second == "21261 / 918" && !report[Page::materials].available(),
           "Dashboard and runner disagree");
     dashboard::Dashboard app({std::move(report), {}});
     app.state.set_results(dashboard::results(one), dashboard::shader_results(one));
     app.state.show(Page::shaders);
     auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(40));
     ftxui::Render(screen, app.render({120, 40}));
-    check(screen.ToString().contains("17683 / 4496"), "Hidden trace totals");
+    check(screen.ToString().contains("21261 / 918"), "Hidden trace totals");
     app.handle(ftxui::Event::Character("i"));
     auto& x = app.state.issues;
     check(app.state.browsing && x.shaders && size_t(x.count()) == p.selected,
