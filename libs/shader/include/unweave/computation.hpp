@@ -43,9 +43,17 @@ enum class Kind : uint8_t {
     unsupported
 };
 
+struct ValueType {
+    enum class Scalar { other, integer, floating };
+    std::string name;
+    Scalar scalar{};
+    uint32_t bits{}, lanes{}; // Numeric element width and fixed lane count.
+};
+
 struct Node {
     Kind kind{};
-    bool nuw{}, nsw{}, exact{};
+    bool nuw : 1 {}, nsw : 1 {}, exact : 1 {}, disjoint : 1 {}, nonnegative : 1 {},
+        same_sign : 1 {};
     uint32_t type{}; // Graph::types
     Site site = UINT32_MAX;
     uint32_t block = UINT32_MAX;
@@ -60,6 +68,7 @@ struct Node {
 };
 struct Instruction {
     std::string opcode, predicate;
+    uint32_t lanes{}; // Original vector result width for a scalarised instruction.
     bool operator==(const Instruction&) const = default;
 };
 struct Block {
@@ -116,7 +125,7 @@ struct Read {
 struct Graph {
     std::vector<Node> nodes;
     std::vector<NodeId> children;
-    std::vector<std::string> types;
+    std::vector<ValueType> types;
     std::vector<Instruction> instructions;
     std::vector<Block> blocks;
     std::vector<Edge> edges;

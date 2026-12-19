@@ -650,11 +650,7 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
         auto* arg = c.getArgOperand(i);
         if (llvm::isa<llvm::UndefValue>(arg) && !llvm::isa<llvm::PoisonValue>(arg) &&
             optional_slot(g, n, i, c.arg_size())) {
-            auto ty = type(arg->getType());
-            auto [it, fresh] = unused.try_emplace(ty);
-            if (fresh)
-                it->second = add({.kind = Kind::unused, .type = ty});
-            args.push_back(it->second);
+            args.push_back(unused_slot(arg->getType()));
         } else
             args.push_back(value(arg));
     }

@@ -5,6 +5,15 @@
 #include <llvm/IR/Metadata.h>
 
 namespace unweave::shader {
+std::string type_name(llvm::Type* type) {
+    if (auto* s = llvm::dyn_cast<llvm::StructType>(type); s && s->hasName())
+        return s->getName().str();
+    std::string result;
+    llvm::raw_string_ostream out(result);
+    type->print(out, false, true);
+    return result;
+}
+
 namespace {
 namespace dx = hlsl::DXIL;
 using MD = llvm::Metadata;
@@ -94,15 +103,6 @@ void elements(MD* list, std::vector<SignatureElement>& result) {
                 "Invalid DXIL signature stream or mask");
         result.push_back(std::move(e));
     }
-}
-
-std::string type_name(llvm::Type* type) {
-    if (auto* s = llvm::dyn_cast<llvm::StructType>(type); s && s->hasName())
-        return s->getName().str();
-    std::string result;
-    llvm::raw_string_ostream out(result);
-    type->print(out, false, true);
-    return result;
 }
 
 void resources(MD* list, const Pointees& pointees, Program& p) {

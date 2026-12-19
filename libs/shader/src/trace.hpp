@@ -37,8 +37,11 @@ class Trace {
     NodeId add(Node, llvm::ArrayRef<NodeId> args = {});
     void assign(NodeId, Node, llvm::ArrayRef<NodeId>);
     void issue(Node&, std::string);
+    NodeId unused_slot(llvm::Type*);
     NodeId value(llvm::Value*, llvm::ArrayRef<unsigned> path = {});
     void lower(Request);
+    void instruction(llvm::Instruction*, Node&, llvm::ArrayRef<unsigned> path, Args&);
+    NodeId vector_operand(llvm::Value*, llvm::ExtractElementInst*);
     void call(llvm::CallBase&, Node&, Args&);
     void operations();
     void control();

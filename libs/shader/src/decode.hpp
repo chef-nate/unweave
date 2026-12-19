@@ -13,6 +13,7 @@ inline void require(bool ok, const char* message) {
         throw std::runtime_error(message);
 }
 using Pointees = llvm::DenseMap<llvm::Metadata*, llvm::Type*>;
+std::string type_name(llvm::Type*);
 void metadata(llvm::Module&, const Pointees&, Program&, const Options*);
 void reflect(Analysis&, Program);
 } // namespace unweave::shader

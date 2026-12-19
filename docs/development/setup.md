@@ -101,6 +101,13 @@ writes, all reachable samples and reads, and discard sites even with a
 narrow selection.
 
 Use `graph[id]` and `graph.operands(id)` at any retained node.
+`graph.types[node.type]` gives the display name, numeric scalar category,
+bit width and fixed lane count. Integer signedness follows the operation.
+A scalarised vector instruction keeps its original lane count on the
+instruction and its demanded lane on the node. For a dynamic insert, its
+operands are the original lane, incoming scalar and runtime index. A
+dynamic extract keeps its index and ordered vector operands. On native
+layouts LLVM range analysis can mark proven unreachable lanes as unused.
 `graph.slice(id)` visits dependencies once, including execution guards.
 Pass `false` to follow only explicit operands. Phi choices still include
 their edge guards. Slice issue indices refer to `Program::issues`. An

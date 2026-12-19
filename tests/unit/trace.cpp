@@ -258,17 +258,55 @@ void vectors() {
  %packed = bitcast i32 %i to <2 x half>
  %lane = extractelement <2 x half> %packed, i32 1
  %f = fpext half %lane to float
- %a = insertelement <2 x float> <float 1.0, float 2.0>, float %f, i32 %i
- %selected = extractelement <2 x float> %a, i32 %i
+ %bad = call float @missing(float %u)
+ %v = insertelement <4 x float> zeroinitializer, float %bad, i32 3
+ %a = insertelement <4 x float> %v, float %f, i32 %i
+ %selected = extractelement <4 x float> %a, i32 %i
+ %valid = extractelement <4 x float> %a, i32 1
+ %other = extractelement <4 x float> %a, i32 3
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %valid)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 2,float %other)
  call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %selected)
  ret void
 )"));
     auto& g = p->graph;
     auto root = out(g, 0).value;
     auto vector = g.operands(root)[0];
-    check(g.slice(root).complete() && g[vector].kind == Kind::vector && g[vector].count == 2 &&
-              g[g.operands(vector)[1]].index == 1 && reaches(g, vector, g.operands(root)[1]),
-          "Packed bitcast or dynamic lane");
+    auto lane = out(g, 1).value;
+    check(g.slice(lane).complete() && !g.slice(out(g, 2).value).complete() && g[lane].lane == 1 &&
+              g.instructions.at(g[lane].index).lanes == 4 &&
+              g.operands(lane)[2] == g.operands(root)[1],
+          "Dynamic insert retained unrelated lanes");
+    check(g.slice(root).complete() && g[vector].kind == Kind::vector && g[vector].count == 4 &&
+              g.operands(vector)[1] == lane && g[g.operands(vector)[3]].kind == Kind::unused &&
+              reaches(g, vector, g.operands(root)[1]),
+          "Dynamic index range or packed bitcast");
+}
+
+void numerical_flags() {
+    auto p = trace(shader(R"(
+ %i = fptoui float %u to i32
+ %small = trunc nuw nsw i32 %i to i16
+ %wide = zext nneg i16 %small to i32
+ %bits = or disjoint i32 %wide, 65536
+ %cmp = icmp samesign ult i32 %bits, 90000
+ %choice = select i1 %cmp, float %u, float -0.0
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %choice)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto choice = out(g, 0).value;
+    auto cmp = g.operands(choice)[0], bits = g.operands(cmp)[0];
+    auto wide = g.operands(bits)[0], small = g.operands(wide)[0];
+    auto& i16 = g.types.at(g[small].type);
+    auto& fp = g.types.at(g[choice].type);
+    check(g[cmp].same_sign && g[bits].disjoint && g[wide].nonnegative && g[small].nuw &&
+              g[small].nsw && g.instructions.at(g[cmp].index).predicate == "ult",
+          "Missing integer poison or comparison flags");
+    check(i16.scalar == ValueType::Scalar::integer && i16.bits == 16 && i16.lanes == 1 &&
+              fp.scalar == ValueType::Scalar::floating && fp.bits == 32 &&
+              g[g.operands(choice)[2]].bits == 0x80000000,
+          "Missing scalar type or signed zero");
 }
 void depth() {
     std::string body = "%v0 = fmul float %u, %u\n";
@@ -418,6 +456,7 @@ void fixture::trace_tests() {
     effects();
     depth();
     vectors();
+    numerical_flags();
     accesses();
     packing();
 }
