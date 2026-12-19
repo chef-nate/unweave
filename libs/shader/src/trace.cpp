@@ -20,9 +20,13 @@ Trace::Trace(llvm::Function& function, Program& program, std::span<const Compone
     control();
     operations();
     outputs();
-    for (size_t i = 0; i < pending.size(); ++i)
-        lower(std::move(pending[i]));
+    while (!pending.empty())
+        lower(pending.pop_back_val());
     bindings();
+    // These large tables stop growing here and can outlive the entire import.
+    g.nodes.shrink_to_fit();
+    g.children.shrink_to_fit();
+    p.precision.shrink_to_fit();
 }
 
 uint32_t Trace::type(llvm::Type* ty) {

@@ -79,8 +79,9 @@ struct Reflection {
 };
 struct Precision {
     Site site;
-    bool marked, precise;
-    bool reassociate, no_nan, no_inf, no_signed_zero, reciprocal, contract, approximate;
+    bool marked : 1, precise : 1;
+    bool reassociate : 1, no_nan : 1, no_inf : 1, no_signed_zero : 1, reciprocal : 1, contract : 1,
+        approximate : 1;
 };
 struct Properties {
     std::array<uint32_t, 2> words;

@@ -413,6 +413,28 @@ and keep each step buildable.
     bottlenecks. Update usage and limitations, verify standalone and
     extraction-only builds, clean primary Release and tests. Stop for review.
 
+### Phase 2B retained storage
+
+Linux x86-64 Clang Release with LLVM 23.1.7, selecting all components.
+Graph storage includes the graph object and its vectors at capacity.
+The program estimate also includes owned metadata, precision and handle
+tables, nested vectors and heap-backed string capacities. These are KiB
+of retained data. They exclude allocator overhead, shared ownership
+bookkeeping, optional reverse uses, container reflection and LLVM scratch.
+
+| Control | Nodes | Operands | Graph before review | Graph after review | Program including graph |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| StoneBrickWall VS | 309 | 508 | 33.1 | 22.7 | 30.4 |
+| StoneBrickWall PS | 522 | 962 | 58.0 | 31.3 | 43.9 |
+| SmRocks Num PS | 631 | 1155 | 59.0 | 39.1 | 59.6 |
+
+The initial vectors retained 512, 1024 and 1024 node slots respectively
+at 48 bytes per node. Trimming nodes, operands and precision once at the
+end of import trades a final copy for lower retained capacity. Precision
+flags now share storage. The control sizes imply roughly 30–58 MiB per
+thousand similar retained programs. Actual distributions, throughput and
+peak memory still need a deduplicated batch measurement.
+
 ### Scale and remaining risks
 
 [Catalog reuse](interop.md#performance-review) cut inventory and matching

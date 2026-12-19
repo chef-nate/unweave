@@ -27,7 +27,7 @@ class Trace {
         Path path;
         NodeId id;
     };
-    std::vector<Request> pending;
+    llvm::SmallVector<Request> pending;
     llvm::DenseMap<llvm::Type*, uint32_t> types;
     llvm::DenseMap<uint32_t, NodeId> unused;
     NodeId yes, no;
