@@ -33,9 +33,9 @@ public static unsafe partial class Bridge
 
     public enum SceneKind
     {
-        World, Level, Stream, Actor, Component, Issue, Mesh, MaterialOverride, Instances,
+        World, Level, Stream, Actor, Component, Primitive, Issue, Mesh, MaterialOverride, Instances,
         Custom, Sorted, Reorder, Lod, Colors, Painted, MeshIssue, Sources, Cull, Built,
-        Clusters, Visibility, Registry, Environment
+        Clusters, Visibility, Registry, Environment, Body
     }
     [Flags]
     public enum Channels { Location = 1, Rotation = 2, Scale = 4, Relative = 8, World = 16 }
@@ -318,6 +318,23 @@ public static unsafe partial class Bridge
                     "SpotLightComponent" or "SkyLightComponent" or "RectLightComponent" or
                     "ExponentialHeightFogComponent" or "SkyAtmosphereComponent" or "PostProcessComponent")
                     EnvironmentFields(batch, component, i);
+                if (component is UPrimitiveComponent shape && shape is UBoxComponent or USphereComponent or UCapsuleComponent)
+                {
+                    var primitive = new SceneRow { Kind = SceneKind.Primitive,
+                        Index = shape is UBoxComponent ? 0 : shape is USphereComponent ? 1 : 2 };
+                    if (shape.TryGetValue(out FVector extent, "BoxExtent"))
+                    {
+                        primitive.Slot |= 1;
+                        (primitive.Relative.X, primitive.Relative.Y, primitive.Relative.Z) = (extent.X, extent.Y, extent.Z);
+                    }
+                    if (shape.TryGetValue(out primitive.Relative.Sx, shape is USphereComponent ? "SphereRadius" : "CapsuleRadius"))
+                        primitive.Slot |= 2;
+                    if (shape.TryGetValue(out primitive.Relative.Sy, "CapsuleHalfHeight"))
+                        primitive.Slot |= 4;
+                    var state = shape.BodyInstance;
+                    batch.Add(primitive, state?.CollisionEnabled.ToString() ?? "",
+                        state?.ObjectType.ToString() ?? "", state?.CollisionProfileName?.Text ?? "");
+                }
                 if (component is UStaticMeshComponent mesh)
                     ReadPlacement(mesh, row, batch);
             }

@@ -772,10 +772,12 @@ int main(int argc, char** argv) try {
         if (result.error || p.levels != 44 || p.actors != 7099 || p.components != 9621 ||
             p.traversal <= 0 || p.opening <= 0 || p.geometry <= 0 || p.placements != 9983 ||
             p.instances != 6136 || p.materials != 771 || p.resources != 1848 || p.failed_assets ||
-            p.textures != 1090 || p.meshes.complete != 1032 || p.meshes.partial != 205 ||
-            p.meshes.failed || p.meshes.lods != 1250 || p.meshes.vertices != 1106981 ||
-            p.meshes.triangles != 860640 || result.geometry.size() != 1237 ||
-            p.status != unweave::Status::partial)
+            p.meshes.bodies != 1237 || p.meshes.boxes != 55 || p.meshes.capsules != 2 ||
+            p.meshes.convex != 544 || p.meshes.convex_vertices != 12327 ||
+            p.meshes.opaque != 1225 || p.textures != 1090 || p.meshes.complete != 1032 ||
+            p.meshes.partial != 205 || p.meshes.failed || p.meshes.lods != 1250 ||
+            p.meshes.vertices != 1106981 || p.meshes.triangles != 860640 ||
+            result.geometry.size() != 1237 || p.status != unweave::Status::partial)
             return 1;
         size_t painted = 0, overrides = 0;
         bool roof = false, tree = false, foundation = false;

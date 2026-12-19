@@ -40,7 +40,8 @@ public static unsafe partial class Bridge
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static int ReadMesh(nint session, PathView* input, int headerSize, int lodSize,
         nint context, delegate* unmanaged[Cdecl]<nint, MeshInfo*, int> receive,
-        delegate* unmanaged[Cdecl]<nint, LodData*, int> reserve, ulong* allocated, byte* error, int size)
+        delegate* unmanaged[Cdecl]<nint, LodData*, int> reserve,
+        delegate* unmanaged[Cdecl]<nint, byte*, int, int> collision, ulong* allocated, byte* error, int size)
     {
         long start = GC.GetAllocatedBytesForCurrentThread();
         string path = "";
@@ -80,6 +81,7 @@ public static unsafe partial class Bridge
             if (mesh.BodySetup is { IsNull: false } body)
                 SendMesh(context, receive, new MeshInfo { Link = body.Index, Body = 1 },
                     body.ResolvedObject, "");
+            Collision(mesh, context, collision);
             foreach (var slot in mesh.StaticMaterials)
             {
                 var link = slot.MaterialInterface;

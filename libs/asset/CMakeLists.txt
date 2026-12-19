@@ -18,7 +18,7 @@ add_custom_command(OUTPUT "${output}/${assembly}.dll" "${output}/${assembly}.run
         --output "${output}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     DEPENDS "${bridge}/${assembly}.csproj" "${bridge}/packages.lock.json" "${bridge}/Bridge.cs"
-            "${bridge}/Read.cs" "${bridge}/Lighting.cs" "${bridge}/Level.cs" "${bridge}/Placement.cs" "${bridge}/Material.cs" "${bridge}/Texture.cs" "${bridge}/Mesh.cs"
+            "${bridge}/Read.cs" "${bridge}/Lighting.cs" "${bridge}/Level.cs" "${bridge}/Placement.cs" "${bridge}/Material.cs" "${bridge}/Texture.cs" "${bridge}/Collision.cs" "${bridge}/Mesh.cs"
             "${PROJECT_SOURCE_DIR}/global.json" VERBATIM)
 add_custom_target(cue4parse_bridge DEPENDS "${output}/${assembly}.dll" "${output}/${assembly}.runtimeconfig.json")
 

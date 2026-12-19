@@ -33,6 +33,7 @@ enum class SceneKind : int {
     stream,
     actor,
     component,
+    primitive,
     issue,
     mesh,
     material_override,
@@ -50,7 +51,8 @@ enum class SceneKind : int {
     clusters,
     visibility,
     registry,
-    environment
+    environment,
+    body
 };
 struct SceneRow {
     Transform relative, world;
@@ -95,8 +97,8 @@ struct Bridge {
     int (*read)(void*, const PathView*, int, void*, ReceiveRead, char*, int);
     int (*level)(void*, const PathView*, const Transform*, int, Coverage*, int, void*, ReceiveScene,
                  char*, int);
-    int (*mesh)(void*, const PathView*, int, int, void*, ReceiveMesh, ReserveLod, std::uint64_t*,
-                char*, int);
+    int (*mesh)(void*, const PathView*, int, int, void*, ReceiveMesh, ReserveLod,
+                int (*)(void*, const uint8_t*, int), std::uint64_t*, char*, int);
     int (*texture)(void*, const PathView*, int, int, int, void*, ReceiveTexture, char*, int);
     int (*decode_blocks)(int, int, int, const std::uint8_t*, int, std::uint8_t*, int, char*, int);
     int (*material)(void*, const PathView*, void*, int (*)(void*, const uint8_t*, int), char*, int);

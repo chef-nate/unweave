@@ -48,6 +48,8 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
             {"Levels / actors / components",
              std::format("{} / {} / {}", p.levels, p.actors, p.components)},
             {"Environment / registries", std::format("{} / {}", p.environment, p.registries)},
+            {"Bodies / primitives / hulls",
+             std::format("{} / {} / {}", m.bodies, m.boxes + m.spheres + m.capsules, m.convex)},
             {"Builds / linked LODs", std::format("{} / {}", p.builds, p.lit_lods)},
             {"Placements / instances", std::format("{} / {}", p.placements, p.instances)},
             {"Unassigned components", style::grouped(p.unassigned)},

@@ -68,6 +68,9 @@ public static unsafe partial class Bridge
         try
         {
             if (kind == 3) Issue("Spline deformation unavailable");
+            if (PropertyOwner(mesh, "BodyInstance")?.BodyInstance is { } state)
+                batch.Add(new SceneRow { Kind = SceneKind.Body }, state.CollisionEnabled.ToString(),
+                    state.ObjectType.ToString(), state.CollisionProfileName?.Text ?? "");
             var overrideOwner = PropertyOwner(mesh, "OverrideMaterials");
             string TemplatePath(UStaticMeshComponent? owner) =>
                 owner == null || ReferenceEquals(owner, mesh) ? "" : owner.GetPathName();

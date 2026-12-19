@@ -626,6 +626,12 @@ In stock UE 5.3.2 `Engine/Private/InstancedStaticMesh.cpp:2828–2856`, the sour
 
 `../val-viz-lab/local-assets/19r8-stonebrick-native-eligibility/cooked.json` has five transforms, zero custom floats and one LOD record. It cannot establish how a nonempty foliage custom stream behaves. The [atlas census](legacy-knowledge-recovery.md#registry-joins-lightmap-coordinates-and-atlas-data) excluded instanced and foliage cases. Use the engine rule on conforming records and inspect a populated example during extraction if encountered. For a LOD with UVs, UE clamps an out-of-range lightmap coordinate index to the available range (`RT/Engine/Private/Rendering/StaticMeshVertexBuffer.cpp:615–619` and `RT/Engine/Private/Components/StaticMeshComponent.cpp:1645–1652` in the [source key](legacy-knowledge-recovery.md)). This does not supply an absent mesh property. Resolve its default before clamping.
 
+### Conventional collision
+
+Each unique mesh carries its BodySetup identity, trace and response settings, optional defaults, explicit complex mesh link, collision LOD and local aggregate geometry. Apply the convex element transform or primitive center and rotation before the placement transform. UE capsule segment length excludes both hemispheres. Standalone component box extents and capsule half heights have different units from aggregate shape dimensions. Component profile data and mesh defaults remain separate. These observations cannot establish gameplay blocking.
+
+Ascent produced 1,237 bodies, 55 boxes, two capsules and 544 convex hulls with 12,327 vertices. There were 1,225 opaque cooked format entries. The format, flags, byte count and offset are available. Physics engine acceleration structures are not decoded. Visual section collision flags and collision LOD references remain independent of these blobs.
+
 ### Level lighting
 
 The scene batch follows the level's MapBuildData property. Look up each component LOD build ID in that level's `builds` table. Keep instance bias arrays in serialized order, separate from source instance transforms and reorder tables. The two lightmap texture slots are HQ and LQ. Sky occlusion, AO, virtual textures, embedded shadow and separate shadow links remain independent. No lighting scenario selection or runtime visibility is assumed.

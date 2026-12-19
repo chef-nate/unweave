@@ -1,4 +1,4 @@
-#include "host.hpp"
+#include "reader.hpp"
 #include <algorithm>
 #include <format>
 #include <unordered_map>
@@ -8,6 +8,79 @@ namespace {
 static_assert(sizeof(Section) == 40 && sizeof(PackedBasis) == 8 && sizeof(Vector3) == 12 &&
               sizeof(Color) == 4);
 
+int collision(void* context, const uint8_t* data, int length) noexcept {
+    try {
+        auto& mesh = *static_cast<StaticMesh*>(context);
+        Reader r{{data, size_t(std::abs(length))}};
+        if (length < 0) {
+            mesh.issues.push_back("Collision: " + r.text());
+            return 0;
+        }
+        mesh.complex_collision = r.link();
+        if (!r.byte()) {
+            if (mesh.body_setup.target)
+                mesh.issues.emplace_back("Missing BodySetup data");
+            return 0;
+        }
+        auto& c = mesh.collision.emplace();
+        c.guid = r.text();
+        c.trace = r.text();
+        c.physics = r.text();
+        c.response = r.text();
+        if (r.byte())
+            c.defaults = BodySettings{r.text(), r.text(), r.text()};
+        c.opaque = r.rows([&] {
+            auto name = r.text();
+            int bytes = r.number();
+            uint64_t offset = r.word();
+            offset |= uint64_t(r.word()) << 32;
+            return Collision::Cooked{std::move(name), bytes, std::bit_cast<int64_t>(offset),
+                                     r.word()};
+        });
+        auto vector = [&] { return Vector3{r.real(), r.real(), r.real()}; };
+        while (auto tag = r.byte()) {
+            auto& s = c.shapes.emplace_back();
+            s.name = r.text();
+            s.enabled = r.text();
+            s.rest_offset = r.real();
+            s.contributes_mass = r.byte();
+            switch (tag) {
+            case 1:
+                s.geometry = CollisionShape::Box{vector(), vector(), vector()};
+                break;
+            case 2:
+                s.geometry = CollisionShape::Sphere{vector(), r.real()};
+                break;
+            case 3:
+            case 4:
+                s.geometry = CollisionShape::Capsule{
+                    vector(), vector(), r.real(), tag == 4 ? std::optional(r.real()) : std::nullopt,
+                    r.real()};
+                break;
+            case 5: {
+                auto& hull = s.geometry.emplace<CollisionShape::Convex>();
+                hull.local.translation = vector();
+                for (auto& v : hull.local.rotation)
+                    v = r.real();
+                hull.local.scale = vector();
+                hull.vertices = r.rows(vector);
+                hull.indices = r.rows([&] { return r.number(); });
+                if (hull.vertices.empty() || hull.indices.size() % 3 ||
+                    std::ranges::any_of(hull.indices, [&](int i) {
+                        return i < 0 || size_t(i) >= hull.vertices.size();
+                    }))
+                    mesh.issues.emplace_back("Invalid convex shape");
+                break;
+            }
+            default:
+                return -1;
+            }
+        }
+        return r.input.empty() ? 0 : -1;
+    } catch (...) {
+        return -1;
+    }
+}
 int metadata(void* context, const MeshInfo* info) noexcept {
     try {
         auto& mesh = *static_cast<StaticMesh*>(context);
@@ -171,7 +244,7 @@ std::expected<StaticMesh, Error> Session::load_mesh(std::string_view path, uint6
     {
         std::lock_guard guard(provider_mutex);
         if (bridge().mesh(handle_, &view, sizeof(MeshInfo), sizeof(LodData), &mesh, metadata,
-                          reserve_lod, &allocated, error.data(), error.size()))
+                          reserve_lod, collision, &allocated, error.data(), error.size()))
             return std::unexpected(Error{Stage::reading, error.data()});
     }
     validate(mesh);
@@ -222,6 +295,22 @@ Geometry Session::read_meshes(const Scene& scene, std::stop_token stop,
         if (!mesh)
             ++p.failed;
         else {
+            if (mesh->collision) {
+                ++p.bodies;
+                p.opaque += mesh->collision->opaque.size();
+                for (auto& shape : mesh->collision->shapes) {
+                    auto& g = shape.geometry;
+                    if (std::holds_alternative<CollisionShape::Box>(g))
+                        ++p.boxes;
+                    else if (std::holds_alternative<CollisionShape::Sphere>(g))
+                        ++p.spheres;
+                    else if (auto* h = std::get_if<CollisionShape::Convex>(&g)) {
+                        ++p.convex;
+                        p.convex_vertices += h->vertices.size();
+                    } else
+                        ++p.capsules;
+                }
+            }
             bool partial = !mesh->issues.empty();
             for (auto& l : mesh->lods) {
                 partial |= !l.issues.empty();

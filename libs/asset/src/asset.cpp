@@ -119,6 +119,10 @@ void placement(Level& level, const SceneRow& row, std::string path, std::string 
         if (row.slot)
             m.overrides_source = std::move(type);
         break;
+    case SceneKind::body:
+        m.body =
+            BodySettings{std::move(path), std::move(type), std::string(data.data(), data.size())};
+        break;
     case SceneKind::visibility:
         if (row.index >= 0)
             m.visible = row.index != 0;
@@ -227,6 +231,20 @@ int receive_scene(void* context, const char* bytes, int size, const SceneRow* ro
                               row.index};
             auto link = row.link < 0 ? std::nullopt : std::optional(row.link);
             switch (row.kind) {
+            case SceneKind::primitive: {
+                auto& s = level.components.back().primitive.emplace();
+                s.kind = Primitive::Kind(row.index);
+                if (row.slot & 1)
+                    s.box_extent = row.relative.translation;
+                if (row.slot & 2)
+                    s.radius = row.relative.scale[0];
+                if (row.slot & 4)
+                    s.half_height = row.relative.scale[1];
+                if (!id.path.empty())
+                    s.body = BodySettings{std::move(id.path), std::move(id.class_name),
+                                          std::move(extra)};
+                break;
+            }
             case SceneKind::world:
                 level.world = std::move(id);
                 break;

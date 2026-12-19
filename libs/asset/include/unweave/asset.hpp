@@ -95,6 +95,15 @@ struct Actor {
     std::optional<int> root_export;
 };
 
+struct BodySettings {
+    std::string enabled, channel, profile;
+};
+struct Primitive {
+    enum class Kind { box, sphere, capsule } kind;
+    std::optional<std::array<float, 3>> box_extent;
+    std::optional<float> radius, half_height;
+    std::optional<BodySettings> body;
+};
 struct Component {
     ObjectIdentity identity;
     std::optional<int> actor_export; // Absent for level-owned model components.
@@ -103,6 +112,7 @@ struct Component {
     bool absolute_location, absolute_rotation, absolute_scale;
     // Non-spatial components have neither transform. Broken attachments lack world.
     std::optional<Transform> relative, world;
+    std::optional<Primitive> primitive;
 };
 
 struct ObjectLink {
@@ -139,6 +149,7 @@ struct MeshComponent {
     std::size_t component; // Level::components, including the single placement transform.
     MeshKind kind;
     ObjectLink mesh;
+    std::optional<BodySettings> body;
     // Absent tag, empty for a local tag, otherwise the owning template path.
     std::optional<std::string> mesh_source, overrides_source;
     std::optional<bool> visible, hidden_in_game, render_in_main_pass;
@@ -259,11 +270,48 @@ struct MeshLOD {
     bool available() const;
     bool accepts_paint(const ComponentLOD&) const;
 };
+struct CollisionShape {
+    struct Box {
+        Vector3 center, rotation, dimensions;
+    }; // Pitch, yaw, roll in degrees.
+    struct Sphere {
+        Vector3 center;
+        float radius;
+    };
+    struct Capsule {
+        Vector3 center, rotation;
+        float radius;
+        std::optional<float> end_radius;
+        float length;
+    }; // Segment excluding end caps.
+    struct Convex {
+        Transform local;
+        std::vector<Vector3> vertices;
+        std::vector<int> indices;
+    };
+    std::string name, enabled;
+    float rest_offset;
+    bool contributes_mass;
+    std::variant<Box, Sphere, Capsule, Convex> geometry;
+};
+struct Collision {
+    std::string guid, trace, physics, response;
+    std::optional<BodySettings> defaults;
+    struct Cooked {
+        std::string format;
+        int bytes;
+        int64_t offset;
+        uint32_t flags;
+    };
+    std::vector<Cooked> opaque;
+    std::vector<CollisionShape> shapes;
+};
 struct StaticMesh {
     ObjectIdentity identity;
     std::optional<Bounds> bounds;
     std::optional<int> lightmap_coordinate;
-    ObjectLink body_setup;
+    ObjectLink body_setup, complex_collision;
+    std::optional<Collision> collision;
     int collision_lod{};
     bool shared_lighting{};
     std::uint32_t nanite_triangles{};
@@ -276,6 +324,7 @@ using Geometry = std::unordered_map<std::string, std::expected<StaticMesh, Error
 struct MeshProgress {
     std::size_t requested{}, complete{}, partial{}, failed{}, lods{}, sections{}, vertices{},
         triangles{};
+    size_t bodies{}, boxes{}, spheres{}, capsules{}, convex{}, opaque{}, convex_vertices{};
     std::uint64_t allocated_bytes{}; // Managed allocation on the reader thread.
 };
 

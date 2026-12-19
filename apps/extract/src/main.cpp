@@ -52,6 +52,10 @@ int main(int argc, char** argv) {
                                  p.registries, p.builds, p.lit_lods, p.environment,
                                  p.unsupported_fields);
         auto& m = p.meshes;
+        std::cout << std::format("{} bodies, {} boxes, {} spheres, {} capsules, {} hulls ({} "
+                                 "vertices), {} opaque physics payloads\n",
+                                 m.bodies, m.boxes, m.spheres, m.capsules, m.convex,
+                                 m.convex_vertices, m.opaque);
         std::cout << std::format(
             "{} meshes ({} complete, {} partial, {} failed), {} LODs, {} sections, {} vertices, {} "
             "triangles, {} MiB managed mesh allocations\n",
