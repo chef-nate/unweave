@@ -168,6 +168,7 @@ void selection() {
 }
 void cycles() {
     auto p = trace(shader(R"(
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 2,float %u)
  br label %loop
 loop:
  %acc = phi float [ %u, %entry ], [ %next, %loop ]
@@ -175,6 +176,7 @@ loop:
  %exit = fcmp oge float %next, 8.0
  br i1 %exit, label %end, label %loop
 end:
+ call void @dx.op.discard(i32 82,i1 true)
  call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %next)
  call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %u)
  ret void
@@ -189,6 +191,22 @@ end:
               !g.slice(next).complete() && g.slice(out(g, 1).value).complete() &&
               !g.slice(out(g, 1).written).complete() && reaches(g, out(g, 1).visible, next),
           "Loop recurrence and normal exit");
+    check(!g.slice(g.discarded).complete() && reaches(g, g.discards.at(0).guard, next),
+          "Post-loop discard lost the exit condition");
+    check(out(g, 2).value == out(g, 1).value && !g.slice(out(g, 2).written).complete() &&
+              g[out(g, 3).value].kind == Kind::unwritten,
+          "Unmodified output acquired a loop-carried dependency");
+    auto bypass = trace(shader(R"(
+ br i1 %test, label %forever, label %done
+forever:
+ br label %forever
+done:
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float 1.0)
+ ret void
+)"));
+    auto& b = bypass->graph;
+    check(reaches(b, out(b, 0).written, b.edges.at(1).guard),
+          "Normal exit bypassing an infinite loop became unconditional");
     auto irreducible = trace(shader(R"(
  br i1 %test, label %a, label %b
 a:

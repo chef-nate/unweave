@@ -19,7 +19,7 @@ class Trace {
     llvm::DenseMap<llvm::BasicBlock*, uint32_t> block_ids;
     std::vector<llvm::BasicBlock*> blocks;
     std::vector<llvm::SmallVector<uint32_t, 2>> incoming;
-    std::vector<uint32_t> exits;
+    std::vector<uint32_t> order, exits;
     Args effects, kills;
     llvm::DenseMap<Key, NodeId> ids;
     struct Request {

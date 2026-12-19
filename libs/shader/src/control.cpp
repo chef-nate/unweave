@@ -71,18 +71,26 @@ void Trace::control() {
         }
     }
 
-    for (uint32_t i = 0; i < blocks.size(); ++i) {
+    // Post-dominance assumes eventual exit. After a cycle, follow the
+    // actual incoming edge alternatives so a use cannot bypass the exit test.
+    std::vector<bool> depends_on_loop(blocks.size());
+    for (auto* block : llvm::ReversePostOrderTraversal<llvm::Function*>(&entry)) {
+        auto i = block_ids.at(block);
+        order.push_back(i);
         auto& b = g.blocks[i];
         Node reach{.kind = Kind::any, .type = boolean, .site = b.first};
-        if (b.cycle != Block::Cycle::none) {
-            // A cyclic reachability equation describes alternatives across
-            // iterations. Do not assert that a loop terminates or executes once.
+        depends_on_loop[i] =
+            b.cycle != Block::Cycle::none || std::ranges::any_of(incoming[i], [&](auto e) {
+                return depends_on_loop[g.edges[e].from];
+            });
+        if (depends_on_loop[i]) {
             controls[i].clear();
             for (auto e : incoming[i])
                 controls[i].push_back(g.edges[e].guard);
+        }
+        if (b.cycle != Block::Cycle::none)
             issue(reach, b.cycle == Block::Cycle::natural ? "Loop iteration unresolved"
                                                           : "Irreducible control flow");
-        }
         if (!controls[i].empty())
             b.guard = add(reach, controls[i]);
     }
@@ -103,17 +111,12 @@ void Trace::control() {
         }
         assign(e.guard, g[e.guard], args);
     }
-    for (auto& b : g.blocks)
-        if (b.cycle != Block::Cycle::none) {
-            Node termination{.kind = Kind::unsupported, .type = boolean, .site = b.first};
-            issue(termination, "Normal exit depends on unresolved loop termination");
-            Args guards;
-            for (auto& edge : g.edges)
-                if (g.blocks[edge.from].cycle != Block::Cycle::none)
-                    guards.push_back(edge.guard);
-            effects.push_back(add(termination, guards));
-            break;
-        }
+    if (!exits.empty() && std::ranges::contains(depends_on_loop, true)) {
+        Args returned;
+        for (auto i : exits)
+            returned.push_back(g.blocks[i].guard);
+        effects.push_back(add({.kind = Kind::any, .type = boolean}, returned));
+    }
 }
 
 void Trace::outputs() {
@@ -126,10 +129,11 @@ void Trace::outputs() {
     NodeId normal = effects.empty() ? yes : add({.kind = Kind::all, .type = boolean}, effects);
     if (exits.empty() && effects.empty())
         normal = no;
-    std::vector<uint32_t> order;
-    for (auto* b : llvm::ReversePostOrderTraversal<llvm::Function*>(&entry))
-        order.push_back(block_ids.at(b));
-
+    // Keep physical write order within each destination. Most components
+    // have one unconditional definition and need no CFG state propagation.
+    llvm::DenseMap<std::pair<uint32_t, uint32_t>, llvm::SmallVector<const Write*, 1>> writes;
+    for (auto& w : g.writes)
+        writes[{w.element, w.column}].push_back(&w);
     struct State {
         NodeId value, written;
     };
@@ -141,12 +145,25 @@ void Trace::outputs() {
         return common;
     };
     llvm::DenseMap<uint32_t, NodeId> unwritten;
-    auto trace = [&](Component component, uint32_t ty) {
+    std::vector<State> last;
+    auto resolve = [&](Component component, uint32_t ty) -> State {
+        auto& candidates = writes[{component.element, component.column}];
+        llvm::SmallVector<const Write*, 2> matches;
+        for (auto* w : candidates) {
+            auto& row = g[w->row];
+            if (row.kind != Kind::constant || row.bits == component.row)
+                matches.push_back(w);
+        }
+        if (!exits.empty() && matches.size() == 1 && matches[0]->guard == yes &&
+            g[matches[0]->row].kind == Kind::constant)
+            return {matches[0]->value, yes};
         auto [it, fresh] = unwritten.try_emplace(ty);
         if (fresh)
             it->second = add({.kind = Kind::unwritten, .type = ty});
         State initial{it->second, no};
-        std::vector<State> last(blocks.size());
+        if (matches.empty() || exits.empty())
+            return initial;
+        last.resize(blocks.size());
         struct Deferred {
             uint32_t block;
             State start;
@@ -170,13 +187,12 @@ void Trace::outputs() {
                 alternatives(i, values, coverage);
                 state = {merge(ty, values), merge(boolean, coverage)};
             }
-            for (auto& w : g.writes) {
-                if (w.block != i || w.element != component.element || w.column != component.column)
+            for (auto* write : matches) {
+                const auto& w = *write;
+                if (w.block != i)
                     continue;
-                auto row = g[w.row];
-                if (row.kind == Kind::constant) {
-                    if (row.bits == component.row)
-                        state = {w.value, yes};
+                if (g[w.row].kind == Kind::constant) {
+                    state = {w.value, yes};
                 } else {
                     auto expected =
                         value(llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx), component.row));
@@ -201,8 +217,10 @@ void Trace::outputs() {
             values.append({g.blocks[i].guard, last[i].value});
             coverage.append({g.blocks[i].guard, last[i].written});
         }
-        auto raw = exits.empty() ? initial.value : merge(ty, values);
-        auto written = exits.empty() ? no : merge(boolean, coverage);
+        return {merge(ty, values), merge(boolean, coverage)};
+    };
+    auto trace = [&](Component component, uint32_t ty) {
+        auto [raw, written] = resolve(component, ty);
         if (normal != yes)
             written = add({.kind = Kind::all, .type = boolean}, {written, normal});
         auto visible = survives == yes
