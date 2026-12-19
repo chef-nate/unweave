@@ -240,6 +240,16 @@ int main() try {
                       6704);
     auto rocks = control(**session, *catalog, "1615ACEF7A76E5A6E8A9C903DFBF26FA84FC4C0D",
                          Stage::pixel, 7612);
+    auto integrated = run({.inputs = *inputs,
+                           .workers = 8,
+                           .scope = ShaderScope::member,
+                           .member = "1615ACEF7A76E5A6E8A9C903DFBF26FA84FC4C0D",
+                           .retain = true});
+    check(!integrated.error && integrated.materials.empty() &&
+              integrated.progress.analysis.unique == 1 &&
+              integrated.analysis.entries.at(0).analysis &&
+              integrated.analysis.entries.at(0).analysis->program->graph == rocks.program->graph,
+          "Standalone and extracted graphs disagree");
     auto uv = [](auto& row) { return row.name == "TEXCOORD" && row.index == 4 && row.reg == 4; };
     auto input = std::ranges::find_if(ps.inputs, uv);
     check(std::ranges::any_of(vs.outputs, uv) && input != ps.inputs.end() &&

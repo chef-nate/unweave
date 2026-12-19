@@ -7,7 +7,7 @@
 namespace unweave::shader {
 struct ImportStats {
     double import{}, trace{};
-    bool parsed{}, verified{}, legacy{};
+    bool parsed{}, verified{}, verification_failed{}, legacy{};
     std::string layout;
     struct Storage {
         bool loads{}, stores{}, allocations{}, globals{}, geps{}, aggregates{}, expressions{},

@@ -1,20 +1,39 @@
 #pragma once
 #include <unweave/asset.hpp>
+#ifdef UNWEAVE_WITH_SHADER
+#include <unweave/analysis.hpp>
+#endif
 namespace unweave {
+enum class ShaderScope { none, materials, member, audit };
 struct Request {
     asset::Inputs inputs;
     std::string world;
     std::string texture;
     std::optional<size_t> mip;
     int workers = 1;
+    ShaderScope scope{};
+    std::string member;
+    bool retain{};
 };
 std::expected<Request, std::string> arguments(int argc, char** argv);
 std::string world_path(std::string map);
 
 enum class Status { running, complete, partial, cancelled, failed };
-enum class Phase { open, discover, levels, meshes, texture, decode, materials, textures, shaders };
-inline constexpr std::array phase_names{"Open",   "Discover",  "Levels",   "Meshes",     "Texture",
-                                        "Decode", "Materials", "Textures", "Shader data"};
+enum class Phase {
+    open,
+    discover,
+    levels,
+    meshes,
+    texture,
+    decode,
+    materials,
+    textures,
+    shaders,
+    analysis
+};
+inline constexpr std::array phase_names{"Open",        "Discover", "Levels",    "Meshes",
+                                        "Texture",     "Decode",   "Materials", "Textures",
+                                        "Shader data", "Analysis"};
 struct Progress {
     Status status = Status::running;
     Phase phase = Phase::open;
@@ -22,6 +41,10 @@ struct Progress {
     void tick(double seconds);
     int workers = 1;
     asset::MeshProgress meshes;
+    ShaderScope scope{};
+#ifdef UNWEAVE_WITH_SHADER
+    ShaderProgress analysis;
+#endif
     double elapsed{}, opening{}, discovery{}, traversal{}, geometry{}, texture_read{}, decoding{},
         material_read{}, texture_metadata{}, shader_read{};
     size_t archives{}, shader_maps{}, outputs{}, groups{}, psos{}, matched_resources{};
@@ -33,6 +56,9 @@ struct Progress {
 struct Run {
     Progress progress;
     asset::Inventory inventory;
+#ifdef UNWEAVE_WITH_SHADER
+    ShaderResults analysis;
+#endif
     asset::Scene scene;
     asset::Geometry geometry;
     asset::Materials materials;

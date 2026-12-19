@@ -8,6 +8,10 @@ int main(int argc, char** argv) {
         std::cerr << request.error() << '\n';
         return 2;
     }
+    if (request->scope == unweave::ShaderScope::materials && request->world.empty()) {
+        std::cerr << "Select --map WORLD before --shaders\n";
+        return 2;
+    }
     auto result = unweave::run(*request);
     auto& p = result.progress;
     if (result.error) {
@@ -30,7 +34,7 @@ int main(int argc, char** argv) {
             "Read {:.6f}s, decode {:.6f}s, payload {} bytes, decoded slice 0 {} bytes\n",
             p.texture_read, p.decoding, t.payload.size(),
             result.image ? result.image->pixels.size() : 0);
-    } else if (request->world.empty()) {
+    } else if (request->world.empty() && request->scope == unweave::ShaderScope::none) {
         for (auto& c : result.inventory.containers)
             std::cout << c.name << " " << c.packages.size() << " packages\n";
         for (auto& m : result.inventory.maps)
@@ -40,7 +44,7 @@ int main(int argc, char** argv) {
         const auto& t = result.inventory.elapsed;
         std::cout << std::format("Host {}, initialize {}, mount {}, discover {}\n", t.hosting,
                                  t.initialization, t.mounting, t.discovery);
-    } else {
+    } else if (!request->world.empty()) {
         for (auto& issue : result.diagnostics)
             std::cerr << issue.message << '\n';
         std::cout << std::format("{} materials, {} parameters, {} resources ({:.3f}s), {} "
@@ -70,6 +74,45 @@ int main(int argc, char** argv) {
         std::cout << std::format("{} levels, {} actors, {} components, {} warnings\n", p.levels,
                                  p.actors, p.components, p.warnings);
     }
+#ifdef UNWEAVE_WITH_SHADER
+    if (p.phase == unweave::Phase::analysis) {
+        auto& a = p.analysis;
+        auto& out = result.analysis;
+        std::cout << std::format(
+            "{} memberships, {} entries, {} processed, {} groups read, {} entry failures\n{} "
+            "unique programs, {} parsed, {} verified, {} legacy overrides, {} decoded, {} "
+            "unsupported, {} malformed\n{} complete components, {} partial in {} programs, {} "
+            "discard sites, {} issues\nSTAT {} available, {} missing, {} failed\n{} graph bytes, "
+            "{} retained\n",
+            a.memberships, a.selected, a.processed, a.groups, a.failed_entries, a.unique, a.parsed,
+            a.verified, a.legacy, a.decoded, a.unsupported, a.malformed, a.complete, a.partial,
+            a.affected, a.discards, a.issues, a.reflected, a.missing, a.invalid_stat, a.graph_bytes,
+            a.retained_bytes);
+        std::cout << std::format(
+            "{} exact container reuses, {} unchecked STAT, {} verification failures\n", a.reused,
+            a.unchecked_stat, a.verification_failures);
+        for (auto& [name, n] : out.profiles)
+            std::cout << std::format("Profile {} {} programs, {} entries\n", name, n,
+                                     out.entry_profiles.at(name));
+        for (auto& [name, n] : out.layouts)
+            std::cout << "Layout " << name << " " << n << "\n";
+        for (auto& [name, n] : out.storage)
+            std::cout << "Storage " << name << " " << n << "\n";
+        for (auto& [message, count] : out.causes) {
+            auto& e = out.entries[count.example];
+            auto& archive = result.shaders->archives[e.archive];
+            std::cout << std::format(
+                "{} occurrences, {} cases, {} affected components · {} [{}:{} {}]\n",
+                count.occurrences, count.programs, count.outputs, message, e.archive, e.index,
+                archive.shaders[e.index].hash);
+        }
+        std::cout << std::format("Wall catalog {:.4f}s, analysis {:.4f}s ({:.1f} programs/s) "
+                                 "including selection {:.4f}s and group reads {:.4f}s. Worker sums "
+                                 "import {:.4f}s, trace {:.4f}s, reflection {:.4f}s\n",
+                                 p.shader_read, a.elapsed, a.finished / a.elapsed, a.selection,
+                                 a.reading, a.imports, a.tracing, a.reflection);
+    }
+#endif
     std::cout << std::format(
         "Open {:.3f}s, discover {:.3f}s, levels {:.3f}s, meshes {:.3f}s, total {:.3f}s\n",
         p.opening, p.discovery, p.traversal, p.geometry, p.elapsed);

@@ -1,8 +1,8 @@
+#include "analysis.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
 #include <format>
-#include <unordered_set>
 #include <unweave/run.hpp>
 namespace unweave {
 std::string world_path(std::string map) {
@@ -28,13 +28,37 @@ std::expected<Request, std::string> arguments(int argc, char** argv) {
         argv += 2;
         argc -= 2;
     }
-    if (argc >= 3 && std::string_view(argv[1]) == "--map") {
+#ifdef UNWEAVE_WITH_SHADER
+    if (argc >= 2 && std::string_view(argv[1]) == "--retain") {
+        r.retain = true;
+        --argc;
+        ++argv;
+    }
+    if (argc >= 2 && std::string_view(argv[1]) == "--audit-sm6") {
+        r.scope = ShaderScope::audit;
+        --argc;
+        ++argv;
+    } else if (argc >= 3 && std::string_view(argv[1]) == "--shader") {
+        r.scope = ShaderScope::member;
+        r.member = argv[2];
+        if (r.member.size() != 40 ||
+            r.member.find_first_not_of("0123456789abcdefABCDEF") != r.member.npos)
+            return std::unexpected("Expected a 40-digit SM6 shader hash");
+        for (auto& c : r.member)
+            if (c >= 'a' && c <= 'f')
+                c -= 'a' - 'A';
+        argc -= 2;
+        argv += 2;
+    }
+#endif
+    if (r.scope == ShaderScope::none && argc >= 3 && std::string_view(argv[1]) == "--map") {
         r.world = world_path(argv[2]);
         if (r.world.empty())
             return std::unexpected("Empty map");
         argv += 2;
         argc -= 2;
-    } else if (argc >= 3 && std::string_view(argv[1]) == "--texture") {
+    } else if (r.scope == ShaderScope::none && argc >= 3 &&
+               std::string_view(argv[1]) == "--texture") {
         r.texture = argv[2];
         if (r.texture.empty())
             return std::unexpected("Empty texture path");
@@ -51,6 +75,18 @@ std::expected<Request, std::string> arguments(int argc, char** argv) {
             argv += 2;
         }
     }
+#ifdef UNWEAVE_WITH_SHADER
+    if (argc >= 2 && std::string_view(argv[1]) == "--shaders" && r.texture.empty() &&
+        r.scope == ShaderScope::none) {
+        r.scope = ShaderScope::materials;
+        --argc;
+        ++argv;
+    }
+    if (r.retain && r.scope == ShaderScope::none)
+        return std::unexpected("Select shader analysis with --retain");
+#endif
+    if (argc > 1 && std::string_view(argv[1]).starts_with("--"))
+        return std::unexpected("Invalid or unavailable option: " + std::string(argv[1]));
     auto env = [](const char* name) {
         auto s = std::getenv(name);
         return s ? s : "";
@@ -62,7 +98,8 @@ std::expected<Request, std::string> arguments(int argc, char** argv) {
         r.inputs = {argv[1], argv[2], argv[3], argv[4], argc == 6 ? argv[5] : ""};
     else
         return std::unexpected(
-            "Expected [--workers N] [--map WORLD | --texture EXPORT [--mip N]] [CONTAINERS "
+            "Expected [--workers N] [--retain] [--map WORLD [--shaders] | --shader HASH | "
+            "--audit-sm6 | --texture EXPORT [--mip N]] [CONTAINERS "
             "KEY_FILE USMAP OODLE [ZLIB]]");
     if (r.inputs.containers.empty() || r.inputs.key.empty() || r.inputs.mappings.empty() ||
         r.inputs.oodle.empty())
@@ -82,6 +119,11 @@ void Progress::tick(double seconds) {
         decoding = elapsed - opening - texture_read;
     else if (phase == Phase::materials)
         material_read = elapsed - opening - traversal - geometry;
+#ifdef UNWEAVE_WITH_SHADER
+    else if (phase == Phase::analysis)
+        analysis.elapsed = elapsed - opening - traversal - geometry - material_read -
+                           texture_metadata - shader_read;
+#endif
     else if (phase == Phase::shaders)
         shader_read = elapsed - opening - traversal - geometry - material_read - texture_metadata;
     else if (phase == Phase::textures)
@@ -97,6 +139,7 @@ static Run execute_request(asset::Session* session, const Request& request, std:
     Run out;
     auto& p = out.progress;
     p.workers = std::clamp(request.workers, 1, asset::mesh_batch_size);
+    p.scope = request.scope;
     auto start = Clock::now();
     auto update = [&] {
         p.tick(std::chrono::duration<double>(Clock::now() - start).count());
@@ -104,6 +147,13 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             publish(p);
     };
     auto execute = [&] {
+#ifndef UNWEAVE_WITH_SHADER
+        if (request.scope != ShaderScope::none) {
+            out.error =
+                asset::Error{asset::Stage::reading, "Shader analysis disabled in this build"};
+            return;
+        }
+#endif
         update();
         if (stop.stop_requested())
             return;
@@ -120,6 +170,73 @@ static Run execute_request(asset::Session* session, const Request& request, std:
         update();
         if (stop.stop_requested())
             return;
+        auto warn = [&](std::string message, std::string cause = {}) {
+            out.diagnostics.push_back({p.phase, std::move(message), false, std::move(cause)});
+            ++p.warnings;
+        };
+        auto shaders = [&] {
+            p.phase = Phase::shaders;
+            update();
+            auto catalog = session->shader_catalog(stop);
+            if (!catalog) {
+                out.error = catalog.error();
+                return;
+            }
+            out.shaders = std::move(*catalog);
+            for (auto& issue : out.shaders->issues)
+                warn(issue);
+            p.archives = out.shaders->archives.size();
+            using Location = std::pair<size_t, size_t>;
+            std::unordered_map<std::string_view, std::vector<Location>> sm5, sm6;
+            for (auto& a : out.shaders->archives) {
+                p.shader_maps += a.maps.size();
+                p.outputs += a.shaders.size();
+                p.groups += a.groups.size();
+                if (out.materials.empty() ||
+                    (!a.path.contains("PCD3D_SM6") && !a.path.contains("PCD3D_SM5")))
+                    continue;
+                auto& hashes = a.path.contains("PCD3D_SM6") ? sm6 : sm5;
+                for (auto& m : a.maps)
+                    hashes[m.hash].emplace_back(&a - out.shaders->archives.data(),
+                                                &m - a.maps.data());
+            }
+            for (auto& pipeline : out.shaders->pipelines)
+                p.psos += pipeline.states.size();
+            for (auto& [path, m] : out.materials)
+                if (m)
+                    for (auto& resource : m->resources)
+                        if (resource) {
+                            auto& r = *resource;
+                            auto& index = r.platform == "SP_PCD3D_SM6" ? sm6 : sm5;
+                            auto rows = index.find(r.hash);
+                            if ((r.platform != "SP_PCD3D_SM5" && r.platform != "SP_PCD3D_SM6") ||
+                                rows == index.end()) {
+                                warn("Missing shader archive membership " + r.hash + " · " + path);
+                                continue;
+                            }
+                            ++p.matched_resources;
+#ifdef UNWEAVE_WITH_SHADER
+                            if (request.scope == ShaderScope::materials &&
+                                r.platform == "SP_PCD3D_SM6")
+                                for (auto [archive, map] : rows->second)
+                                    out.analysis.maps.push_back(
+                                        {path, size_t(&resource - m->resources.data()), archive,
+                                         map});
+#endif
+                        }
+#ifdef UNWEAVE_WITH_SHADER
+            if (request.scope != ShaderScope::none && !stop.stop_requested()) {
+                update();
+                p.phase = Phase::analysis;
+                update();
+                analyse_entries(out, *session, request, stop, update);
+            }
+#endif
+        };
+        if (request.scope == ShaderScope::audit || request.scope == ShaderScope::member) {
+            shaders();
+            return;
+        }
         if (!request.texture.empty()) {
             p.phase = Phase::texture;
             update();
@@ -186,10 +303,6 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             return;
         }
         out.scene = std::move(*scene);
-        auto warn = [&](std::string message, std::string cause = {}) {
-            out.diagnostics.push_back({p.phase, std::move(message), false, std::move(cause)});
-            ++p.warnings;
-        };
         for (auto& l : out.scene.levels) {
             for (auto& [id, fields] : l.environment)
                 for (auto& f : fields)
@@ -335,41 +448,7 @@ static Run execute_request(asset::Session* session, const Request& request, std:
         if (stop.stop_requested())
             return;
         update();
-        p.phase = Phase::shaders;
-        update();
-        auto catalog = session->shader_catalog(stop);
-        if (!catalog) {
-            out.error = catalog.error();
-            return;
-        }
-        out.shaders = std::move(*catalog);
-        for (auto& issue : out.shaders->issues)
-            warn(issue);
-        p.archives = out.shaders->archives.size();
-        std::unordered_set<std::string_view> sm5, sm6;
-        for (auto& a : out.shaders->archives) {
-            p.shader_maps += a.maps.size();
-            p.outputs += a.shaders.size();
-            p.groups += a.groups.size();
-            if (!a.path.contains("PCD3D_SM6") && !a.path.contains("PCD3D_SM5"))
-                continue;
-            auto& hashes = a.path.contains("PCD3D_SM6") ? sm6 : sm5;
-            for (auto& m : a.maps)
-                hashes.insert(m.hash);
-        }
-        for (auto& pipeline : out.shaders->pipelines)
-            p.psos += pipeline.states.size();
-        for (auto& [path, m] : out.materials)
-            if (m)
-                for (auto& resource : m->resources)
-                    if (resource) {
-                        auto& r = *resource;
-                        if ((r.platform == "SP_PCD3D_SM6" && sm6.contains(r.hash)) ||
-                            (r.platform == "SP_PCD3D_SM5" && sm5.contains(r.hash)))
-                            ++p.matched_resources;
-                        else
-                            warn("Missing shader archive membership " + r.hash + " · " + path);
-                    }
+        shaders();
     };
     execute();
     if (stop.stop_requested()) {
@@ -379,6 +458,10 @@ static Run execute_request(asset::Session* session, const Request& request, std:
         p.status = out.error                                            ? Status::failed
                    : (p.warnings || p.meshes.failed || p.failed_assets) ? Status::partial
                                                                         : Status::complete;
+#ifdef UNWEAVE_WITH_SHADER
+    if (p.status == Status::complete && p.analysis.limited())
+        p.status = Status::partial;
+#endif
     update();
     return out;
 }

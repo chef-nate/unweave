@@ -1,12 +1,29 @@
+#include <charconv>
+#include <format>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <unweave/shader.hpp>
 
 int main(int argc, char** argv) {
     using namespace unweave::shader;
-    if (argc != 2) {
-        std::cerr << "Usage: unweave-shader FILE\n";
+    std::vector<Component> selected;
+    auto usage = [] {
+        std::cerr << "Usage: unweave-shader FILE [--output ELEMENT ROW COLUMN]...\n";
         return 1;
+    };
+    if (argc < 2)
+        return usage();
+    for (int i = 2; i < argc;) {
+        if (argc - i < 4 || std::string_view(argv[i++]) != "--output")
+            return usage();
+        auto& c = selected.emplace_back();
+        for (auto* part : {&c.element, &c.row, &c.column}) {
+            std::string_view arg = argv[i++];
+            auto [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), *part);
+            if (error != std::errc{} || end != arg.data() + arg.size())
+                return usage();
+        }
     }
     std::ifstream input(argv[1], std::ios::binary | std::ios::ate);
     auto size = input.tellg();
@@ -19,7 +36,7 @@ int main(int argc, char** argv) {
         std::cerr << "Cannot read shader\n";
         return 1;
     }
-    auto result = analyse(bytes);
+    auto result = analyse(bytes, {.outputs = selected});
     if (!result) {
         std::cerr << result.error().message << '\n';
         return 1;
@@ -29,6 +46,32 @@ int main(int argc, char** argv) {
               << p.model.minor << " DXIL " << p.dxil.major << '.' << p.dxil.minor << ' ' << p.entry
               << " inputs " << p.inputs.size() << " outputs " << p.outputs.size() << " resources "
               << p.resources.size() << " samples " << p.samples.size() << '\n';
+    auto& g = p.graph;
+    for (auto& input : p.inputs)
+        std::cout << std::format("Input {} {} rows {} columns {}\n", input.id, input.name,
+                                 input.rows, input.columns);
+    for (auto& d : g.discards)
+        std::cout << std::format("Discard #{} predicate %{} guard %{} effective %{}\n", d.site,
+                                 uint32_t(d.predicate), uint32_t(d.guard), uint32_t(d.effective));
+    for (auto& o : g.outputs) {
+        auto c = o.component;
+        std::set<uint32_t> inputs, issues;
+        for (auto id : {o.value, o.written, o.visible}) {
+            auto slice = g.slice(id);
+            issues.insert(slice.issues.begin(), slice.issues.end());
+            for (auto child : slice.nodes)
+                if (g[child].kind == Kind::input)
+                    inputs.insert(g[child].index);
+        }
+        std::cout << std::format("Output {}[{}].{} value %{} written %{} visible %{} {} inputs",
+                                 c.element, c.row, c.column, uint32_t(o.value), uint32_t(o.written),
+                                 uint32_t(o.visible), issues.empty() ? "complete" : "partial");
+        for (auto id : inputs)
+            std::cout << " " << id;
+        for (auto id : issues)
+            std::cout << " gap #" << p.issues[id].site;
+        std::cout << "\n";
+    }
     for (auto& issue : p.issues)
         std::cerr << "Instruction " << issue.site << " " << issue.message << '\n';
     for (auto& message : result->diagnostics)

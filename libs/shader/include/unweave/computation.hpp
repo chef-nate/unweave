@@ -50,6 +50,7 @@ struct ValueType {
     std::string name;
     Scalar scalar{};
     uint32_t bits{}, lanes{}; // Numeric element width and fixed lane count.
+    bool operator==(const ValueType&) const = default;
 };
 
 struct Node {
@@ -67,6 +68,7 @@ struct Node {
     uint32_t index{};
     uint32_t lane = UINT32_MAX; // Scalarised vector operation.
     uint64_t bits{};            // Exact scalar constant representation.
+    bool operator==(const Node&) const = default;
 };
 struct Instruction {
     std::string opcode, predicate;
@@ -77,12 +79,14 @@ struct Block {
     Site first;
     NodeId guard;
     enum class Cycle { none, natural, irreducible } cycle{};
+    bool operator==(const Block&) const = default;
 };
 struct Edge {
     enum class Test { jump, when_true, when_false, case_value, otherwise };
     uint32_t from, to, successor;
     Test test;
     NodeId guard;
+    bool operator==(const Edge&) const = default;
 };
 struct Use {
     NodeId user;
@@ -97,14 +101,17 @@ struct Write {
     Site site;
     uint32_t block, element, column;
     NodeId row, value, guard;
+    bool operator==(const Write&) const = default;
 };
 struct Discard {
     Site site;
     NodeId predicate, guard, effective;
+    bool operator==(const Discard&) const = default;
 };
 struct Output {
     Component component;
     NodeId value, written, visible;
+    bool operator==(const Output&) const = default;
 };
 struct Read {
     enum class Address {
@@ -123,6 +130,7 @@ struct Read {
     uint32_t width{}, stride{}, lane_stride{}, alignment{}; // Bytes, zero if unknown.
     uint32_t mask{}; // Enabled result lanes, excluding status.
     std::optional<uint64_t> byte_offset(const struct Graph&, uint32_t lane) const;
+    bool operator==(const Read&) const = default;
 };
 struct Graph {
     std::vector<Node> nodes;
@@ -143,5 +151,6 @@ struct Graph {
     // Follow explicit children and, by default, instruction execution guards.
     Slice slice(NodeId root, bool execution = true) const;
     std::vector<std::vector<Use>> uses() const; // Reverse index of ordered children.
+    bool operator==(const Graph&) const = default;
 };
 } // namespace unweave::shader

@@ -157,8 +157,11 @@ void decode(const dxbc::Program& header, Program& p, std::vector<std::string>& d
         throw std::runtime_error(messages.error);
     std::string reason;
     llvm::raw_string_ostream log(reason);
-    if (llvm::verifyModule(**module, &log))
+    if (llvm::verifyModule(**module, &log)) {
+        if (stats)
+            stats->verification_failed = true;
         throw std::runtime_error("DXIL verification: " + reason);
+    }
     if (stats)
         stats->verified = true;
     if (audit)

@@ -1,0 +1,74 @@
+#pragma once
+#include <map>
+#include <unweave/shader.hpp>
+#include <unweave/shader_resources.hpp>
+
+namespace unweave {
+struct ShaderProgress {
+    size_t memberships{}, selected{}, processed{}, groups{}, unique{}, finished{}, decoded{},
+        unsupported{}, malformed{}, failed_entries{}, complete{}, partial{}, discards{}, issues{},
+        affected{}, parsed{}, verified{}, legacy{}, reflected{}, missing{}, invalid_stat{},
+        graph_bytes{}, retained_bytes{}, reused{}, unchecked_stat{}, verification_failures{};
+    bool limited() const {
+        return unsupported || malformed || partial || failed_entries || invalid_stat || issues;
+    }
+    double selection{}, reading{}, imports{}, tracing{}, reflection{}, elapsed{};
+};
+struct ShaderResults {
+    // The hierarchy remains in Run::materials. Indices address the unmodified
+    // resource and archive tables. Membership order is the frozen resource index.
+    struct Slot {
+        std::optional<size_t> mesh, pipeline;
+        size_t slot;
+        bool operator==(const Slot&) const = default;
+    };
+    struct Member {
+        size_t entry;
+        std::vector<Slot> slots;
+        bool operator==(const Member&) const = default;
+    };
+    struct Map {
+        std::string owner;
+        size_t resource, archive, map;
+        std::vector<Member> members;
+        bool operator==(const Map&) const = default;
+    };
+    struct State {
+        size_t cache, state, stage;
+        bool operator==(const State&) const = default;
+    };
+    struct Entry {
+        size_t archive, index;
+        bool processed{};
+        std::vector<State> states;
+        std::string container;
+        std::optional<size_t> program;
+        std::string error;
+        std::vector<std::string> diagnostics;
+        std::unique_ptr<asset::ShaderWrapper> wrapper;
+        enum class Stat { absent, unchecked, available, failed } stat{};
+        std::shared_ptr<const shader::Analysis> analysis;
+    };
+    struct Program {
+        size_t first;
+        std::shared_ptr<const shader::Program> computation;
+        uint32_t stage, model;
+        std::string error;
+        bool unsupported{}, finished{};
+        size_t complete{}, partial{}, discards{}, bytes{};
+        struct Gap {
+            size_t sites{}, outputs{};
+        };
+        std::map<std::string, Gap> gaps;
+    };
+    struct Count {
+        size_t occurrences{}, programs{}, outputs{}, example{};
+    };
+    std::vector<Map> maps;
+    std::vector<Entry> entries;
+    std::vector<Program> programs;
+    std::map<std::string, Count> causes;
+    std::map<std::string, size_t> profiles, entry_profiles, layouts, storage;
+};
+std::string profile(uint32_t stage, uint32_t model);
+} // namespace unweave
