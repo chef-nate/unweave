@@ -1,0 +1,405 @@
+#include "shader_fixture.hpp"
+#include <algorithm>
+#include <unweave/shader.hpp>
+
+using namespace fixture;
+using namespace unweave::shader;
+namespace {
+Bytes shader(std::string body, std::string resources = {}) {
+    std::string source = resources + R"(
+declare float @dx.op.loadInput.f32(i32,i32,i32,i8,i32)
+declare void @dx.op.storeOutput.f32(i32,i32,i32,i8,float)
+declare void @dx.op.discard(i32,i1)
+declare float @missing(float) nounwind willreturn memory(none)
+declare void @effect()
+define void @Main() {
+entry:
+ %u = call float @dx.op.loadInput.f32(i32 4,i32 8,i32 2,i8 1,i32 undef)
+ %test = fcmp ult float %u, 0.0
+)" + body + R"(
+}
+!dx.version = !{!0}
+!dx.shaderModel = !{!1}
+!dx.entryPoints = !{!2}
+!0 = !{i32 1,i32 6}
+!1 = !{!"ps",i32 6,i32 6}
+!2 = !{ptr @Main,!"Main",!3,)" +
+                         (resources.empty() ? "null" : "!10") + R"(,null}
+!3 = !{!4,!5,null}
+!4 = !{!6}
+!5 = !{!7}
+!6 = !{i32 8,!"TEXCOORD",i8 9,i8 0,!8,i8 2,i32 3,i8 2,i32 0,i8 0,null}
+!7 = !{i32 0,!"SV_Target",i8 9,i8 16,!9,i8 0,i32 2,i8 4,i32 0,i8 0,null}
+!8 = !{i32 0,i32 1,i32 2}
+!9 = !{i32 0,i32 1}
+)";
+    return container({{"DXIL", program(assemble(source))}});
+}
+
+auto trace(const Bytes& bytes, std::span<const Component> selected = {}) {
+    auto a = analyse(bytes, {.outputs = selected});
+    if (!a)
+        throw std::runtime_error(a.error().message);
+    return a->program;
+}
+const Output& out(const Graph& g, unsigned column, unsigned row = 0) {
+    auto* o = g.output({0, row, column});
+    check(o, "Missing selected output");
+    return *o;
+}
+bool reaches(const Graph& g, NodeId root, NodeId child) {
+    return std::ranges::contains(g.slice(root).nodes, child);
+}
+void branches() {
+    auto p = trace(shader(R"(
+ br i1 %test, label %join, label %other
+other:
+ %pos = fcmp ogt float %u, 1.0
+ br i1 %pos, label %write, label %skip
+write:
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float 2.0)
+ call void @dx.op.discard(i32 82,i1 %test)
+ br label %merge
+skip:
+ br label %merge
+merge:
+ br label %join
+join:
+ %choice = phi float [ %u, %entry ], [ -0.0, %merge ]
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %choice)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto& r = out(g, 0);
+    auto args = g.operands(r.value);
+    check(g[r.value].kind == Kind::phi && args.size() == 4 && g[args[3]].bits == 0x80000000 &&
+              g[args[1]].kind == Kind::input && g[args[1]].index == 8 &&
+              g[g.operands(args[1])[1]].bits == 2 && g[g.operands(args[1])[2]].bits == 1 &&
+              g[g.operands(args[1])[3]].kind == Kind::unused,
+          "Phi values and signature coordinates");
+    auto cond = g.operands(args[0])[1];
+    check(g.instructions.at(g[cond].index).predicate == "ult" &&
+              g.edges.at(g[args[0]].index).test == Edge::Test::when_true &&
+              g.edges.at(g[args[2]].index).test == Edge::Test::jump && reaches(g, args[2], cond) &&
+              g[r.written].bits == 1 && g[g.blocks.back().guard].bits == 1,
+          "Incoming edge guards");
+    auto& d = g.discards.at(0);
+    auto nested = g.operands(g.operands(d.guard).front())[1];
+    check(reaches(g, d.guard, cond) && reaches(g, d.guard, nested) &&
+              !reaches(g, r.value, nested) && reaches(g, out(g, 1).written, nested) &&
+              reaches(g, r.visible, d.effective) && g[out(g, 2).value].kind == Kind::unwritten &&
+              !g[out(g, 2).written].bits,
+          "Nested diamond or discard coverage");
+}
+
+void switches() {
+    auto p = trace(shader(R"(
+ %row = fptoui float %u to i32
+ %bad = call float @missing(float %u)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %bad)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %u)
+ switch i32 %row, label %other [i32 2, label %pair i32 5, label %pair]
+pair:
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float 1.0)
+ ret void
+other:
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 %row,i8 1,float %u)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto cases = g.operands(g.blocks[1].guard);
+    auto def = g.operands(g.edges.at(0).guard);
+    check(cases.size() == 2 && g[g.operands(cases[0])[2]].bits == 2 &&
+              g[g.operands(cases[1])[2]].bits == 5 && def.size() == 4 && g[def[2]].bits == 2 &&
+              g[def[3]].bits == 5 && g.edges[0].test == Edge::Test::otherwise,
+          "Switch parallel edges or default");
+    auto& red = out(g, 0);
+    check(g.writes.size() == 4 && !g.slice(g.writes[0].value).complete() &&
+              g[red.value].kind == Kind::phi && g.slice(red.value).complete() &&
+              g[red.written].bits == 1,
+          "Overwritten unsupported write reached final value");
+    for (unsigned i : {0, 1}) {
+        auto& green = out(g, 1, i);
+        auto paths = g.operands(green.written);
+        check(paths.size() == 4 && g[paths[3]].kind == Kind::any &&
+                  reaches(g, green.value, def[1]) &&
+                  g[g.operands(g.operands(paths[3])[0])[1]].bits == i,
+              "Conditional dynamic row");
+    }
+}
+
+void selection() {
+    auto bytes = shader(R"(
+ %bad = call float @missing(float %u)
+ %a = insertelement <2 x float> poison, float %bad, i32 0
+ %b = insertelement <2 x float> %a, float %u, i32 1
+ %c = shufflevector <2 x float> %b, <2 x float> poison, <2 x i32> <i32 1, i32 0>
+ %v = fadd <2 x float> %c, <float 2.0, float 3.0>
+ %r = extractelement <2 x float> %v, i32 0
+ %g = select i1 %test, float %r, float %bad
+ %i = fptosi float %r to i32
+ %j = add nuw nsw i32 %i, 1
+ %k = ashr exact i32 %j, 2
+ %f = bitcast i32 %k to float
+ %agg = insertvalue {float,float} undef, float %f, 1
+ %b2 = extractvalue {float,float} %agg, 1
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %r)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %g)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 2,float %b2)
+ ret void
+)");
+    auto p = trace(bytes);
+    auto& g = p->graph;
+    auto r = out(g, 0).value, green = out(g, 1).value, blue = out(g, 2).value;
+    auto k = g.operands(blue).front(), j = g.operands(k).front();
+    check(g.slice(r).complete() && !g.slice(green).complete() && g.slice(blue).complete() &&
+              g[green].kind == Kind::select && g.operands(green)[1] == r &&
+              g[g.operands(r)[1]].bits == 0x40000000 && g[k].exact && g[j].nuw && g[j].nsw &&
+              g.instructions.at(g[k].index).opcode == "ashr",
+          "Lane-specific slicing or numeric flags");
+    Component selected[] = {{0, 0, 2}};
+    auto subset = trace(bytes, selected);
+    check(subset->graph.outputs.size() == 1 && subset->graph.writes.size() == 1 &&
+              subset->issues.empty() && !subset->graph.output({0, 0, 0}),
+          "Retained unrequested slices");
+    selected[0].column = 4;
+    auto missing = analyse(bytes, {.outputs = selected});
+    check(!missing && missing.error().kind == Failure::mismatch, "Invalid output selection");
+}
+void cycles() {
+    auto p = trace(shader(R"(
+ br label %loop
+loop:
+ %acc = phi float [ %u, %entry ], [ %next, %loop ]
+ %next = fadd float %acc, 1.0
+ %exit = fcmp oge float %next, 8.0
+ br i1 %exit, label %end, label %loop
+end:
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %next)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %u)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto next = out(g, 0).value;
+    auto acc = g.operands(next).front();
+    auto incoming = g.operands(acc);
+    check(g.blocks.at(1).cycle == Block::Cycle::natural && g[acc].kind == Kind::phi &&
+              incoming.size() == 4 && incoming[3] == next &&
+              g.edges.at(g[incoming[2]].index).test == Edge::Test::when_false &&
+              !g.slice(next).complete() && g.slice(out(g, 1).value).complete() &&
+              !g.slice(out(g, 1).written).complete() && reaches(g, out(g, 1).visible, next),
+          "Loop recurrence and normal exit");
+    auto irreducible = trace(shader(R"(
+ br i1 %test, label %a, label %b
+a:
+ br label %b
+b:
+ br i1 %test, label %a, label %end
+end:
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %u)
+ ret void
+)"));
+    auto& h = irreducible->graph;
+    check(h.blocks.at(1).cycle == Block::Cycle::irreducible &&
+              !h.slice(out(h, 0).visible).complete(),
+          "Unresolved irreducible cycle");
+}
+
+void effects() {
+    auto p = trace(shader(R"(
+ %slot = alloca float
+ store float %u, ptr %slot
+ %v = load float, ptr %slot
+ %other = alloca float
+ %ptr = select i1 %test, ptr %slot, ptr %other
+ %unknown = load float, ptr %ptr
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %v)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %unknown)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 2,float %u)
+ ret void
+)"));
+    auto& g = p->graph;
+    check(g.slice(out(g, 0).value).complete() && reaches(g, out(g, 0).value, out(g, 2).value),
+          "Proven same-block scalar store");
+    check(!g.slice(out(g, 1).value).complete() && g.slice(out(g, 2).value).complete() &&
+              reaches(g, out(g, 1).value, out(g, 2).value),
+          "May-alias load contaminated sibling");
+    auto effect = trace(shader(R"(
+ call void @effect()
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %u)
+ ret void
+)"));
+    auto& h = effect->graph;
+    check(h.slice(out(h, 0).value).complete() && !h.slice(out(h, 0).visible).complete() &&
+              !h.slice(h.discarded).complete(),
+          "Unknown call with unused result lost");
+}
+void vectors() {
+    auto p = trace(shader(R"(
+ %i = zext i1 %test to i32
+ %packed = bitcast i32 %i to <2 x half>
+ %lane = extractelement <2 x half> %packed, i32 1
+ %f = fpext half %lane to float
+ %a = insertelement <2 x float> <float 1.0, float 2.0>, float %f, i32 %i
+ %selected = extractelement <2 x float> %a, i32 %i
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %selected)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto root = out(g, 0).value;
+    auto vector = g.operands(root)[0];
+    check(g.slice(root).complete() && g[vector].kind == Kind::vector && g[vector].count == 2 &&
+              g[g.operands(vector)[1]].index == 1 && reaches(g, vector, g.operands(root)[1]),
+          "Packed bitcast or dynamic lane");
+}
+void depth() {
+    std::string body = "%v0 = fmul float %u, %u\n";
+    for (unsigned i = 1; i <= 300; ++i)
+        body += "%v" + std::to_string(i) + " = fsub float %v" + std::to_string(i - 1) + ", %v0\n";
+    auto p = trace(shader(body + R"(
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %v300)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %v0)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto first = out(g, 1).value, last = out(g, 0).value;
+    auto uses = g.uses();
+    check(g.slice(last).nodes.size() > 300 && g.slice(first).nodes.size() < 10 &&
+              g.operands(last)[1] == first && uses.at(uint32_t(first)).size() == 301 &&
+              uses.at(uint32_t(g.operands(first)[0])).at(1).operand == 1,
+          "Lost sharing, operand order or shallow slice after a deep query");
+}
+
+constexpr auto resources = R"(
+%dx.types.Handle = type { ptr }
+%dx.types.ResRet.f32 = type { float,float,float,float,i32 }
+%dx.types.CBufRet.f32 = type { float,float,float,float }
+declare %dx.types.Handle @dx.op.createHandle(i32,i8,i32,i32,i1)
+declare %dx.types.ResRet.f32 @dx.op.sample.f32(i32,%dx.types.Handle,%dx.types.Handle,float,float,float,float,i32,i32,i32,float)
+declare %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32,%dx.types.Handle,i32)
+declare float @dx.op.cbufferLoad.f32(i32,%dx.types.Handle,i32,i32)
+declare %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32,%dx.types.Handle,i32,i32,i8,i32)
+!dx.resources = !{!10}
+!10 = !{!11,null,!12,!13}
+!11 = !{!14,!18,!19}
+!12 = !{!15}
+!13 = !{!16}
+!14 = !{i32 0,ptr undef,!"t",i32 0,i32 4,i32 2,i32 2,i32 0,!17}
+!15 = !{i32 0,ptr undef,!"cb",i32 0,i32 3,i32 1,i32 256,null}
+!16 = !{i32 0,ptr undef,!"s",i32 0,i32 3,i32 2,i32 0,null}
+!17 = !{i32 0,i32 9}
+!18 = !{i32 1,ptr undef,!"raw",i32 0,i32 6,i32 1,i32 11,i32 0,null}
+!19 = !{i32 2,ptr undef,!"structured",i32 0,i32 7,i32 1,i32 12,i32 0,!20}
+!20 = !{i32 1,i32 32}
+)";
+void accesses() {
+    auto p = trace(shader(R"(
+ %a = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 0,i32 4,i1 false)
+ %b = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 0,i32 5,i1 false)
+ %s = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 3,i32 0,i32 3,i1 false)
+ %t = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 3,i32 0,i32 4,i1 false)
+ %c = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 2,i32 0,i32 3,i1 false)
+ %x = call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 60,%dx.types.Handle %a,%dx.types.Handle %s,float %u,float %u,float undef,float undef,i32 undef,i32 undef,i32 undef,float undef)
+ %y = call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 60,%dx.types.Handle %a,%dx.types.Handle %s,float %u,float %u,float undef,float undef,i32 undef,i32 undef,i32 undef,float undef)
+ %alpha = extractvalue %dx.types.ResRet.f32 %x, 3
+ %index = fptoui float %alpha to i32
+ %cb = call %dx.types.CBufRet.f32 @dx.op.cbufferLoadLegacy.f32(i32 59,%dx.types.Handle %c,i32 %index)
+ %v = extractvalue %dx.types.CBufRet.f32 %cb, 1
+ %tex = select i1 %test, %dx.types.Handle %a, %dx.types.Handle %b
+ br i1 %test, label %join, label %alt
+alt:
+ br label %join
+join:
+ %sampler = phi %dx.types.Handle [ %s,%entry ], [ %t,%alt ]
+ %z = call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 60,%dx.types.Handle %tex,%dx.types.Handle %sampler,float %u,float %v,float undef,float undef,i32 undef,i32 undef,i32 undef,float undef)
+ %r = extractvalue %dx.types.ResRet.f32 %z, 2
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %r)
+ ret void
+)",
+                          resources));
+    auto& g = p->graph;
+    auto x = p->samples.at(0).node, y = p->samples.at(1).node, z = p->samples.at(2).node;
+    auto& cb = g.reads.at(0);
+    check(p->issues.empty() && x != y && std::ranges::equal(g.operands(x), g.operands(y)) &&
+              reaches(g, z, x) && !reaches(g, z, y) && reaches(g, out(g, 0).value, cb.node) &&
+              !cb.byte_offset(g, 1) && cb.stride == 16 && cb.lane_stride == 4 &&
+              reaches(g, cb.index, x),
+          "Distinct occurrences, dynamic row or transitive sample lost");
+    auto tex = g.operands(z)[0], sampler = g.operands(z)[1];
+    check(g[tex].kind == Kind::select && g[sampler].kind == Kind::phi && !p->samples[2].texture &&
+              !p->samples[2].sampler &&
+              g.operands(tex)[0] == g.operands(g.operands(sampler)[0])[1] &&
+              g.operands(tex)[2] == p->handles[1].node &&
+              g.operands(sampler)[3] == p->handles[3].node,
+          "Handle choices lost correlated paths");
+    auto unsupported = trace(shader(R"(
+ %a = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 0,i32 4,i1 false)
+ %s = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 3,i32 0,i32 3,i1 false)
+ %x = call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 99,%dx.types.Handle %a,%dx.types.Handle %s,float %u,float %u,float undef,float undef,i32 undef,i32 undef,i32 undef,float undef)
+ %r = extractvalue %dx.types.ResRet.f32 %x, 0
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %r)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %u)
+ ret void
+)",
+                                    resources));
+    auto& partial = unsupported->graph;
+    check(unsupported->samples.at(0).opcode == 99 &&
+              !partial.slice(out(partial, 0).value).complete() &&
+              partial.slice(out(partial, 1).value).complete() &&
+              reaches(partial, out(partial, 0).value, unsupported->samples[0].node),
+          "Unsupported sample signature was lost or blocked independent outputs");
+    auto buffers = trace(shader(R"(
+ %c = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 2,i32 0,i32 3,i1 false)
+ %r = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 1,i32 6,i1 false)
+ %s = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 2,i32 7,i1 false)
+ %a = call float @dx.op.cbufferLoad.f32(i32 58,%dx.types.Handle %c,i32 36,i32 4)
+ %b = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139,%dx.types.Handle %r,i32 48,i32 undef,i8 3,i32 4)
+ %d = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139,%dx.types.Handle %s,i32 3,i32 12,i8 15,i32 4)
+ %enabled = extractvalue %dx.types.ResRet.f32 %b, 1
+ %masked = extractvalue %dx.types.ResRet.f32 %b, 2
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %enabled)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %masked)
+ ret void
+)",
+                                resources));
+    auto& h = buffers->graph;
+    check(h.reads.at(0).byte_offset(h, 0) == 36 && h.reads[0].alignment == 4 &&
+              h.reads.at(1).byte_offset(h, 1) == 52 && !h.reads[1].byte_offset(h, 2) &&
+              h.reads.at(2).byte_offset(h, 2) == 116,
+          "Byte, mask or stride addressing");
+    check(h.slice(out(h, 0).value).complete() && !h.slice(out(h, 1).value).complete(),
+          "Masked lane contaminated the whole buffer access");
+}
+
+void packing() {
+    auto p = trace(shader(R"(
+ %cb = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 2,i32 0,i32 3,i1 false)
+ %wide = call %dx.types.CBufRet.f64 @dx.op.cbufferLoadLegacy.f64(i32 59,%dx.types.Handle %cb,i32 2)
+ %narrow = call %dx.types.CBufRet.f16.8 @dx.op.cbufferLoadLegacy.f16(i32 59,%dx.types.Handle %cb,i32 1)
+ ret void
+)",
+                          std::string(resources) + R"(
+%dx.types.CBufRet.f16.8 = type {half,half,half,half,half,half,half,half}
+%dx.types.CBufRet.f64 = type {double,double}
+declare %dx.types.CBufRet.f16.8 @dx.op.cbufferLoadLegacy.f16(i32,%dx.types.Handle,i32)
+declare %dx.types.CBufRet.f64 @dx.op.cbufferLoadLegacy.f64(i32,%dx.types.Handle,i32)
+)"));
+    auto& g = p->graph;
+    auto& wide = g.reads.at(0);
+    auto& narrow = g.reads.at(1);
+    check(wide.byte_offset(g, 1) == 40 && !wide.byte_offset(g, 2) &&
+              narrow.byte_offset(g, 3) == 22 && narrow.byte_offset(g, 7) == 30,
+          "CBV lane width or packing");
+}
+} // namespace
+void fixture::trace_tests() {
+    branches();
+    switches();
+    selection();
+    cycles();
+    effects();
+    depth();
+    vectors();
+    accesses();
+    packing();
+}

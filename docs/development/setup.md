@@ -66,19 +66,64 @@ container signature rows, bitcode and PSV ranges, feature flags, reflection
 and a shared immutable `Program`. Ranges are byte locations in the original
 container. All decoded records survive release of the input.
 
-Follow `Sample::texture` and `Sample::sampler` independently into
-`Program::handles`. A declared handle's `resource` indexes
-`Program::resources`. Its absolute register index and relative array offset
-are separate. A dynamic index points to a program-local instruction site.
-Heap references stay symbolic. Only consistent STAT names link to resource
-indices. Check `Analysis::diagnostics` for missing or conflicting metadata
-and `Program::issues` for unresolved uses.
-
 The initial scope is single-entry SM6 vertex and pixel shaders with the
-known DXC native or legacy layouts. The decoder inventories direct handle
-and sample operations. Propagation through select and phi, expression
-tracing and output selection belong to Phase 2B. Structural checks and
-LLVM verification cover analysis inputs. Use trusted shader sources.
+known DXC native or legacy layouts. Structural checks and LLVM verification
+cover analysis inputs. Use trusted shader sources. Check
+`Analysis::diagnostics` for missing or conflicting metadata. Only consistent
+STAT names link to executable resources.
+
+### Querying shader computations
+
+Leave `Options::outputs` empty for all declared components. To select just
+one, give its signature element ID, relative row and relative column. A
+missing component returns `Failure::mismatch`. For example, inside a function
+taking the container span `bytes` and returning `bool`, check the value and
+coverage of the first component of element 0 with
+
+```cpp
+using namespace unweave::shader;
+Component selected[] = {{0, 0, 0}};
+auto result = analyse(bytes, {.outputs = selected});
+if (!result)
+    return false;
+const auto& graph = result->program->graph;
+const auto& root = graph.outputs.front();
+return graph.slice(root.value).complete() && graph.slice(root.visible).complete();
+```
+
+A complete trace can depend on runtime data or describe a component that
+is never written. Inspect `Output::value` for the last value at normal
+exits, `written` for write coverage, and `visible` for write coverage after
+discard. Each discard has a predicate, a guard and their conjunction.
+`Graph::discarded` combines effective kills. A conditional write can leave
+an explicit `unwritten` alternative. The graph retains matching individual
+writes, all reachable samples and reads, and discard sites even with a
+narrow selection.
+
+Use `graph[id]` and `graph.operands(id)` at any retained node.
+`graph.slice(id)` visits dependencies once, including execution guards.
+Pass `false` to follow only explicit operands. Phi choices still include
+their edge guards. Slice issue indices refer to `Program::issues`. An
+unsupported dependency can leave a sibling component complete.
+`graph.uses()` builds the reverse index of explicit operands on demand,
+including their positions. Keep per-material substitutions outside the
+shared program, keyed by the program and the relevant node or use.
+
+| Node | Ordered operands and interpretation |
+| --- | --- |
+| Instruction | Original operand order. Look up opcode and comparison predicate in `graph.instructions` by node index and precision in `Program::precision` by site. A proven local load points to its stored value. |
+| DXIL math or input | The node retains the opcode separately. Input arguments are element ID, row, column and vertex axis. An omitted optional slot has kind `unused`. |
+| Select or phi | Select has condition, true value, false value. Phi has alternating guard and value pairs. An edge retains source reachability, then test and case operands when applicable. |
+| Sample | Texture handle, sampler handle, four coordinates, three offsets, then opcode-specific arguments. For SampleBias the final two are bias and clamp. Projections 0–3 share the occurrence and 4 is status. |
+| Handle | Descriptor index expression, or source handle for an annotation. Follow select and phi alternatives with their guards. Direct `Sample::texture` and `Sample::sampler` indices into `Program::handles` are independent and optional. |
+| Read | Handle and ordered address operands. `Read::byte_offset(graph, lane)` returns a known byte location for an enabled lane. Dynamic indices stay in the graph. Typed element indices and texels require view information. |
+
+A declared handle's `resource` indexes `Program::resources`. Absolute
+register index and relative array offset are separate. Heap references stay
+symbolic. A trace preserves numerical operations without evaluating them.
+Iteration, opaque call effects, UAV dependencies and uncertain memory
+accesses can leave reachable issues. Only simple same-block scalar loads
+from native-layout stack slots with proven stores are resolved.
 
 With extraction and local inputs enabled, run
 `ctest --preset clang-release -R 'shader_|dxil_controls'` to include

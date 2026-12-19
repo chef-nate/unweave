@@ -1,5 +1,5 @@
 #include "DxilConstants.h"
-#include "decode.hpp"
+#include "trace.hpp"
 #include <algorithm>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/Metadata.h>
@@ -233,7 +233,7 @@ void annotations(llvm::Module& module, Program& p) {
 }
 } // namespace
 
-void metadata(llvm::Module& module, const Pointees& pointees, Program& p, bool reflection) {
+void metadata(llvm::Module& module, const Pointees& pointees, Program& p, const Options* options) {
     auto model = tuple(named(module, "dx.shaderModel"), 3);
     require(version(named(module, "dx.version")) == p.dxil &&
                 text(model[0]) == (p.stage == Stage::vertex ? "vs" : "ps") &&
@@ -243,7 +243,7 @@ void metadata(llvm::Module& module, const Pointees& pointees, Program& p, bool r
         p.validator = version(validator);
     auto* list = named(module, "dx.resources", true);
     llvm::Function* function = nullptr;
-    if (!reflection) {
+    if (options) {
         auto entry = tuple(named(module, "dx.entryPoints"), 5);
         function = llvm::dyn_cast<llvm::Function>(value(entry[0]));
         p.entry = text(entry[1]);
@@ -270,7 +270,7 @@ void metadata(llvm::Module& module, const Pointees& pointees, Program& p, bool r
     resources(list, pointees, p);
     annotations(module, p);
     if (function)
-        operations(*function, p);
+        Trace(*function, p, options->outputs);
 }
 
 void reflect(Analysis& out, Program stat) {

@@ -2,11 +2,17 @@
 #include <cstdint>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace fixture {
 using Bytes = std::vector<uint8_t>;
+// Assemble authored cases in memory for the public byte-span API.
+inline constexpr auto native =
+    "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64";
+Bytes assemble(std::string source, std::string layout = native);
+void trace_tests();
 inline void check(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);

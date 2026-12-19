@@ -1,0 +1,56 @@
+#pragma once
+#include "decode.hpp"
+#include <llvm/IR/Instructions.h>
+
+namespace unweave::shader {
+using Sites = llvm::DenseMap<llvm::Value*, Site>;
+
+// Only the builder sees LLVM objects. A queued request owns its result ID
+// before any of its operands are visited, including a phi's back edge.
+class Trace {
+    using Path = llvm::SmallVector<unsigned, 2>;
+    using Args = llvm::SmallVector<NodeId, 6>;
+    using Key = std::pair<llvm::Value*, Path>;
+    llvm::Function& entry;
+    Program& p;
+    Graph& g;
+    std::span<const Component> selected;
+    Sites sites;
+    llvm::DenseMap<llvm::BasicBlock*, uint32_t> block_ids;
+    std::vector<llvm::BasicBlock*> blocks;
+    std::vector<llvm::SmallVector<uint32_t, 2>> incoming;
+    std::vector<uint32_t> exits;
+    Args effects, kills;
+    llvm::DenseMap<Key, NodeId> ids;
+    struct Request {
+        llvm::Value* value;
+        Path path;
+        NodeId id;
+    };
+    std::vector<Request> pending;
+    llvm::DenseMap<llvm::Type*, uint32_t> types;
+    llvm::DenseMap<uint32_t, NodeId> unused;
+    NodeId yes, no;
+    uint32_t boolean;
+
+    uint32_t type(llvm::Type*);
+    NodeId add(Node, llvm::ArrayRef<NodeId> args = {});
+    void assign(NodeId, Node, llvm::ArrayRef<NodeId>);
+    void issue(Node&, std::string);
+    NodeId value(llvm::Value*, llvm::ArrayRef<unsigned> path = {});
+    void lower(Request);
+    void call(llvm::CallBase&, Node&, Args&);
+    void operations();
+    void control();
+    void outputs();
+    void read(llvm::CallBase&, uint32_t opcode, const Handle*);
+    llvm::Type* signature_type(const SignatureElement&) const;
+    void signature(llvm::CallBase&, uint32_t opcode);
+    NodeId guard(llvm::Instruction& inst) const {
+        return g.blocks[block_ids.at(inst.getParent())].guard;
+    }
+
+  public:
+    Trace(llvm::Function& entry, Program& program, std::span<const Component> selected);
+};
+} // namespace unweave::shader

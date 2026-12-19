@@ -1,0 +1,262 @@
+#include "trace.hpp"
+#include <algorithm>
+#include <llvm/Analysis/Loads.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/Operator.h>
+
+namespace unweave::shader {
+using llvm::ArrayRef;
+using llvm::Value;
+
+Trace::Trace(llvm::Function& function, Program& program, std::span<const Component> selected)
+    : entry(function), p(program), g(p.graph), selected(selected) {
+    auto& context = entry.getContext();
+    boolean = type(llvm::Type::getInt1Ty(context));
+    yes = value(llvm::ConstantInt::getTrue(context));
+    no = value(llvm::ConstantInt::getFalse(context));
+    control();
+    operations();
+    outputs();
+    for (size_t i = 0; i < pending.size(); ++i)
+        lower(std::move(pending[i]));
+}
+
+uint32_t Trace::type(llvm::Type* ty) {
+    auto [it, fresh] = types.try_emplace(ty, g.types.size());
+    if (fresh) {
+        llvm::raw_string_ostream stream(g.types.emplace_back());
+        ty->print(stream, false, true);
+    }
+    return it->second;
+}
+
+void Trace::assign(NodeId id, Node node, ArrayRef<NodeId> args) {
+    require(g.children.size() + args.size() <= UINT32_MAX, "Too many computation operands");
+    node.first = uint32_t(g.children.size());
+    node.count = uint32_t(args.size());
+    g.children.insert(g.children.end(), args.begin(), args.end());
+    g.nodes[uint32_t(id)] = node;
+}
+
+NodeId Trace::add(Node node, ArrayRef<NodeId> args) {
+    require(g.nodes.size() < UINT32_MAX, "Too many computation nodes");
+    auto id = NodeId(g.nodes.size());
+    g.nodes.emplace_back();
+    assign(id, node, args);
+    return id;
+}
+
+void Trace::issue(Node& n, std::string reason) {
+    if (n.issue != UINT32_MAX)
+        return;
+    n.issue = uint32_t(p.issues.size());
+    p.issues.push_back({n.site, std::move(reason)});
+}
+
+namespace {
+llvm::Type* projected(llvm::Type* type, ArrayRef<unsigned> path) {
+    for (auto lane : path) {
+        if (auto* vector = llvm::dyn_cast<llvm::VectorType>(type))
+            type = vector->getElementType();
+        else if (auto* array = llvm::dyn_cast<llvm::ArrayType>(type))
+            type = array->getElementType();
+        else
+            type = llvm::cast<llvm::StructType>(type)->getElementType(lane);
+    }
+    return type;
+}
+// Restrict forwarding to an exact scalar store to a native-layout stack slot.
+// The LLVM query stops at potential clobbers and never changes the module.
+Value* local_store(llvm::LoadInst& load) {
+    auto* slot = llvm::dyn_cast<llvm::AllocaInst>(load.getPointerOperand());
+    auto* ty = load.getType();
+    if (!slot || !slot->isStaticAlloca() || slot->isArrayAllocation() || slot->getAddressSpace() ||
+        !load.isSimple() || slot->getAllocatedType() != ty ||
+        (!ty->isIntegerTy() && !ty->isFloatingPointTy()))
+        return nullptr;
+    auto start = load.getIterator();
+    bool cse = false;
+    auto* stored = llvm::FindAvailableLoadedValue(&load, load.getParent(), start, 0, nullptr, &cse);
+    if (!stored || cse || stored->getType() != ty)
+        return nullptr;
+    auto* store = llvm::dyn_cast<llvm::StoreInst>(&*start);
+    return store && store->isSimple() && store->getPointerOperand() == slot ? stored : nullptr;
+}
+
+bool lane_wise(const llvm::Instruction* inst) {
+    if (!inst || !inst->getType()->isVectorTy())
+        return false;
+    if (auto* cast = llvm::dyn_cast<llvm::CastInst>(inst)) {
+        auto* src = llvm::dyn_cast<llvm::VectorType>(cast->getSrcTy());
+        return src && src->getElementCount() ==
+                          llvm::cast<llvm::VectorType>(cast->getDestTy())->getElementCount();
+    }
+    return llvm::isa<llvm::BinaryOperator, llvm::CmpInst, llvm::UnaryOperator, llvm::FreezeInst>(
+        inst);
+}
+} // namespace
+
+NodeId Trace::value(Value* v, ArrayRef<unsigned> projection) {
+    Path path(projection);
+    // Route component demands through pure packing operations. A producer
+    // shared by multiple extracts has one ID for each distinct projection.
+    for (;;) {
+        if (auto* extract = llvm::dyn_cast<llvm::ExtractValueInst>(v)) {
+            auto indices = extract->getIndices();
+            path.insert(path.begin(), indices.begin(), indices.end());
+            v = extract->getAggregateOperand();
+        } else if (auto* extract = llvm::dyn_cast<llvm::ExtractElementInst>(v)) {
+            auto* lane = llvm::dyn_cast<llvm::ConstantInt>(extract->getIndexOperand());
+            auto* vector = llvm::dyn_cast<llvm::FixedVectorType>(extract->getVectorOperandType());
+            if (!lane || !vector || lane->getValue().uge(vector->getNumElements()))
+                break;
+            path.insert(path.begin(), unsigned(lane->getZExtValue()));
+            v = extract->getVectorOperand();
+        } else if (path.empty()) {
+            break;
+        } else if (auto* insert = llvm::dyn_cast<llvm::InsertValueInst>(v)) {
+            auto indices = insert->getIndices();
+            if (path.size() >= indices.size() &&
+                ArrayRef(path).take_front(indices.size()) == indices) {
+                path.erase(path.begin(), path.begin() + indices.size());
+                v = insert->getInsertedValueOperand();
+            } else if (path.size() < indices.size() &&
+                       indices.take_front(path.size()) == ArrayRef(path))
+                break;
+            else
+                v = insert->getAggregateOperand();
+        } else if (auto* insert = llvm::dyn_cast<llvm::InsertElementInst>(v)) {
+            auto* lane = llvm::dyn_cast<llvm::ConstantInt>(insert->getOperand(2));
+            auto* vector = llvm::dyn_cast<llvm::FixedVectorType>(insert->getType());
+            if (!lane || !vector || lane->getValue().uge(vector->getNumElements()))
+                break;
+            if (lane->getZExtValue() == path.front()) {
+                path.erase(path.begin());
+                v = insert->getOperand(1);
+            } else
+                v = insert->getOperand(0);
+        } else if (auto* shuffle = llvm::dyn_cast<llvm::ShuffleVectorInst>(v)) {
+            auto* vector = llvm::dyn_cast<llvm::FixedVectorType>(shuffle->getOperand(0)->getType());
+            if (!vector)
+                break;
+            int lane = shuffle->getMaskValue(path.front());
+            if (lane < 0) {
+                v = llvm::PoisonValue::get(projected(v->getType(), path));
+                path.clear();
+            } else {
+                v = shuffle->getOperand(unsigned(lane) / vector->getNumElements());
+                path.front() = unsigned(lane) % vector->getNumElements();
+            }
+        } else if (auto* c = llvm::dyn_cast<llvm::Constant>(v)) {
+            auto* field = c->getAggregateElement(path.front());
+            if (!field)
+                break;
+            path.erase(path.begin());
+            v = field;
+        } else
+            break;
+    }
+    auto [it, fresh] = ids.try_emplace(Key{v, path}, NodeId(g.nodes.size()));
+    if (!fresh)
+        return it->second;
+    Node n{.type = type(projected(v->getType(), path))};
+    if (auto* inst = llvm::dyn_cast<llvm::Instruction>(v)) {
+        n.site = sites.at(v);
+        n.block = block_ids.at(inst->getParent());
+    }
+    if (auto* c = llvm::dyn_cast<llvm::ConstantInt>(v); c && c->getBitWidth() <= 64)
+        n.bits = c->getZExtValue();
+    else if (auto* fp = llvm::dyn_cast<llvm::ConstantFP>(v);
+             fp && fp->getType()->getScalarSizeInBits() <= 64)
+        n.bits = fp->getValueAPF().bitcastToAPInt().getZExtValue();
+    else if (llvm::isa<llvm::PoisonValue>(v))
+        n.kind = Kind::poison;
+    else if (llvm::isa<llvm::UndefValue>(v))
+        n.kind = Kind::undefined;
+    else {
+        n.kind = Kind::unsupported; // Pending instructions must never look like constant zero.
+        pending.push_back({v, std::move(path), it->second});
+    }
+    return add(n);
+}
+
+void Trace::lower(Request job) {
+    auto [v, path, id] = std::move(job);
+    auto n = g[id];
+    Args args;
+    auto* inst = llvm::dyn_cast<llvm::Instruction>(v);
+    if (!path.empty() && inst && inst->getType()->isVectorTy())
+        n.lane = path.front();
+    if (auto* phi = llvm::dyn_cast<llvm::PHINode>(v)) {
+        n.kind = Kind::phi;
+        for (auto edge : incoming[n.block]) {
+            auto& e = g.edges[edge];
+            args.push_back(e.guard);
+            args.push_back(value(phi->getIncomingValueForBlock(blocks[e.from]), path));
+        }
+    } else if (auto* select = llvm::dyn_cast<llvm::SelectInst>(v)) {
+        n.kind = Kind::select;
+        auto* cond = select->getCondition();
+        args.push_back(
+            value(cond, cond->getType()->isVectorTy() ? ArrayRef(path) : ArrayRef<unsigned>()));
+        args.push_back(value(select->getTrueValue(), path));
+        args.push_back(value(select->getFalseValue(), path));
+    } else if (!path.empty() && !lane_wise(inst)) {
+        n.kind = Kind::projection;
+        n.index = path.pop_back_val();
+        auto base = value(v, path);
+        args.push_back(base);
+        if (g[base].kind == Kind::read && n.index < 4 &&
+            !(g.reads[g[base].index].mask & (1u << n.index)))
+            issue(n, "Read of masked buffer component");
+    } else if (auto* c = llvm::dyn_cast<llvm::CallBase>(v)) {
+        call(*c, n, args);
+    } else if (inst) {
+        n.kind = Kind::instruction;
+        Instruction op{inst->getOpcodeName(), {}};
+        if (auto* cmp = llvm::dyn_cast<llvm::CmpInst>(inst))
+            op.predicate = llvm::CmpInst::getPredicateName(cmp->getPredicate()).str();
+        if (auto* overflow = llvm::dyn_cast<llvm::OverflowingBinaryOperator>(inst)) {
+            n.nuw = overflow->hasNoUnsignedWrap();
+            n.nsw = overflow->hasNoSignedWrap();
+        }
+        if (auto* exact = llvm::dyn_cast<llvm::PossiblyExactOperator>(inst))
+            n.exact = exact->isExact();
+        auto it = std::ranges::find(g.instructions, op);
+        n.index = uint32_t(it - g.instructions.begin());
+        if (it == g.instructions.end())
+            g.instructions.push_back(std::move(op));
+        if (auto* load = llvm::dyn_cast<llvm::LoadInst>(inst); load && !p.legacy_override)
+            if (auto* stored = local_store(*load)) {
+                assign(id, n, {value(stored)});
+                return;
+            }
+        for (auto& operand : inst->operands()) {
+            if (llvm::isa<llvm::BasicBlock>(operand))
+                continue;
+            // A dynamic extract or width-changing bitcast needs every possible
+            // source lane, including constants and shuffled lanes.
+            auto* vector = llvm::dyn_cast<llvm::FixedVectorType>(operand->getType());
+            if (vector && path.empty() &&
+                llvm::isa<llvm::ExtractElementInst, llvm::InsertElementInst, llvm::BitCastInst>(
+                    inst)) {
+                Args lanes;
+                for (unsigned i = 0; i < vector->getNumElements(); ++i)
+                    lanes.push_back(value(operand, {i}));
+                args.push_back(add({.kind = Kind::vector, .type = type(vector)}, lanes));
+            } else
+                args.push_back(value(operand, path));
+        }
+        if (!llvm::isa<llvm::BinaryOperator, llvm::CmpInst, llvm::CastInst, llvm::UnaryOperator,
+                       llvm::FreezeInst, llvm::ExtractElementInst, llvm::InsertElementInst>(inst)) {
+            issue(n, llvm::isa<llvm::LoadInst, llvm::GetElementPtrInst>(inst)
+                         ? "Unresolved memory layout or reaching store"
+                         : std::string("Unsupported instruction ") + inst->getOpcodeName());
+        }
+    } else {
+        n.kind = Kind::unsupported;
+        issue(n, "Unresolved constant or external value");
+    }
+    assign(id, n, args);
+}
+} // namespace unweave::shader

@@ -89,12 +89,12 @@ constexpr auto native =
     "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64";
 
 void decode(const dxbc::Program& header, Program& p, std::vector<std::string>& diagnostics,
-            bool reflection = false) {
+            const Options* options = nullptr) {
     struct Log {
         std::vector<std::string>& diagnostics;
         bool reflection;
         std::string error;
-    } messages{diagnostics, reflection};
+    } messages{diagnostics, !options};
     llvm::LLVMContext context;
     context.setDiagnosticHandlerCallBack(
         [](const llvm::DiagnosticInfo* info, void* ctx) {
@@ -149,7 +149,7 @@ void decode(const dxbc::Program& header, Program& p, std::vector<std::string>& d
     llvm::raw_string_ostream log(reason);
     if (llvm::verifyModule(**module, &log))
         throw std::runtime_error("DXIL verification: " + reason);
-    metadata(**module, pointees, p, reflection);
+    metadata(**module, pointees, p, options);
 }
 } // namespace
 
@@ -193,7 +193,7 @@ std::expected<Analysis, Error> analyse(dxbc::Bytes bytes, Options options) try {
             result.psv = {part.offset, part.bytes.size()};
         }
     }
-    decode(code, p, result.diagnostics);
+    decode(code, p, result.diagnostics, &options);
     reconcile(result, true);
     reconcile(result, false);
     if (!stat || duplicate)
@@ -206,13 +206,15 @@ std::expected<Analysis, Error> analyse(dxbc::Bytes bytes, Options options) try {
                         header.version == code.version,
                     "STAT profile mismatch");
             Program info{p.stage, p.model, p.dxil};
-            decode(header, info, result.diagnostics, true);
+            decode(header, info, result.diagnostics);
             require(info.layout == p.layout, "STAT layout mismatch");
             reflect(result, std::move(info));
         } catch (const std::runtime_error& e) {
             result.diagnostics.push_back(std::string("Unavailable STAT reflection: ") + e.what());
         }
     return result;
+} catch (const SelectionError& e) {
+    return std::unexpected(Error{Failure::mismatch, e.what()});
 } catch (const dxbc::Unsupported& e) {
     return std::unexpected(Error{Failure::unsupported, e.what()});
 } catch (const std::runtime_error& e) {

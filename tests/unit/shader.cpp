@@ -8,23 +8,7 @@
 
 using namespace fixture;
 using namespace unweave::shader;
-namespace {
-// Authored test source only. The public API receives an in-memory binary container.
-constexpr auto native =
-    "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64";
-constexpr auto pixel = R"(
-define void @Main() {
-  ret void
-}
-!dx.version = !{!0}
-!dx.valver = !{!0}
-!dx.shaderModel = !{!1}
-!dx.entryPoints = !{!2}
-!0 = !{i32 1, i32 6}
-!1 = !{!"ps", i32 6, i32 6}
-!2 = !{ptr @Main, !"Main", null, null, null}
-)";
-Bytes assemble(std::string source = pixel, std::string layout = native) {
+Bytes fixture::assemble(std::string source, std::string layout) {
     llvm::LLVMContext context;
     llvm::SMDiagnostic error;
     auto module = llvm::parseAssemblyString("target datalayout = \"" + layout +
@@ -38,12 +22,25 @@ Bytes assemble(std::string source = pixel, std::string layout = native) {
     return Bytes(buffer.begin(), buffer.end());
 }
 
+namespace {
+constexpr auto pixel = R"(
+define void @Main() {
+  ret void
+}
+!dx.version = !{!0}
+!dx.valver = !{!0}
+!dx.shaderModel = !{!1}
+!dx.entryPoints = !{!2}
+!0 = !{i32 1, i32 6}
+!1 = !{!"ps", i32 6, i32 6}
+!2 = !{ptr @Main, !"Main", null, null, null}
+)";
 void reject(const Bytes& bytes, Failure kind = Failure::malformed) {
     auto result = analyse(bytes);
     check(!result && result.error().kind == kind, "Unexpected decode outcome");
 }
 void import() {
-    auto bitcode = assemble();
+    auto bitcode = assemble(pixel);
     auto code = program(bitcode);
     auto bytes = container({{"DXIL", code}});
     auto result = analyse(bytes);
@@ -86,7 +83,7 @@ constexpr auto descriptors = R"(
 declare %dx.types.Handle @dx.op.createHandleFromBinding(i32, %dx.types.ResBind, i32, i1)
 declare %dx.types.Handle @dx.op.createHandleFromHeap(i32, i32, i1, i1)
 declare %dx.types.Handle @dx.op.annotateHandle(i32, %dx.types.Handle, %dx.types.ResourceProperties)
-declare i32 @runtime()
+declare i32 @runtime() nounwind willreturn memory(none)
 define void @Main() "fp32-denorm-mode"="preserve" {
   %index = call i32 @runtime()
   %zero = call %dx.types.Handle @dx.op.createHandleFromBinding(i32 217, %dx.types.ResBind zeroinitializer, i32 0, i1 false)
@@ -121,7 +118,7 @@ void ranges() {
         throw std::runtime_error(result.error().message);
     auto& p = *result->program;
     auto& h = p.handles;
-    check(!result->reflection && !result->diagnostics.empty() && p.issues.empty(),
+    check(!result->reflection && !result->diagnostics.empty() && p.issues.size() == 1,
           "Stripped reflection");
     check(h.size() == 6 && h[0].resource == 0 && h[1].resource == 1 && h[1].array_offset == 2 &&
               h[2].source == 1 && h[2].properties->components == 4 &&
@@ -133,6 +130,11 @@ void ranges() {
               h[4].dynamic_index == h[3].dynamic_index && h[4].nonuniform && !h[4].resource &&
               h[5].origin == Handle::Origin::resource_heap && h[5].index == 9,
           "Symbolic heap or dynamic descriptor");
+    auto& g = p.graph;
+    check(g.operands(h[2].node).front() == h[1].node &&
+              g.operands(h[3].node).front() == g.operands(h[4].node).front() &&
+              !g.slice(h[3].node).complete() && g.slice(h[5].node).complete(),
+          "Dynamic handle dependencies");
     check(p.flags == 2 && p.other_properties.at(0) == 99 && p.precision.at(0).marked &&
               p.precision.at(0).precise && p.attributes.at(0).contains("fp32-denorm-mode"),
           "Precision metadata");
@@ -231,6 +233,7 @@ int main() try {
     ranges();
     legacy_handle();
     signatures();
+    trace_tests();
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

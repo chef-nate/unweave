@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unweave/computation.hpp>
 #include <vector>
 
 namespace unweave::shader {
@@ -17,6 +18,7 @@ struct Version {
 struct Options {
     std::optional<Stage> stage;
     std::optional<Version> model;
+    std::span<const Component> outputs{}; // Empty selects all declared components.
 };
 enum class Failure { malformed, unsupported, mismatch };
 struct Error {
@@ -75,8 +77,6 @@ struct Reflection {
     std::vector<Name> names;
     std::vector<TypeAnnotation> types;
 };
-// Zero-based instruction ordinal in entry block order, independent of SSA names.
-using Site = uint32_t;
 struct Precision {
     Site site;
     bool marked, precise;
@@ -98,15 +98,13 @@ struct Handle {
     bool nonuniform{};
     std::optional<size_t> source; // Program::handles for an annotation.
     std::optional<Properties> properties;
+    NodeId node = NodeId::none;
 };
 struct Sample {
     Site site;
     uint32_t opcode;
     std::optional<size_t> texture, sampler; // Indices in Program::handles.
-};
-struct Issue {
-    Site site;
-    std::string message;
+    NodeId node = NodeId::none;
 };
 struct Program {
     Stage stage;
@@ -125,6 +123,7 @@ struct Program {
     std::vector<Handle> handles;
     std::vector<Sample> samples;
     std::vector<Issue> issues;
+    Graph graph;
 };
 struct Analysis {
     std::shared_ptr<const Program> program;

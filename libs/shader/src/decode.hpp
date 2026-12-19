@@ -5,12 +5,14 @@
 #include <unweave/shader.hpp>
 
 namespace unweave::shader {
+struct SelectionError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 inline void require(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);
 }
 using Pointees = llvm::DenseMap<llvm::Metadata*, llvm::Type*>;
-void metadata(llvm::Module&, const Pointees&, Program&, bool reflection);
-void operations(llvm::Function&, Program&);
+void metadata(llvm::Module&, const Pointees&, Program&, const Options*);
 void reflect(Analysis&, Program);
 } // namespace unweave::shader
