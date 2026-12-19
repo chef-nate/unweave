@@ -1,5 +1,6 @@
 [project]
 site_name = "Unweave"
+site_dir = "build/docs"
 nav = [
     { "Home" = "index.md" },
     { "Architecture" = ["architecture/overview.md"] },

@@ -438,7 +438,7 @@ For a clean build that treats warnings as errors, run
 uv run --locked zensical build --clean --strict
 ```
 
-Generated pages and the search index live in `site/`. Edit Markdown in `docs/`
+Generated pages and the search index live in `build/docs/`. Edit Markdown in `docs/`
 and add new pages to the navigation in `zensical.toml`. Use relative links to
 Markdown sources and fenced code blocks with language names. Use a
 `mermaid` fence for diagrams. Search and Mermaid use Zensical's defaults.
