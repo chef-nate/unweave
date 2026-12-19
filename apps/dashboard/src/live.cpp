@@ -123,7 +123,9 @@ Explorer shader_results(const unweave::Run& run) {
                         if (!reason.empty())
                             reason += " · ";
                         reason += std::format("{} ({} sites, {} components)", message, gap.sites,
-                                              gap.outputs);
+                                              gap.components.size());
+                        for (auto c : gap.components)
+                            reason += std::format(" {}[{}].{}", c.element, c.row, c.column);
                     }
                 }
             }
@@ -319,7 +321,9 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
                                m.imports, m.tracing, m.reflection)});
         if (run) {
             for (auto& [name, n] : run->analysis.profiles)
-                s.events.push_back({time, std::format("{} · {} programs", name, n)});
+                s.events.push_back(
+                    {time, std::format("{} · {} programs, {} decoded, {} partial components", name,
+                                       n.programs, n.decoded, n.partial)});
             for (auto& [message, count] : run->analysis.causes) {
                 auto& e = run->analysis.entries[count.example];
                 auto& row = run->shaders->archives[e.archive].shaders[e.index];

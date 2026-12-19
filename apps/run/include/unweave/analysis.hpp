@@ -57,7 +57,8 @@ struct ShaderResults {
         bool unsupported{}, finished{};
         size_t complete{}, partial{}, discards{}, bytes{};
         struct Gap {
-            size_t sites{}, outputs{};
+            size_t sites{};
+            std::vector<shader::Component> components;
         };
         std::map<std::string, Gap> gaps;
     };
@@ -68,7 +69,13 @@ struct ShaderResults {
     std::vector<Entry> entries;
     std::vector<Program> programs;
     std::map<std::string, Count> causes;
-    std::map<std::string, size_t> profiles, entry_profiles, layouts, storage;
+    struct Profile {
+        size_t entries{}, programs{}, decoded{}, unsupported{}, malformed{}, complete{}, partial{},
+            affected{};
+        bool operator==(const Profile&) const = default;
+    };
+    std::map<std::string, Profile> profiles;
+    std::map<std::string, size_t> layouts, storage;
 };
 std::string profile(uint32_t stage, uint32_t model);
 } // namespace unweave

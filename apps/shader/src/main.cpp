@@ -55,20 +55,17 @@ int main(int argc, char** argv) {
                                  uint32_t(d.predicate), uint32_t(d.guard), uint32_t(d.effective));
     for (auto& o : g.outputs) {
         auto c = o.component;
-        std::set<uint32_t> inputs, issues;
-        for (auto id : {o.value, o.written, o.visible}) {
-            auto slice = g.slice(id);
-            issues.insert(slice.issues.begin(), slice.issues.end());
-            for (auto child : slice.nodes)
-                if (g[child].kind == Kind::input)
-                    inputs.insert(g[child].index);
-        }
+        auto slice = g.slice(o);
+        std::set<uint32_t> inputs;
+        for (auto child : slice.nodes)
+            if (g[child].kind == Kind::input)
+                inputs.insert(g[child].index);
         std::cout << std::format("Output {}[{}].{} value %{} written %{} visible %{} {} inputs",
                                  c.element, c.row, c.column, uint32_t(o.value), uint32_t(o.written),
-                                 uint32_t(o.visible), issues.empty() ? "complete" : "partial");
+                                 uint32_t(o.visible), slice.complete() ? "complete" : "partial");
         for (auto id : inputs)
             std::cout << " " << id;
-        for (auto id : issues)
+        for (auto id : slice.issues)
             std::cout << " gap #" << p.issues[id].site;
         std::cout << "\n";
     }

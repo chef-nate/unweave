@@ -240,7 +240,7 @@ void effects() {
     auto& g = p->graph;
     check(g.slice(out(g, 0).value).complete() && reaches(g, out(g, 0).value, out(g, 2).value),
           "Proven same-block scalar store");
-    check(!g.slice(out(g, 1).value).complete() && g.slice(out(g, 2).value).complete() &&
+    check(!g.slice(out(g, 1)).complete() && g.slice(out(g, 2)).complete() &&
               reaches(g, out(g, 1).value, out(g, 2).value),
           "May-alias load contaminated sibling");
     auto effect = trace(shader(R"(
@@ -250,7 +250,7 @@ void effects() {
 )"));
     auto& h = effect->graph;
     check(h.slice(out(h, 0).value).complete() && !h.slice(out(h, 0).visible).complete() &&
-              !h.slice(h.discarded).complete(),
+              !h.slice(h.discarded).complete() && !h.slice(out(h, 0)).complete(),
           "Unknown call with unused result lost");
 }
 void vectors() {

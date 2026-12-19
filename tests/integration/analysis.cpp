@@ -112,7 +112,8 @@ int main() try {
               p.partial == 4496 && p.affected == 233 && p.discards == 1282 &&
               p.retained_bytes == p.graph_bytes && p.reflected == p.selected &&
               p.unchecked_stat == 0 && p.reused == 2150 &&
-              one.analysis.entry_profiles.at("ps_6_6") + one.analysis.entry_profiles.at("vs_6_6") ==
+              one.analysis.profiles.at("ps_6_6").entries +
+                      one.analysis.profiles.at("vs_6_6").entries ==
                   p.selected,
           "Unexpected Ascent analysis");
     associations(one);
@@ -152,8 +153,7 @@ int main() try {
     auto& a = one.analysis;
     auto& b = eight.analysis;
     check(!eight.error && a.maps == b.maps && a.profiles == b.profiles &&
-              a.entry_profiles == b.entry_profiles && a.entries.size() == b.entries.size() &&
-              a.programs.size() == b.programs.size(),
+              a.entries.size() == b.entries.size() && a.programs.size() == b.programs.size(),
           "Selection changed with workers");
     for (size_t i = 0; i < a.entries.size(); ++i) {
         auto& x = a.entries[i];

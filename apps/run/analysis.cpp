@@ -4,7 +4,6 @@
 #include <format>
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/task_arena.h>
-#include <set>
 
 namespace unweave {
 std::string profile(uint32_t stage, uint32_t model) {
@@ -117,15 +116,15 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
     for (auto& issue : p.issues)
         ++result.gaps[issue.message].sites;
     for (auto& o : g.outputs) {
-        std::set<std::string_view> causes;
-        for (auto root : {o.value, o.written, o.visible})
-            for (auto i : g.slice(root).issues)
-                causes.insert(p.issues[i].message);
-        if (!causes.empty()) {
-            --result.complete;
-            ++result.partial;
-            for (auto message : causes)
-                ++result.gaps.at(std::string(message)).outputs;
+        auto slice = g.slice(o);
+        if (slice.complete())
+            continue;
+        --result.complete;
+        ++result.partial;
+        for (auto i : slice.issues) {
+            auto& components = result.gaps.at(p.issues[i].message).components;
+            if (components.empty() || components.back() != o.component)
+                components.push_back(o.component);
         }
     }
 }
@@ -164,7 +163,9 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     if (!entry.program)
         return;
     auto& program = out.programs[*entry.program];
-    ++out.entry_profiles[profile(program.stage, program.model)];
+    auto name = profile(program.stage, program.model);
+    auto& distribution = out.profiles[name];
+    ++distribution.entries;
     using Stat = ShaderResults::Entry::Stat;
     p.unchecked_stat += entry.stat == Stat::unchecked;
     if (program.error.empty() && entry.error.empty()) {
@@ -182,7 +183,7 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
         return;
     ++p.finished;
     program.finished = true;
-    ++out.profiles[profile(program.stage, program.model)];
+    ++distribution.programs;
     auto& stats = w.stats;
     p.imports += stats.import;
     p.tracing += stats.trace;
@@ -211,13 +212,20 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     }
     if (!program.error.empty()) {
         p.verification_failures += stats.verification_failed;
-        if (program.unsupported)
+        if (program.unsupported) {
             ++p.unsupported;
-        else
+            ++distribution.unsupported;
+        } else {
             ++p.malformed;
-        count(program.error);
+            ++distribution.malformed;
+        }
+        count(name + " · " + program.error);
         return;
     }
+    ++distribution.decoded;
+    distribution.partial += program.partial;
+    distribution.complete += program.complete;
+    distribution.affected += program.partial != 0;
     ++p.decoded;
     p.graph_bytes += program.bytes;
     p.complete += program.complete;
@@ -225,7 +233,7 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     p.discards += program.discards;
     p.affected += program.partial != 0;
     for (auto& [message, gap] : program.gaps) {
-        count(message, gap.sites, gap.outputs);
+        count(message, gap.sites, gap.components.size());
         p.issues += gap.sites;
     }
 }

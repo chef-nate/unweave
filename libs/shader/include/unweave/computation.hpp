@@ -150,6 +150,7 @@ struct Graph {
     const Output* output(Component) const;
     // Follow explicit children and, by default, instruction execution guards.
     Slice slice(NodeId root, bool execution = true) const;
+    Slice slice(const Output&) const;           // Value, write and visible coverage together.
     std::vector<std::vector<Use>> uses() const; // Reverse index of ordered children.
     bool operator==(const Graph&) const = default;
 };

@@ -92,8 +92,11 @@ int main(int argc, char** argv) {
             "{} exact container reuses, {} unchecked STAT, {} verification failures\n", a.reused,
             a.unchecked_stat, a.verification_failures);
         for (auto& [name, n] : out.profiles)
-            std::cout << std::format("Profile {} {} programs, {} entries\n", name, n,
-                                     out.entry_profiles.at(name));
+            std::cout << std::format(
+                "Profile {} {} programs, {} entries, {} decoded, {} unsupported, {} malformed, {} "
+                "complete, {} partial in {} programs\n",
+                name, n.programs, n.entries, n.decoded, n.unsupported, n.malformed, n.complete,
+                n.partial, n.affected);
         for (auto& [name, n] : out.layouts)
             std::cout << "Layout " << name << " " << n << "\n";
         for (auto& [name, n] : out.storage)

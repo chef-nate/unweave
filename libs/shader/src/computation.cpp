@@ -12,27 +12,36 @@ const Output* Graph::output(Component c) const {
     return it == outputs.end() ? nullptr : &*it;
 }
 
-Slice Graph::slice(NodeId root, bool execution) const {
+static Slice dependencies(const Graph& g, std::span<const NodeId> roots, bool execution) {
     Slice result;
-    std::vector<bool> seen(nodes.size());
+    std::vector<bool> seen(g.nodes.size());
     auto add = [&](NodeId id) {
         if (!seen.at(uint32_t(id))) {
             seen[uint32_t(id)] = true;
             result.nodes.push_back(id);
         }
     };
-    add(root);
+    for (auto root : roots)
+        add(root);
     for (size_t i = 0; i < result.nodes.size(); ++i) {
         auto id = result.nodes[i];
-        auto& node = (*this)[id];
+        auto& node = g[id];
         if (node.issue != UINT32_MAX)
             result.issues.push_back(node.issue);
-        for (auto child : operands(id))
+        for (auto child : g.operands(id))
             add(child);
         if (execution && node.block != UINT32_MAX && node.kind != Kind::edge)
-            add(blocks[node.block].guard);
+            add(g.blocks[node.block].guard);
     }
     return result;
+}
+
+Slice Graph::slice(NodeId root, bool execution) const {
+    return dependencies(*this, {&root, 1}, execution);
+}
+Slice Graph::slice(const Output& o) const {
+    NodeId roots[] = {o.value, o.written, o.visible};
+    return dependencies(*this, roots, true);
 }
 
 std::vector<std::vector<Use>> Graph::uses() const {
