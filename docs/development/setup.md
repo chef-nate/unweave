@@ -158,10 +158,16 @@ For the optional [full map cohort](../research/interop.md#full-map-cohort),
 use the same environment after the Release build. This command runs two
 passes in one session, prints per-world scene and mesh checks, allocations and timings to the terminal
 and uses Linux `/proc/self/status` for RSS. It runs separately from CTest.
-Six skeletal attachment diagnostics are expected for this snapshot.
+The 13.11 snapshot has six unresolved skeletal attachments, three empty convex elements and two render targets without ordinary mips per pass. The cohort also checks archive matches and decodes one top mip per material-linked texture format and class.
 
 ```sh
 build/clang-release/tests/asset_discovery cohort
+```
+
+For the optional detached decode comparison, run the following with the same inputs. It loads Ascent, selects eight 1024² DXT5 mip payloads in path order, closes the session and compares all decoded bytes using one and eight native callers. Timings include output allocation and thread startup. Map traversal and provider calls remain serialized.
+
+```sh
+build/clang-release/tests/texture_checks workers
 ```
 
 The host currently loads its bridge from the configured build directory.

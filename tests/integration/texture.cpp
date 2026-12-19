@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <bit>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <unweave/run.hpp>
@@ -45,14 +46,74 @@ void verify(Session& session, const std::string& path, std::string_view format, 
     top->payload.pop_back();
     check(!decode(*top) && !session.read_texture(path, info->mips.size()), path);
 }
+// Optional real-cook comparison. The provider is closed before the first decode.
+void compare_workers(std::unique_ptr<Session> session) {
+    std::vector<Texture> batch;
+    {
+        auto map = unweave::run_map(*session, "/Game/Maps/Ascent/Ascent.Ascent");
+        check(!map.error && !map.progress.failed_assets && map.progress.placements == 9983,
+              "Ascent selection failed");
+        std::vector<std::string_view> paths;
+        for (auto& [path, t] : map.textures)
+            if (t && t->format == "PF_DXT5" && t->slices == 1 && !t->mips.empty() &&
+                t->mips[0].width == 1024 && t->mips[0].height == 1024)
+                paths.push_back(path);
+        std::ranges::sort(paths);
+        check(paths.size() >= 8, "Expected eight Ascent DXT5 textures");
+        for (auto path : std::span(paths).first(8)) {
+            auto texture = session->read_texture(path, 0);
+            if (!texture)
+                throw std::runtime_error(texture.error().message);
+            batch.push_back(std::move(*texture));
+        }
+    }
+    session.reset();
+    auto surface = [&](size_t i) {
+        auto image = decode(batch[i]);
+        if (!image)
+            throw std::runtime_error(image.error().message);
+        check(image->layout == PixelLayout::rgba8 && image->width == 1024 &&
+                  image->height == 1024 && image->pixels.size() == 4194304,
+              batch[i].identity.path);
+        return std::move(image->pixels);
+    };
+    std::vector<std::vector<uint8_t>> reference;
+    for (size_t i = 0; i < batch.size(); ++i)
+        reference.push_back(surface(i));
+    for (bool parallel : {false, true, true, false}) {
+        std::array<std::vector<uint8_t>, 8> decoded;
+        auto start = std::chrono::steady_clock::now();
+        if (parallel) {
+            std::vector<std::future<std::vector<uint8_t>>> work;
+            for (size_t i = 1; i < batch.size(); ++i)
+                work.push_back(std::async(std::launch::async, surface, i));
+            decoded[0] = surface(0);
+            for (size_t i = 1; i < batch.size(); ++i)
+                decoded[i] = work[i - 1].get();
+        } else {
+            for (size_t i = 0; i < batch.size(); ++i)
+                decoded[i] = surface(i);
+        }
+        auto elapsed =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
+        check(std::ranges::equal(decoded, reference), "Decoded pixels changed with worker count");
+        std::cout << (parallel ? 8 : 1) << " workers, 32 MiB decoded in " << elapsed.count()
+                  << " ms\n";
+    }
+}
 } // namespace
 int main(int argc, char** argv) try {
-    auto r = unweave::arguments(argc, argv);
+    bool workers = argc == 2 && std::string_view(argv[1]) == "workers";
+    auto r = unweave::arguments(workers ? 1 : argc, argv);
     if (!r)
         return 77;
     auto s = Session::open(r->inputs);
     if (!s)
         throw std::runtime_error(s.error().message);
+    if (workers) {
+        compare_workers(std::move(*s));
+        return 0;
+    }
     auto& session = **s;
     const std::string registry = "/Game/Maps/Ascent/Ascent_Art_A_BuiltData.Ascent_Art_A_BuiltData:";
     verify(session, registry + "AOMaterialMask0_14", "PF_BC4", 1024, 512, 262144, false, {0}, {57});

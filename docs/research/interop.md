@@ -263,6 +263,16 @@ three floats. The first float was 0.630757 and the last 0.337164.
 `MeshComponent::custom_values(i)` returns a view only when the source
 index and total length agree with the stored stride.
 
+### Integrated extraction checks
+
+The clean Linux Clang Release run on 13.11 covered 927 worlds in 32 selections twice in one session. Both passes returned 197,937 placements, 23,885 mesh reads, 17,261 materials, 23,551 texture metadata records and 46,744 resource slots matched by platform and archive hash. Counts are per selection and include reuse across selections. The run had zero failed mesh, material or texture reads. Each pass retained 1,029 unavailable LOD occurrences, six unresolved skeletal attachments, three empty convex shapes and two render targets without stored surfaces. Nine pixel formats were sampled. Only selected shader groups and texture surfaces were decoded.
+
+Both passes together took 66.68 s including startup and validation. Mounting took 333 ms. Peak RSS was 2,350 MiB, with 1,546 and 1,550 MiB after each pass. The earlier geometry review measured 2,170 MiB peak. Mesh reading now includes collision and took 9.08 and 8.09 s against the earlier 7.81 and 7.09 s. Reader-thread mesh allocations were approximately 11.1 GiB per pass. Material reads took 8.27 and 7.46 s, texture metadata 1.13 and 1.07 s and shader inventories 2.50 and 2.45 s. Repeated shader inventories are included once per selection. Ascent took 2.01 and 1.38 s in the mounted session.
+
+The optional `texture_checks workers` run used eight distinct 1024² DXT5 top mips selected from Ascent in sorted path order. After closing the provider, the test produced a serial reference and compared every byte of the 32 MiB output in four runs. On Linux Clang Release the one-worker runs took 49.0 and 48.5 ms. The eight-worker runs took 9.3 and 8.8 ms including thread creation. This measures detached surface decoding only. The shared map path inspects metadata and keeps provider access serialized.
+
+The Ascent terminal check matched the CLI's 9,983 placements and 1,848 matched resources. A search for StoneBrickWall exported 20 filtered rows. The dashboard cancelled a repeat request, completed another and exited normally. The cancellation check used a live provider and does not establish a maximum cancellation delay.
+
 ### Mesh validation and cost
 
 Linux Clang Release on 13.11.00.6022148. Run the [cohort command](../development/setup.md#local-discovery)
