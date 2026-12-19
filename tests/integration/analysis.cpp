@@ -1,7 +1,13 @@
 #include "cook.hpp"
 #include <algorithm>
 #include <iostream>
-#include <numeric>
+#ifdef CHECK_DASHBOARD
+#include <dashboard/dashboard.hpp>
+#include <dashboard/live.hpp>
+#include <ftxui/dom/node.hpp>
+#include <ftxui/screen/screen.hpp>
+#include <sstream>
+#endif
 
 using namespace unweave;
 namespace {
@@ -110,6 +116,37 @@ int main() try {
                   p.selected,
           "Unexpected Ascent analysis");
     associations(one);
+#ifdef CHECK_DASHBOARD
+    using dashboard::Page;
+    auto report = dashboard::report(one.progress, request.world, &one);
+    auto& stage = report[Page::shaders];
+    check(stage.result == dashboard::Result::partial && stage.elapsed == p.elapsed &&
+              report.shaders.done == int(p.decoded) && report.shaders.total == int(p.unique) &&
+              stage.counts.at(5).second == "17683 / 4496" && !report[Page::materials].available(),
+          "Dashboard and runner disagree");
+    dashboard::Dashboard app({std::move(report), {}});
+    app.state.set_results(dashboard::results(one), dashboard::shader_results(one));
+    app.state.show(Page::shaders);
+    auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(40));
+    ftxui::Render(screen, app.render({120, 40}));
+    check(screen.ToString().contains("17683 / 4496"), "Hidden trace totals");
+    app.handle(ftxui::Event::Character("i"));
+    auto& x = app.state.issues;
+    check(app.state.browsing && x.shaders && size_t(x.count()) == p.selected,
+          "Dashboard shader entry count");
+    x.search = "Loop iteration unresolved";
+    x.refresh();
+    app.state.sort_table(dashboard::Field::subject);
+    std::ostringstream csv;
+    x.write_csv(csv);
+    check(x.count() >= int(p.affected) &&
+              csv.str().contains("5F8171CF971226385FB3507BF4B2F5B868F30243"),
+          "Missing affected shader identity");
+    app.state.show(Page::assets, true);
+    check(x.extraction && x.search.empty(), "Shader filter leaked into assets");
+    app.state.show(Page::shaders, true);
+    check(x.shaders && !x.search.empty(), "Lost shader filter");
+#endif
     request.workers = 8;
     auto eight = run(request);
     auto& a = one.analysis;

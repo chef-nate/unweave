@@ -143,7 +143,8 @@ Element summary(View d) {
             block(Pane::results, "Extraction results", counts(), 7);
         } else if (d.state.page == Page::shaders) {
             int h = l.roomy ? 15 : l.small ? 10 : 11;
-            block(Pane::table, "Shader analysis results", shader_results(d), h);
+            block(Pane::table, "Shader analysis results",
+                  stage.counts.empty() ? shader_results(d) : counts(), h);
         } else if (d.state.page == Page::materials) {
             block(Pane::results, "Material resolution", material_results(d), l.roomy ? 13 : 9);
         } else {

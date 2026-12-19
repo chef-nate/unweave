@@ -116,6 +116,8 @@ void Dashboard::activate() {
         state.pane = Pane::table;
     } else if (state.page == Page::overview)
         state.show(pages[state.stage + 1]);
+    else if (state.page == Page::shaders && state.issues.shaders)
+        state.show(Page::shaders, true);
     else if (!state.causes.empty()) {
         // Preview the cause change without throwing away the user's other filters.
         state.show(Page::shaders, true);

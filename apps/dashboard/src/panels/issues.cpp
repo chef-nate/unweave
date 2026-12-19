@@ -15,7 +15,15 @@ Element inspector(View d, const Issue& r) {
     auto field = [&](std::string name, std::string s, Color c = fg) {
         lines.push_back(hbox({cell(label(name, muted), width), label(s, c)}));
     };
-    if (d.state.issues.extraction) {
+    if (d.state.issues.shaders) {
+        field("Shader", r.subject);
+        field("Profile", r.origin + " · " + r.cause);
+        field("Container", r.candidates);
+        field("Archive", r.detail);
+        field("Trace", r.context);
+        field("Issue", r.reason.empty() ? "None" : r.reason);
+        field("Associations", r.affected);
+    } else if (d.state.issues.extraction) {
         field("Subject", r.subject);
         field("Origin", r.origin + " " + r.operation);
         field("Status", r.cause);
@@ -58,17 +66,17 @@ Element issues(View d) {
                                                    : clipped(x.search, l.content - 36),
                                   muted);
     auto range = std::format("{}–{} / {}  ", end ? first + 1 : 0, end, x.count());
-    Elements lines{
-        ends(hbox({label("/ Search: ‹", muted), search, label("›", muted)}) | flex |
-                 reflect(d.hit.search),
-             hbox({label(range, muted),
-                   x.extraction ? d.hit.link(label("e Export", primary), Event::Character("e"))
-                                : label("Export N/A", disabled)})),
-        ends(d.hit.link(label(std::format("{} filter rule{}", x.rules.size(),
-                                          x.rules.size() == 1 ? "" : "s"),
-                              muted),
-                        Event::Character("f")),
-             d.hit.link(label("Sort: " + order(x), muted), Event::Character("s")))};
+    Elements lines{ends(hbox({label("/ Search: ‹", muted), search, label("›", muted)}) | flex |
+                            reflect(d.hit.search),
+                        hbox({label(range, muted),
+                              (x.extraction || x.shaders)
+                                  ? d.hit.link(label("e Export", primary), Event::Character("e"))
+                                  : label("Export N/A", disabled)})),
+                   ends(d.hit.link(label(std::format("{} filter rule{}", x.rules.size(),
+                                                     x.rules.size() == 1 ? "" : "s"),
+                                         muted),
+                                   Event::Character("f")),
+                        d.hit.link(label("Sort: " + order(x), muted), Event::Character("s")))};
     if (l.roomy)
         lines.push_back(blank());
     int subject = l.content > 120 ? 16 : 14, origin = l.content > 120 ? 16 : 13,
@@ -150,7 +158,10 @@ Element issues(View d) {
                                                         : "d Show detail",
                                          muted),
                                    Event::Character(end ? "d" : "c")));
-    auto grid = d.panel(Pane::table, x.extraction ? "Extraction results" : "Shader-related issues",
+    auto grid = d.panel(Pane::table,
+                        x.extraction ? "Extraction results"
+                        : x.shaders  ? "Shader entries"
+                                     : "Shader-related issues",
                         std::move(lines), 0, primary);
     if (!x.inspecting)
         return grid;

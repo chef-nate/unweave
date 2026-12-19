@@ -94,9 +94,10 @@ Element sidebar(View d) {
                                 metric("Instances", grouped(report.instances))},
                                0, info));
     } else if (d.state.page == Page::shaders) {
+        auto label_name = d.state.issues.shaders ? "Entries" : "Issues";
         const std::array items{
             Tab{"Summary"},
-            Tab{"Issues", label(std::to_string(d.state.issues.records.size()), warning)}};
+            Tab{label_name, label(std::to_string(d.state.issues.records.size()), warning)}};
         d.hit.components.resize(items.size());
         auto sub = navigation(items, d.state.browsing, d.hit.components, full);
         int sub_height = full ? 6 : 4;
@@ -107,11 +108,12 @@ Element sidebar(View d) {
         else {
             stats.push_back(result);
             stats.push_back(
-                metric("Issues", std::to_string(d.state.issues.records.size()), warning));
+                metric(label_name, std::to_string(d.state.issues.records.size()), warning));
             if (full) {
                 stats.push_back(blank());
-                stats.push_back(
-                    d.hit.link(label("i Browse issues", primary), Event::Character("i")));
+                stats.push_back(d.hit.link(
+                    label(d.state.issues.shaders ? "i Browse entries" : "i Browse issues", primary),
+                    Event::Character("i")));
             }
             side.push_back(d.panel(Pane::stats, l.narrow ? "Stage" : "Stage summary",
                                    std::move(stats), 0, info));

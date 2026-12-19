@@ -32,7 +32,8 @@ Element footer(View d) {
             if (!d.state.maps.empty() && !d.state.browsing)
                 key("m", "Maps", Event::Character("m"));
             key("r", "Run", Event::Character("r"));
-            if (!d.state.browsing && d.state.issues.extraction && !d.state.issues.records.empty())
+            if (!d.state.browsing && (d.state.issues.extraction || d.state.issues.shaders) &&
+                !d.state.issues.records.empty())
                 key("i", "Results", Event::Character("i"));
         }
         if (!d.layout.narrow)
@@ -63,7 +64,7 @@ Element footer(View d) {
                 key("Enter", "Edit cause", Event::Return);
         } else if (d.state.pane == Pane::views && d.state.page == Page::shaders &&
                    d.state.has_table())
-            key("Enter", d.state.browsing ? "Summary" : "Issues", Event::Return);
+            key("Enter", d.state.browsing ? "Summary" : "Browse", Event::Return);
         else if (d.state.pane == Pane::views && d.state.page == Page::assets &&
                  d.state.has_submenu())
             key("Enter", "Parts", Event::Return);

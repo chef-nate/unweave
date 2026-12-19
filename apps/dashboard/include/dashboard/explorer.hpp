@@ -40,7 +40,7 @@ struct Explorer {
     Cursor cursor;
     bool inspecting = false;
 
-    bool extraction = false;
+    bool extraction = false, shaders = false;
     std::string export_status;
     void write_csv(std::ostream&) const;
     void refresh();

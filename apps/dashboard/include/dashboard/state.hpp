@@ -43,7 +43,8 @@ struct State {
     std::string selected_map;
     void match_maps();
     bool running() const { return report[Page::overview].result == Result::running; }
-    Explorer issues;
+    Explorer issues, other;
+    void set_results(Explorer assets, Explorer shaders);
     std::vector<std::pair<std::string, int>> causes;
     Page page = Page::overview;
     bool browsing = false;

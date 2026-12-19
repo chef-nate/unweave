@@ -15,6 +15,7 @@ int main(int argc, char** argv) {
         std::cerr << request.error() << '\n';
         return 2;
     }
+    request->retain = false;
     dashboard::Dashboard app({{}, {}});
     auto& state = app.state;
     state.start = true;
@@ -41,7 +42,7 @@ int main(int argc, char** argv) {
     std::stop_source stop;
     struct Display {
         dashboard::Report report;
-        dashboard::Explorer results;
+        dashboard::Explorer results, shaders;
         std::vector<std::string> maps;
     };
     std::future<Display> worker;
@@ -56,7 +57,7 @@ int main(int argc, char** argv) {
             stop = std::stop_source{};
             state.cancel = false;
             state.component = state.rule = 0;
-            state.issues = {};
+            state.set_results({}, {});
             state.show(dashboard::Page::overview);
             snapshot = {};
             refresh = std::chrono::steady_clock::now();
@@ -68,7 +69,8 @@ int main(int argc, char** argv) {
                         snapshot = p;
                 });
                 return Display{dashboard::report(result.progress, scope(), &result),
-                               dashboard::results(result), std::move(result.inventory.maps)};
+                               dashboard::results(result), dashboard::shader_results(result),
+                               std::move(result.inventory.maps)};
             });
         }
         if (!worker.valid()) {
@@ -86,7 +88,7 @@ int main(int argc, char** argv) {
                     m = m.substr(std::string_view("ShooterGame/Content/Maps/").size());
             }
             state.report = std::move(result.report);
-            state.issues = std::move(result.results);
+            state.set_results(std::move(result.results), std::move(result.shaders));
             state.filter_events();
             screen.PostEvent(Event::Custom);
         } else if (now >= refresh) {

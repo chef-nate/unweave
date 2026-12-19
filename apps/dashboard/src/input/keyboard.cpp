@@ -35,8 +35,9 @@ bool Dashboard::handle(Event e) {
         state.query = state.browsing ? x.search : state.log_search;
         edit(state.query);
     } else if (e == Event::Character("i"))
-        state.show(x.extraction ? Page::assets : Page::shaders, true);
-    else if (e == Event::Character("e") && state.browsing && x.extraction) {
+        state.show(x.extraction && state.page != Page::shaders ? Page::assets : Page::shaders,
+                   true);
+    else if (e == Event::Character("e") && state.browsing && (x.extraction || x.shaders)) {
         auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count();

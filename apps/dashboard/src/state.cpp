@@ -19,7 +19,19 @@ void State::match_maps() {
         if (contains_text(maps[i], query))
             matches.push_back(i);
 }
+void State::set_results(Explorer assets, Explorer shaders) {
+    issues = std::move(assets);
+    other = std::move(shaders);
+    if (page == Page::shaders && other.shaders)
+        std::swap(issues, other);
+    cause = rule = 0;
+    causes.clear();
+}
 void State::show(Page index, bool list) {
+    if ((index == Page::shaders && other.shaders) || (index != Page::shaders && issues.shaders)) {
+        std::swap(issues, other);
+        rule = 0;
+    }
     page = index;
     browsing = list && report[page].available() &&
                (page == Page::shaders ||
