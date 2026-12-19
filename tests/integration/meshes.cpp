@@ -59,6 +59,18 @@ bool check_meshes(const Inputs& inputs) {
         8);
     if (partial.size() != 32 || stats.requested != 142 || stats.failed)
         throw std::runtime_error("Mesh cancellation");
+    // A short batch after cancellation must publish both worker and caller results.
+    Scene pair;
+    auto& controls = pair.levels.emplace_back().meshes;
+    controls.resize(2);
+    controls[0].mesh.target = mesh->identity;
+    controls[1].mesh.target = antenna->identity;
+    auto parallel = s.read_meshes(pair, {}, [&](auto& current) { stats = current; }, 8);
+    if (stats.complete != 1 || stats.partial != 1 || stats.failed ||
+        parallel.at(path).value().lods.at(0).indices.values != mesh->lods.at(0).indices.values ||
+        parallel.at(antenna->identity.path).value().lods.at(1).issues != antenna->lods.at(1).issues)
+        throw std::runtime_error("Parallel mesh batch differs from individual reads");
+
     Scene conflict;
     auto& links = conflict.levels.emplace_back().meshes;
     links.resize(2);

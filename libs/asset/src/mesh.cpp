@@ -3,6 +3,7 @@
 #include <format>
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/task_arena.h>
+#include <oneapi/tbb/task_group.h>
 #include <unordered_map>
 
 namespace unweave::asset {
@@ -332,12 +333,23 @@ Geometry Session::read_meshes(const Scene& scene, std::stop_token stop,
     };
     // Validate only detached meshes, then publish in request order.
     auto process = [&] {
+        std::array<Geometry::mapped_type*, mesh_batch_size> batch;
+        auto check = [&](int i) {
+            if (*batch[i])
+                validate(**batch[i]);
+        };
+        oneapi::tbb::task_group pending;
         for (size_t first = 0; first < requests.size() && !stop.stop_requested();
              first += mesh_batch_size) {
-            std::array<Geometry::mapped_type*, mesh_batch_size> batch;
-            int count = 0;
+            int count = 0, scheduled = 0;
             auto end = std::min(first + mesh_batch_size, requests.size());
             for (size_t i = first; i < end && !stop.stop_requested(); ++i) {
+                // Overlap the short validation loop with the last provider read.
+                // Only the caller enters the provider or appends to the batch.
+                if (workers > 1 && count && i + 1 == end) {
+                    scheduled = count;
+                    pending.run([check, count] { oneapi::tbb::parallel_for(0, count, check); });
+                }
                 auto* id = requests[i];
                 uint64_t allocated{};
                 auto& mesh = result.try_emplace(id->path).first->second;
@@ -353,15 +365,10 @@ Geometry Session::read_meshes(const Scene& scene, std::stop_token stop,
                         Error{Stage::reading, "Resolved mesh origin changed: " + id->path});
                 batch[count++] = &mesh;
             }
-            auto check = [&](int i) {
-                if (*batch[i])
-                    validate(**batch[i]);
-            };
-            if (workers > 1)
-                oneapi::tbb::parallel_for(0, count, check);
-            else
-                for (int i = 0; i < count; ++i)
-                    check(i);
+            for (int i = scheduled; i < count; ++i)
+                check(i);
+            if (scheduled)
+                pending.wait();
             for (int i = 0; i < count; ++i)
                 account(*batch[i]);
             if (progress)
