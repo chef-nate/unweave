@@ -47,6 +47,10 @@ int main(int argc, char** argv) {
                                  "textures, {} mips ({:.3f}s), {} failed assets\n",
                                  p.materials, p.parameters, p.resources, p.material_read,
                                  p.textures, p.mips, p.texture_metadata, p.failed_assets);
+        std::cout << std::format("{} registries, {} builds, {} linked LODs, {} environment "
+                                 "objects, {} unsupported fields\n",
+                                 p.registries, p.builds, p.lit_lods, p.environment,
+                                 p.unsupported_fields);
         auto& m = p.meshes;
         std::cout << std::format(
             "{} meshes ({} complete, {} partial, {} failed), {} LODs, {} sections, {} vertices, {} "

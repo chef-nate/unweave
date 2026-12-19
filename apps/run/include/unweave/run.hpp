@@ -22,7 +22,8 @@ struct Progress {
     asset::MeshProgress meshes;
     double elapsed{}, opening{}, discovery{}, traversal{}, geometry{}, texture_read{}, decoding{},
         material_read{}, texture_metadata{};
-    size_t materials{}, resources{}, parameters{}, textures{}, mips{}, failed_assets{};
+    size_t materials{}, resources{}, parameters{}, textures{}, mips{}, failed_assets{},
+        registries{}, builds{}, lit_lods{}, environment{}, unsupported_fields{};
     size_t containers{}, packages{}, maps{}, levels{}, actors{}, components{}, placements{},
         instances{}, unassigned{}, warnings{};
 };

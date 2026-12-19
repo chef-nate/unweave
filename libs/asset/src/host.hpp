@@ -48,7 +48,9 @@ enum class SceneKind : int {
     cull,
     built,
     clusters,
-    visibility
+    visibility,
+    registry,
+    environment
 };
 struct SceneRow {
     Transform relative, world;

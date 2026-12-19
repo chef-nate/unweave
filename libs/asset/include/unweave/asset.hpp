@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 namespace unweave::asset {
@@ -159,6 +160,41 @@ struct Coverage {
     int non_components; // Other directly actor-owned exports, e.g. bookmarks.
 };
 
+using UV = std::array<float, 2>;
+using Float4 = std::array<float, 4>;
+struct ShadowChannels {
+    std::vector<uint8_t> valid;
+    std::optional<Float4> penumbra;
+};
+struct Lightmap {
+    std::optional<UV> scale, bias;
+    std::vector<ObjectLink> textures, virtual_textures; // HQ then LQ
+    ObjectLink sky_occlusion, ao, shadow;
+    std::vector<Float4> scales, adds;
+    ShadowChannels channels;
+};
+struct ShadowMap {
+    std::optional<UV> scale, bias;
+    ObjectLink texture;
+    ShadowChannels channels;
+};
+struct MeshBuild {
+    std::string light_type, shadow_type;
+    std::vector<std::string> lights, shadow_lights, irrelevant;
+    std::optional<Lightmap> lightmap;
+    std::optional<ShadowMap> shadow;
+    struct Bias {
+        UV light, shadow;
+    };
+    std::vector<Bias> instances;
+};
+struct EnvironmentField {
+    std::string name;
+    int index;
+    std::variant<std::monostate, float, bool, int, Float4, Color, ObjectLink, std::string, Vector3>
+        value;
+    std::string unsupported;
+};
 struct Level {
     Coverage coverage{};
     ObjectIdentity world, persistent_level;
@@ -167,6 +203,10 @@ struct Level {
     std::vector<Actor> actors;
     std::vector<Component> components;
     std::vector<MeshComponent> meshes;
+    ObjectLink registry;
+    std::unordered_map<std::string, MeshBuild> builds; // ComponentLOD::build_id within this level.
+    std::unordered_map<int, std::vector<EnvironmentField>>
+        environment; // Actor or component export index.
     std::vector<std::string> issues;
 };
 

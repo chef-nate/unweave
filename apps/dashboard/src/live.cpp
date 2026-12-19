@@ -44,16 +44,19 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
         a.phases.push_back({"Materials", p.material_read, ""});
         a.phases.push_back({"Textures", p.texture_metadata, ""});
         auto& m = p.meshes;
-        a.counts = {{"Levels / actors / components",
-                     std::format("{} / {} / {}", p.levels, p.actors, p.components)},
-                    {"Placements / instances", std::format("{} / {}", p.placements, p.instances)},
-                    {"Unassigned components", style::grouped(p.unassigned)},
-                    {"Meshes done / partial / total",
-                     std::format("{} / {} / {}", m.complete, m.partial, m.requested)},
-                    {"LODs / sections / triangles",
-                     std::format("{} / {} / {}", m.lods, m.sections, m.triangles)},
-                    {"Materials / resources", std::format("{} / {}", p.materials, p.resources)},
-                    {"Textures / mips", std::format("{} / {}", p.textures, p.mips)}};
+        a.counts = {
+            {"Levels / actors / components",
+             std::format("{} / {} / {}", p.levels, p.actors, p.components)},
+            {"Environment / registries", std::format("{} / {}", p.environment, p.registries)},
+            {"Builds / linked LODs", std::format("{} / {}", p.builds, p.lit_lods)},
+            {"Placements / instances", std::format("{} / {}", p.placements, p.instances)},
+            {"Unassigned components", style::grouped(p.unassigned)},
+            {"Meshes done / partial / total",
+             std::format("{} / {} / {}", m.complete, m.partial, m.requested)},
+            {"LODs / sections / triangles",
+             std::format("{} / {} / {}", m.lods, m.sections, m.triangles)},
+            {"Materials / resources", std::format("{} / {}", p.materials, p.resources)},
+            {"Textures / mips", std::format("{} / {}", p.textures, p.mips)}};
     }
     a.diagnostic_summary = std::format("{} warnings", p.warnings);
     auto time = style::seconds(p.elapsed);

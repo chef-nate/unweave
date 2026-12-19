@@ -35,7 +35,7 @@ public static unsafe partial class Bridge
     {
         World, Level, Stream, Actor, Component, Issue, Mesh, MaterialOverride, Instances,
         Custom, Sorted, Reorder, Lod, Colors, Painted, MeshIssue, Sources, Cull, Built,
-        Clusters, Visibility
+        Clusters, Visibility, Registry, Environment
     }
     [Flags]
     public enum Channels { Location = 1, Rotation = 2, Scale = 4, Relative = 8, World = 16 }
@@ -138,6 +138,8 @@ public static unsafe partial class Bridge
                 selected.GetPathName(), world.ExportType, package.ArchiveName ?? "");
             batch.Add(new SceneRow { Kind = SceneKind.Level, Index = persistent.ExportIndex },
                 persistent.GetPathName(), level.ExportType);
+            try { Lighting(batch, level.GetOrDefault<FPackageIndex>("MapBuildData")); }
+            catch (Exception e) when (e is not BatchRejected) { batch.Issue($"Build data: {e.GetBaseException().Message}"); }
             ReadStreams(world, placement->Transform, batch, counts);
             ReadActors(package, level, persistent.ExportIndex, placement->Transform, batch, counts);
             batch.Flush();
@@ -269,6 +271,8 @@ public static unsafe partial class Bridge
             {
                 if (!typeof(AActor).IsAssignableFrom(source.GetObjectType()))
                     batch.Issue($"Unsupported actor representation {source.GetPathName()}");
+                if (source.Class?.Name.Text == "PostProcessVolume" && source.Object?.Value is { } volume)
+                    EnvironmentFields(batch, volume, index);
                 root = ActorRoot(package, source, singleSpatial.GetValueOrDefault(index));
                 if (root >= 0)
                 {
@@ -310,6 +314,10 @@ public static unsafe partial class Bridge
                     catch (Exception e) when (e is not BatchRejected) { batch.Issue($"{source.GetPathName()}: {e.GetBaseException().Message}"); }
                 }
                 batch.Add(row, source.GetPathName(), component.ExportType, socket);
+                if (component.ExportType is "DirectionalLightComponent" or "PointLightComponent" or
+                    "SpotLightComponent" or "SkyLightComponent" or "RectLightComponent" or
+                    "ExponentialHeightFogComponent" or "SkyAtmosphereComponent" or "PostProcessComponent")
+                    EnvironmentFields(batch, component, i);
                 if (component is UStaticMeshComponent mesh)
                     ReadPlacement(mesh, row, batch);
             }

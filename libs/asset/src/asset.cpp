@@ -1,4 +1,4 @@
-#include "host.hpp"
+#include "reader.hpp"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -186,6 +186,7 @@ void placement(Level& level, const SceneRow& row, std::string path, std::string 
         throw std::runtime_error("Unknown placement data");
     }
 }
+
 int receive_scene(void* context, const char* bytes, int size, const SceneRow* rows,
                   int count) noexcept {
     try {
@@ -205,8 +206,13 @@ int receive_scene(void* context, const char* bytes, int size, const SceneRow* ro
             if (row.kind >= SceneKind::mesh) {
                 if (row.extra_size < 0 || row.extra_size > size)
                     return -1;
-                placement(level, row, std::move(path), std::move(type),
-                          {bytes, static_cast<size_t>(row.extra_size)});
+                if (row.kind == SceneKind::registry || row.kind == SceneKind::environment)
+                    read_lighting(
+                        level, row.kind, row.index,
+                        Reader{{reinterpret_cast<const uint8_t*>(bytes), size_t(row.extra_size)}});
+                else
+                    placement(level, row, std::move(path), std::move(type),
+                              {bytes, static_cast<size_t>(row.extra_size)});
                 bytes += row.extra_size;
                 size -= row.extra_size;
                 continue;

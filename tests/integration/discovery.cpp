@@ -744,6 +744,31 @@ int main(int argc, char** argv) try {
             return 1;
         auto result = unweave::run(request);
         auto& p = result.progress;
+        bool art = false, fog = false, sky = false;
+        for (auto& l : result.scene.levels) {
+            if (l.world.path.ends_with(".Ascent_Art_A")) {
+                size_t hits = 0;
+                for (auto& m : l.meshes)
+                    if (!m.lods.empty())
+                        hits += l.builds.contains(m.lods.front().build_id);
+                auto& map = l.builds.at("5FE5336541D5BE5096CDC4BA1D8EECF8").lightmap.value();
+                art = hits == 206 && l.builds.size() == 231 && map.scale && map.bias &&
+                      map.scales.size() == 4 && map.adds.size() == 4 &&
+                      map.textures.at(0).target.value().path.ends_with(":HQ_Lightmap0_14") &&
+                      map.ao.target.value().path.ends_with(":AOMaterialMask0_14");
+            }
+            for (auto& [id, fields] : l.environment)
+                for (auto& f : fields) {
+                    if (f.name == "FogDensity")
+                        fog |= std::get<float>(f.value) == 0.2f;
+                    if (f.name == "Cubemap")
+                        sky |= std::get<ObjectLink>(f.value).target.value().path.ends_with(
+                            ".AscentSkyMixSmall_CubeMap");
+                }
+        }
+        if (!art || !fog || !sky || p.registries != 41 || p.lit_lods != 5036 ||
+            p.unsupported_fields)
+            return 1;
         if (result.error || p.levels != 44 || p.actors != 7099 || p.components != 9621 ||
             p.traversal <= 0 || p.opening <= 0 || p.geometry <= 0 || p.placements != 9983 ||
             p.instances != 6136 || p.materials != 771 || p.resources != 1848 || p.failed_assets ||

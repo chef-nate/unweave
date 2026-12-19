@@ -139,18 +139,27 @@ Run run(const Request& request, std::stop_token stop,
         }
         p.phase = Phase::levels;
         update();
-        auto scene = (*session)->read_scene(request.world, asset::Scope::referenced, stop,
-                                            [&](const asset::Level& l) {
-                                                ++p.levels;
-                                                p.actors += l.actors.size();
-                                                p.components += l.components.size();
-                                                for (auto& m : l.meshes) {
-                                                    p.placements += m.placement_count();
-                                                    p.instances += m.instances.size();
-                                                    p.unassigned += !m.mesh.package_index;
-                                                }
-                                                update();
-                                            });
+        auto scene = (*session)->read_scene(
+            request.world, asset::Scope::referenced, stop, [&](const asset::Level& l) {
+                ++p.levels;
+                p.registries += l.registry.target.has_value();
+                p.builds += l.builds.size();
+                p.environment += l.environment.size();
+                for (auto& [_, fields] : l.environment)
+                    for (auto& f : fields)
+                        p.unsupported_fields += !f.unsupported.empty();
+                for (auto& mesh : l.meshes)
+                    for (auto& lod : mesh.lods)
+                        p.lit_lods += l.builds.contains(lod.build_id);
+                p.actors += l.actors.size();
+                p.components += l.components.size();
+                for (auto& m : l.meshes) {
+                    p.placements += m.placement_count();
+                    p.instances += m.instances.size();
+                    p.unassigned += !m.mesh.package_index;
+                }
+                update();
+            });
         if (!scene) {
             out.error = scene.error();
             return;
