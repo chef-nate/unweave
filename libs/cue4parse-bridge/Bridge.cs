@@ -42,6 +42,9 @@ public static unsafe partial class Bridge
             return package;
         }
 
+        // Provider calls are serialized and each native callback copies its result.
+        public MemoryStream MaterialBuffer { get; } = new();
+
         private bool virtualPathsLoaded;
 
         public void EnsureVirtualPaths()
@@ -84,6 +87,7 @@ public static unsafe partial class Bridge
             {
                 foreach (var archive in owned) archive.Dispose();
                 owned.Clear();
+                MaterialBuffer.Dispose();
             }
         }
     }

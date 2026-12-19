@@ -26,8 +26,9 @@ public static unsafe partial class Bridge
             var selected = SelectExport(provider.LoadPackage(path[..dot]), path[(dot + 1)..]);
             if (selected.Object?.Value is not UMaterialInterface material)
                 throw new InvalidDataException("Expected a material export");
-            using var buffer = new MemoryStream();
-            using var writer = new BinaryWriter(buffer);
+            var buffer = provider.MaterialBuffer;
+            buffer.SetLength(0);
+            using var writer = new BinaryWriter(buffer, System.Text.Encoding.UTF8, leaveOpen: true);
             Identity(writer, selected);
             WriteMaterial(writer, material);
             fixed (byte* bytes = buffer.GetBuffer())
