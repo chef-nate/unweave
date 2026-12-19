@@ -65,11 +65,13 @@ Explorer results(const unweave::Run& run) {
             texture(*t);
     if (run.texture)
         texture(*run.texture);
-    for (auto& a : run.shaders.archives)
-        x.records.push_back({a.path.substr(a.path.rfind('/') + 1), "Archive", "Read",
-                             std::format("{} maps, {} groups", a.maps.size(), a.groups.size()), 0,
-                             a.path, a.container, std::format("{} output rows", a.shaders.size()),
-                             "", "Shader data", ""});
+    if (run.shaders)
+        for (auto& a : run.shaders->archives)
+            x.records.push_back({a.path.substr(a.path.rfind('/') + 1), "Archive", "Read",
+                                 std::format("{} maps, {} groups", a.maps.size(), a.groups.size()),
+                                 0, a.path, a.container,
+                                 std::format("{} output rows", a.shaders.size()), "", "Shader data",
+                                 ""});
     for (auto& d : run.diagnostics) {
         auto phase = unweave::phase_names[int(d.phase)];
         auto cause =

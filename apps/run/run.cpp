@@ -327,11 +327,11 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             return;
         }
         out.shaders = std::move(*catalog);
-        for (auto& issue : out.shaders.issues)
+        for (auto& issue : out.shaders->issues)
             warn(issue);
-        p.archives = out.shaders.archives.size();
+        p.archives = out.shaders->archives.size();
         std::unordered_set<std::string_view> sm5, sm6;
-        for (auto& a : out.shaders.archives) {
+        for (auto& a : out.shaders->archives) {
             p.shader_maps += a.maps.size();
             p.outputs += a.shaders.size();
             p.groups += a.groups.size();
@@ -341,7 +341,7 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             for (auto& m : a.maps)
                 hashes.insert(m.hash);
         }
-        for (auto& pipeline : out.shaders.pipelines)
+        for (auto& pipeline : out.shaders->pipelines)
             p.psos += pipeline.states.size();
         for (auto& [path, m] : out.materials)
             if (m)

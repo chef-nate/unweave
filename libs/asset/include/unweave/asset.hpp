@@ -446,7 +446,9 @@ class Session {
     std::expected<PackageInfo, Error> read(std::string_view path);
 
     std::expected<Material, Error> read_material(std::string_view path);
-    std::expected<ShaderCatalog, Error> shader_catalog(std::stop_token stop = {});
+    // Immutable across map selections on this mount. Results outlive the session.
+    std::expected<std::shared_ptr<const ShaderCatalog>, Error>
+    shader_catalog(std::stop_token stop = {});
     std::expected<ShaderPayload, Error> read_group(const ShaderArchive&, size_t group);
     // Omit the serialized array ordinal for metadata alone.
     std::expected<Texture, Error> read_texture(std::string_view path,
@@ -466,5 +468,6 @@ class Session {
     Session() = default;
     void* handle_ = nullptr;
     Timings elapsed_{};
+    std::shared_ptr<const ShaderCatalog> catalog_;
 };
 } // namespace unweave::asset

@@ -34,7 +34,7 @@ struct Run {
     asset::Scene scene;
     asset::Geometry geometry;
     asset::Materials materials;
-    asset::ShaderCatalog shaders;
+    std::shared_ptr<const asset::ShaderCatalog> shaders;
     std::unordered_map<std::string, std::expected<asset::Texture, asset::Error>> textures;
     std::optional<asset::Texture> texture;
     std::optional<asset::Image> image;

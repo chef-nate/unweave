@@ -178,15 +178,23 @@ int payload(void* context, const PathView* owner, const uint8_t* data, int lengt
     }
 }
 } // namespace
-std::expected<ShaderCatalog, Error> Session::shader_catalog(std::stop_token stop) {
+std::expected<std::shared_ptr<const ShaderCatalog>, Error>
+Session::shader_catalog(std::stop_token stop) {
     CatalogRead job{{}, stop};
     std::array<char, 2048> error{};
     std::lock_guard guard(provider_mutex);
+    if (stop.stop_requested())
+        return std::unexpected(Error{Stage::reading, "Shader inventory cancelled"});
+    if (catalog_)
+        return catalog_;
     if (bridge().catalog(handle_, &job, receive, error.data(), error.size()))
         return std::unexpected(Error{Stage::reading, error.data()});
     if (stop.stop_requested())
         return std::unexpected(Error{Stage::reading, "Shader inventory cancelled"});
-    return std::move(job.out);
+    auto result = std::make_shared<const ShaderCatalog>(std::move(job.out));
+    if (result->issues.empty())
+        catalog_ = result;
+    return result;
 }
 std::expected<ShaderPayload, Error> Session::read_group(const ShaderArchive& a, size_t index) {
     if (index >= a.groups.size() || a.container.size() > INT32_MAX)

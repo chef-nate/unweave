@@ -55,9 +55,15 @@ int main(int argc, char** argv) try {
     auto s = Session::open(r->inputs);
     if (!s)
         throw std::runtime_error(s.error().message);
-    auto cat = (*s)->shader_catalog();
-    if (!cat)
-        throw std::runtime_error(cat.error().message);
+    std::stop_source stopped;
+    stopped.request_stop();
+    check(!(*s)->shader_catalog(stopped.get_token()), "Ignored cancellation");
+    auto result = (*s)->shader_catalog();
+    if (!result)
+        throw std::runtime_error(result.error().message);
+    auto cat = *result;
+    check((*s)->shader_catalog().value() == cat, "Rebuilt catalog");
+    check(!(*s)->shader_catalog(stopped.get_token()), "Ignored cancellation on cache hit");
     for (auto& e : cat->issues)
         throw std::runtime_error(e);
     auto wall = (*s)->read_material("/Game/Environment/Asset/WorldMaterials/StoneBrickWall/M0/"
