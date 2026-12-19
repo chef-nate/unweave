@@ -15,19 +15,31 @@ Element inspector(View d, const Issue& r) {
     auto field = [&](std::string name, std::string s, Color c = fg) {
         lines.push_back(hbox({cell(label(name, muted), width), label(s, c)}));
     };
-    field("Cause", r.cause, warning);
-    field("Origin", r.origin + " / " + r.operation);
-    field("Context", r.detail);
-    field("Candidates", r.candidates);
-    int space = l.content - width;
-    if (string_width(r.reason) > space) {
-        auto split = r.reason.rfind(' ', space);
-        field("Reason", r.reason.substr(0, split));
-        field("", r.reason.substr(split + 1));
-    } else
-        field("Reason", r.reason);
-    field(l.narrow ? "Missing" : "Missing input", r.missing, warning);
-    field(l.narrow ? "Uses" : "Affected uses", r.affected);
+    if (d.state.issues.extraction) {
+        field("Subject", r.subject);
+        field("Origin", r.origin + " " + r.operation);
+        field("Status", r.cause);
+        field("Container", r.candidates.empty() ? "N/A" : r.candidates);
+        field("Summary", r.reason);
+        auto width_left = std::max(1, l.content - width - 4);
+        field("Detail", r.detail.substr(0, width_left));
+        if (r.detail.size() > size_t(width_left))
+            field("", r.detail.substr(width_left));
+    } else {
+        field("Cause", r.cause, warning);
+        field("Origin", r.origin + " / " + r.operation);
+        field("Context", r.detail);
+        field("Candidates", r.candidates);
+        int space = l.content - width;
+        if (string_width(r.reason) > space) {
+            auto split = r.reason.rfind(' ', space);
+            field("Reason", r.reason.substr(0, split));
+            field("", r.reason.substr(split + 1));
+        } else
+            field("Reason", r.reason);
+        field(l.narrow ? "Missing" : "Missing input", r.missing, warning);
+        field(l.narrow ? "Uses" : "Affected uses", r.affected);
+    }
     lines.push_back(filler());
     lines.push_back(
         ends(blank(), d.hit.link(label("d Hide detail", muted), Event::Character("d"))));
@@ -46,14 +58,17 @@ Element issues(View d) {
                                                    : clipped(x.search, l.content - 36),
                                   muted);
     auto range = std::format("{}–{} / {}  ", end ? first + 1 : 0, end, x.count());
-    Elements lines{ends(hbox({label("/ Search: ‹", muted), search, label("›", muted)}) | flex |
-                            reflect(d.hit.search),
-                        hbox({label(range, muted), label("Export N/A", disabled)})),
-                   ends(d.hit.link(label(std::format("{} filter rule{}", x.rules.size(),
-                                                     x.rules.size() == 1 ? "" : "s"),
-                                         muted),
-                                   Event::Character("f")),
-                        d.hit.link(label("Sort: " + order(x), muted), Event::Character("s")))};
+    Elements lines{
+        ends(hbox({label("/ Search: ‹", muted), search, label("›", muted)}) | flex |
+                 reflect(d.hit.search),
+             hbox({label(range, muted),
+                   x.extraction ? d.hit.link(label("e Export", primary), Event::Character("e"))
+                                : label("Export N/A", disabled)})),
+        ends(d.hit.link(label(std::format("{} filter rule{}", x.rules.size(),
+                                          x.rules.size() == 1 ? "" : "s"),
+                              muted),
+                        Event::Character("f")),
+             d.hit.link(label("Sort: " + order(x), muted), Event::Character("s")))};
     if (l.roomy)
         lines.push_back(blank());
     int subject = l.content > 120 ? 16 : 14, origin = l.content > 120 ? 16 : 13,
@@ -80,7 +95,7 @@ Element issues(View d) {
                 cells.push_back(filler());
             if (!issue) {
                 auto name = field == Field::context && x.sort != field && l.content >= 88
-                                ? "Request / shader context"
+                                ? (x.extraction ? "Asset context" : "Request / shader context")
                                 : fields[int(field)];
                 cells.push_back(
                     heading(name, x.sort == field, x.descending, d.hit.columns[int(field)], width));
@@ -123,16 +138,20 @@ Element issues(View d) {
     for (int i = first; i < end; ++i)
         rows.push_back(row(&x.records[x.results[i]], i == x.cursor.selected, i - first));
     if (!end)
-        rows = {blank(), label("No issues match the current filters.", muted) | hcenter,
+        rows = {blank(), label("No records match the current filters.", muted) | hcenter,
                 d.hit.link(label("c Clear filters", primary), Event::Character("c")) | hcenter};
     lines.push_back(vbox(std::move(rows)) | reflect(d.hit.rows));
     lines.push_back(filler());
-    lines.push_back(d.hit.link(label(!end           ? "c Clear filters"
-                                     : x.inspecting ? "d Hide detail"
-                                                    : "d Show detail",
-                                     muted),
-                               Event::Character(end ? "d" : "c")));
-    auto grid = d.panel(Pane::table, "Shader-related issues", std::move(lines), 0, primary);
+    if (!x.export_status.empty())
+        lines.push_back(label(x.export_status, info));
+    else
+        lines.push_back(d.hit.link(label(!end           ? "c Clear filters"
+                                         : x.inspecting ? "d Hide detail"
+                                                        : "d Show detail",
+                                         muted),
+                                   Event::Character(end ? "d" : "c")));
+    auto grid = d.panel(Pane::table, x.extraction ? "Extraction results" : "Shader-related issues",
+                        std::move(lines), 0, primary);
     if (!x.inspecting)
         return grid;
     return vbox({grid, blank(), inspector(d, x.records[x.results[x.cursor.selected]])});

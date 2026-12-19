@@ -24,7 +24,7 @@ Element shortcuts() {
          section("Map selection"), key("Type", "Narrow paths"), key("↑ / ↓", "Select map"),
          key("Enter", "Run map"), key("Esc", "Close picker"), blank(), section("Diagnostics"),
          key("/", "Filter events"), key("c", "Clear filter"), key("Enter / Esc", "Apply / cancel"),
-         blank(), section("Run status"), label("N/A indicates unavailable data", disabled)});
+         blank(), key("i / e", "Results / export CSV"), key("s / d", "Sort / inspect")});
     return hbox({navigation | flex, separatorLight() | color(outline), text("  "), actions | flex});
 }
 } // namespace

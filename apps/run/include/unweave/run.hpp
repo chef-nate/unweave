@@ -42,6 +42,7 @@ struct Run {
         Phase phase;
         std::string message;
         bool error = false;
+        std::string cause;
     };
     std::vector<Diagnostic> diagnostics;
     std::optional<asset::Error> error;

@@ -13,6 +13,7 @@ struct Phase {
     std::string name;
     double seconds;
     std::string short_name;
+    std::vector<std::pair<std::string, std::string>> counts;
 };
 struct Diagnostic {
     std::string time, message;

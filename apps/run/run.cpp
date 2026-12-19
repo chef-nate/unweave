@@ -173,8 +173,8 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             return;
         }
         out.scene = std::move(*scene);
-        auto warn = [&](std::string message) {
-            out.diagnostics.push_back({p.phase, std::move(message)});
+        auto warn = [&](std::string message, std::string cause = {}) {
+            out.diagnostics.push_back({p.phase, std::move(message), false, std::move(cause)});
             ++p.warnings;
         };
         for (auto& l : out.scene.levels) {
@@ -203,11 +203,12 @@ static Run execute_request(asset::Session* session, const Request& request, std:
                 continue;
             }
             for (auto& issue : mesh->issues)
-                warn(issue + " · " + path);
+                warn(issue + " · " + path, issue);
             for (size_t i = 0; i < mesh->lods.size(); ++i)
                 for (auto& issue : mesh->lods[i].issues)
                     warn(std::format("LOD {} {} · {} ({})", i, issue,
-                                     path.substr(path.rfind('.') + 1), path));
+                                     path.substr(path.rfind('.') + 1), path),
+                         issue);
         }
         for (auto& l : out.scene.levels)
             for (auto& m : l.meshes) {
@@ -262,7 +263,7 @@ static Run execute_request(asset::Session* session, const Request& request, std:
                 p.resources += m->resources.size();
                 p.parameters += m->parameters.size();
                 for (auto& issue : m->issues)
-                    warn(issue + " · " + path);
+                    warn(issue + " · " + path, issue);
                 if (p.materials % 16 == 0)
                     update();
                 link = &m->parent;
@@ -301,7 +302,8 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             ++p.textures;
             p.mips += t->mips.size();
             if (t->virtual_texture || t->mips.empty())
-                warn("Virtual or missing ordinary mips · " + id.path);
+                warn("No ordinary mip surface · " + id.path,
+                     t->virtual_texture ? "Virtual texture" : "No ordinary mip data");
             if (p.textures % 32 == 0)
                 update();
         };

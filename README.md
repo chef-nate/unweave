@@ -1,7 +1,8 @@
 # Unweave
 
 Unweave opens a local Valorant cook, enumerates packages and maps, and
-extracts streamed scenes, static mesh placements and conventional geometry.
+extracts streamed scenes, static mesh placements, geometry, collision shapes,
+lighting, texture data, material metadata and cooked shader resources.
 Use [unweave-extract](docs/development/setup.md#local-discovery) or call the
 [C++ asset library](libs/asset/include/unweave/asset.hpp) directly.
 

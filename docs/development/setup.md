@@ -52,7 +52,9 @@ Without a map both applications discover packages. In the dashboard press
 to run. **r** repeats the last request, **x** cancels and **q** quits.
 Cancellation waits for the current provider operation. The dashboard keeps
 the map list and report between runs. Each run reopens the cook.
-Shader, material and packaging views are unavailable.
+After extraction press **i** to browse real results on Assets. Use **/** to search, **s** to cycle the sort column, **S** to reverse, **+** to add a filter and **m** to switch between matching all or any rules. **d** opens the selected record. **e** writes the filtered rows in display order to a new `unweave-<timestamp>.csv` in the working directory. Escape returns to Assets. Mesh uses count placements, while material and texture uses count direct references. Archive and level rows are inventory entries. Component selection narrows counts and diagnostics. Repeated causes appear in the event list with a count before their individual messages.
+
+Shader analysis, material resolution and packaging views are unavailable. Extracted metadata for these later stages lives on Assets.
 
 Click a view, component or footer shortcut
 to use it directly. Every panel accepts click focus, including

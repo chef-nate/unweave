@@ -4,6 +4,7 @@
 #include <ftxui/dom/node.hpp>
 #include <ftxui/screen/screen.hpp>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 using namespace dashboard;
@@ -203,6 +204,30 @@ void check_availability() {
 
 int main() try {
     check_availability();
+    unweave::Run fixture{};
+    fixture.progress.status = unweave::Status::partial;
+    fixture.diagnostics = {{unweave::Phase::meshes, "mesh, \"one\"", false, "Empty hull"},
+                           {unweave::Phase::textures, "other", true}};
+    Dashboard browse({report(fixture.progress, "/Game/Test.Test", &fixture), results(fixture)});
+    browse.layout = {100, 30};
+    browse.state.maps = {"Test.umap"};
+    browse.handle(Event::Character('i'));
+    check(browse.state.browsing && browse.state.page == Page::assets, "live asset results");
+    browse.handle(Event::Character('m'));
+    check(browse.state.issues.any && browse.state.mode == Mode::browse,
+          "map picker does not intercept match mode");
+    browse.state.issues.search = "empty hull";
+    browse.state.issues.refresh();
+    std::ostringstream csv;
+    browse.state.issues.write_csv(csv);
+    check(browse.state.issues.count() == 1 && csv.str().contains("mesh, \"\"one\"\"") &&
+              !csv.str().contains("other"),
+          "filtered CSV escaping");
+    browse.handle(Event::Character('d'));
+    check(browse.state.issues.inspecting, "inspect filtered results");
+    browse.handle(Event::Escape);
+    browse.handle(Event::Escape);
+    check(!browse.state.browsing && browse.state.page == Page::assets, "return to assets");
     check_report();
     check_navigation();
     Dashboard live({{}, {}});

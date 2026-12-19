@@ -61,10 +61,12 @@ struct State {
     void sort_table(Field field);
     void sort_causes(bool counts);
     bool has_submenu() const {
-        return report[page].available() && (page == Page::assets || page == Page::shaders);
+        return !(browsing && page == Page::assets) && report[page].available() &&
+               (page == Page::assets || page == Page::shaders);
     }
     bool has_table() const {
-        return report[page].available() && (page == Page::overview || page == Page::shaders);
+        return browsing ||
+               (report[page].available() && (page == Page::overview || page == Page::shaders));
     }
     void focus_content();
     bool focused(Pane p) const {

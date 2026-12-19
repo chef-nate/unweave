@@ -29,9 +29,11 @@ Element footer(View d) {
         if (d.state.running())
             key("x", "Cancel", Event::Character("x"));
         else {
-            if (!d.state.maps.empty())
+            if (!d.state.maps.empty() && !d.state.browsing)
                 key("m", "Maps", Event::Character("m"));
             key("r", "Run", Event::Character("r"));
+            if (!d.state.browsing && d.state.issues.extraction && !d.state.issues.records.empty())
+                key("i", "Results", Event::Character("i"));
         }
         if (!d.layout.narrow)
             key("Tab", "Pane", Event::Tab);

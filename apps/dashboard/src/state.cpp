@@ -21,7 +21,9 @@ void State::match_maps() {
 }
 void State::show(Page index, bool list) {
     page = index;
-    browsing = list && page == Page::shaders && report[page].available();
+    browsing = list && report[page].available() &&
+               (page == Page::shaders ||
+                (page == Page::assets && issues.extraction && !issues.records.empty()));
     pane = browsing ? Pane::table : Pane::views;
     log_search.clear();
     filter_events();

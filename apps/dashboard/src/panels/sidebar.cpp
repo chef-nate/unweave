@@ -66,15 +66,27 @@ Element sidebar(View d) {
                  d.hit.link(label("Open Materials", primary), Event::Character("4"))},
                 0, secondary));
         }
+    } else if (d.state.page == Page::assets && d.state.browsing) {
+        side.push_back(filters(d, l.body - h - 1));
     } else if (d.state.page == Page::assets) {
         std::vector<Tab> parts_menu{{l.narrow ? "All" : "All components"}};
         for (const auto& phase : stage.phases)
             parts_menu.push_back(
                 {l.narrow && !phase.short_name.empty() ? phase.short_name : phase.name});
         d.hit.components.resize(parts_menu.size());
-        auto parts = navigation(parts_menu, d.state.component, d.hit.components, full);
-        const int height = full ? 10 : l.small ? int(parts.size()) + 2 : 7;
-        side.push_back(d.panel(Pane::sub, "Components", std::move(parts), height, secondary));
+        auto visible = std::span(parts_menu);
+        auto hits = std::span(d.hit.components);
+        if (l.small && visible.size() > 4) {
+            int first = std::clamp(d.state.component - 2, 0, int(visible.size()) - 4);
+            visible = visible.subspan(first, 4);
+            hits = hits.subspan(first, 4);
+            auto parts = navigation(visible, d.state.component - first, hits, false);
+            side.push_back(d.panel(Pane::sub, "Components", std::move(parts), 6, secondary));
+        } else {
+            auto parts = navigation(visible, d.state.component, hits, full);
+            const int height = std::max(int(parts.size()) + 2, full ? 10 : 7);
+            side.push_back(d.panel(Pane::sub, "Components", std::move(parts), height, secondary));
+        }
         side.push_back(blank());
         side.push_back(d.panel(Pane::stats, l.narrow ? "Scene" : "Scene summary",
                                {metric("Levels", grouped(report.levels)),

@@ -103,7 +103,12 @@ Element summary(View d) {
     };
     auto counts = [&] {
         Elements rows;
-        for (auto& [key, value] : stage.counts)
+        auto* items = &stage.counts;
+        auto component = d.state.component;
+        if (d.state.page == Page::assets && component > 0 &&
+            size_t(component) <= stage.phases.size() && !stage.phases[component - 1].counts.empty())
+            items = &stage.phases[component - 1].counts;
+        for (auto& [key, value] : *items)
             rows.push_back(metric(key, value));
         if (rows.empty())
             rows.push_back(label("N/A", disabled));
@@ -116,9 +121,10 @@ Element summary(View d) {
         block(Pane::results, "Results", counts(), 8);
     } else {
         auto timing = timeline(l, stage, d.state.page == Page::shaders ? secondary : warning);
-        int height =
-            l.roomy ? (d.state.page == Page::assets || d.state.page == Page::materials ? 10 : 9)
-                    : int(timing.size()) + 2;
+        int height = l.roomy ? (d.state.page == Page::assets || d.state.page == Page::materials
+                                    ? std::max(10, int(timing.size()) + 2)
+                                    : 9)
+                             : int(timing.size()) + 2;
         block(Pane::timing, labels_for(d.state.page).timing, std::move(timing), height);
         if (d.state.page == Page::assets) {
             if (!l.small) {

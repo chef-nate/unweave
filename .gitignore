@@ -2,6 +2,7 @@
 /build/
 /out/
 /generated/
+/unweave-*.csv
 /site/
 TestResults/
 **/bin/

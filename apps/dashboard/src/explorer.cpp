@@ -69,7 +69,38 @@ std::vector<std::string> Explorer::choices(Field field) const {
     }
     return options;
 }
+void Explorer::write_csv(std::ostream& stream) const {
+    stream << "Subject,Origin,Cause,Context,Uses,Detail,Container,Description,Missing,Operation,"
+              "Affected\r\n";
+    auto field = [&](const std::string& s) {
+        stream.put('"');
+        for (char c : s) {
+            if (c == '"')
+                stream.put('"');
+            stream.put(c);
+        }
+        stream.put('"');
+    };
+    for (auto index : results) {
+        auto& row = records.at(index);
+        field(row.subject);
+        stream << ',';
+        field(row.origin);
+        stream << ',';
+        field(row.cause);
+        stream << ',';
+        field(row.context);
+        stream << ',' << row.uses;
+        for (auto* s : {&row.detail, &row.candidates, &row.reason, &row.missing, &row.operation,
+                        &row.affected}) {
+            stream << ',';
+            field(*s);
+        }
+        stream << "\r\n";
+    }
+}
 void Explorer::refresh() {
+    export_status.clear();
     int previous = count() ? results[cursor.selected] : -1;
     results.clear();
     for (int i = 0; i < static_cast<int>(records.size()); ++i) {

@@ -1,4 +1,5 @@
 #pragma once
+#include <ostream>
 #include <span>
 #include <string>
 #include <vector>
@@ -39,6 +40,9 @@ struct Explorer {
     Cursor cursor;
     bool inspecting = false;
 
+    bool extraction = false;
+    std::string export_status;
+    void write_csv(std::ostream&) const;
     void refresh();
     int count() const { return static_cast<int>(results.size()); }
     std::vector<std::string> choices(Field field) const;

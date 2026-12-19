@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <chrono>
 #include <dashboard/dashboard.hpp>
+#include <format>
+#include <fstream>
 namespace dashboard {
 using namespace ftxui;
 bool Dashboard::handle(Event e) {
@@ -15,7 +18,7 @@ bool Dashboard::handle(Event e) {
     if (!state.running()) {
         if (e == Event::Character("r"))
             state.start = true;
-        if (e == Event::Character("m") && !state.maps.empty()) {
+        if (e == Event::Character("m") && !state.browsing && !state.maps.empty()) {
             state.mode = Mode::maps;
             state.query.clear();
             state.match_maps();
@@ -32,8 +35,18 @@ bool Dashboard::handle(Event e) {
         state.query = state.browsing ? x.search : state.log_search;
         edit(state.query);
     } else if (e == Event::Character("i"))
-        state.show(Page::shaders, true);
-    else if (e == Event::Character("v"))
+        state.show(x.extraction ? Page::assets : Page::shaders, true);
+    else if (e == Event::Character("e") && state.browsing && x.extraction) {
+        auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+        auto path = std::format("unweave-{}.csv", stamp);
+        std::ofstream file(path, std::ios::binary | std::ios::noreplace);
+        if (file)
+            x.write_csv(file);
+        file.close();
+        x.export_status = file ? "Saved " + path : "Could not write " + path;
+    } else if (e == Event::Character("v"))
         state.pane = Pane::views;
     else if (e.is_character() && e.character().size() == 1 && e.character()[0] >= '1' &&
              e.character()[0] < '1' + int(pages.size()))
@@ -58,7 +71,7 @@ bool Dashboard::handle(Event e) {
             x.inspecting = false;
             state.pane = Pane::table;
         } else if (state.browsing)
-            state.show(Page::shaders);
+            state.show(state.page);
         else
             state.pane = Pane::views;
     } else if (e == Event::Character("s") || e == Event::Character("S")) {

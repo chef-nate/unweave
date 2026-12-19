@@ -24,7 +24,9 @@ Element Dashboard::render(Layout size) {
         return label(clipped("Resize to 80×24 · q Quit", layout.width), warning) | center |
                bgcolor(background);
     Elements lines{
-        ends(label(state.browsing ? "Shader issues" : labels_for(state.page).title, primary, true),
+        ends(label(state.browsing ? (state.issues.extraction ? "Asset results" : "Shader issues")
+                                  : labels_for(state.page).title,
+                   primary, true),
              hbox({label(state.report.activity + "  /  ", info, true),
                    label(state.report.scope + (layout.narrow || state.report.configuration.empty()
                                                    ? ""
