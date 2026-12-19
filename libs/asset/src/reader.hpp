@@ -62,5 +62,45 @@ struct Reader {
         return r;
     }
 };
+inline void read_fields(std::vector<PropertyField>& fields, Reader& r) {
+    while (!r.input.empty()) {
+        auto& field = fields.emplace_back();
+        field.name = r.text();
+        field.index = r.number();
+        switch (r.byte()) {
+        case 0:
+            field.unsupported = r.text();
+            break;
+        case 1:
+            field.value = r.real();
+            break;
+        case 2:
+            field.value = bool(r.byte());
+            break;
+        case 3:
+            field.value = r.number();
+            break;
+        case 4:
+            field.value = Float4{r.real(), r.real(), r.real(), r.real()};
+            break;
+        case 5: {
+            auto red = r.byte(), green = r.byte(), blue = r.byte();
+            field.value = Color{blue, green, red, r.byte()};
+            break;
+        }
+        case 6:
+            field.value = r.link();
+            break;
+        case 8:
+            field.value = Vector3{r.real(), r.real(), r.real()};
+            break;
+        case 7:
+            field.value = r.text();
+            break;
+        default:
+            throw std::runtime_error("Invalid property value");
+        }
+    }
+}
 void read_lighting(Level&, SceneKind, int, Reader);
 } // namespace unweave::asset

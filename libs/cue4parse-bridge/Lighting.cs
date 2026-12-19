@@ -86,7 +86,15 @@ public static unsafe partial class Bridge
     {
         using var buffer = new MemoryStream();
         using var w = new BinaryWriter(buffer);
-        void Fields(List<FPropertyTag> tags, string prefix)
+        WriteFields(w, obj.Properties);
+        int length = checked((int)buffer.Length);
+        buffer.GetBuffer().AsSpan(0, length).CopyTo(batch.Payload<byte>(
+            new SceneRow { Kind = SceneKind.Environment, Index = export }, length));
+    }
+
+    private static void WriteFields(BinaryWriter w, IEnumerable<FPropertyTag> properties)
+    {
+        void Fields(IEnumerable<FPropertyTag> tags, string prefix)
         {
             foreach (var field in tags)
             {
@@ -120,6 +128,7 @@ public static unsafe partial class Bridge
                 case FRotator rot: w.Write((byte)8); w.Write(rot.Pitch); w.Write(rot.Yaw); w.Write(rot.Roll); break;
                 case float f: w.Write((byte)1); w.Write(f); break;
                 case bool b: w.Write((byte)2); w.Write(b); break;
+                case byte b: w.Write((byte)3); w.Write((int)b); break;
                 case int i: w.Write((byte)3); w.Write(i); break;
                 case FLinearColor c:
                     w.Write((byte)4); w.Write(c.R); w.Write(c.G); w.Write(c.B); w.Write(c.A); break;
@@ -133,9 +142,6 @@ public static unsafe partial class Bridge
                 default: w.Write((byte)0); w.Write(value?.GetType().Name ?? "null"); break;
             }
         }
-        Fields(obj.Properties, "");
-        int length = checked((int)buffer.Length);
-        buffer.GetBuffer().AsSpan(0, length).CopyTo(batch.Payload<byte>(
-            new SceneRow { Kind = SceneKind.Environment, Index = export }, length));
+        Fields(properties, "");
     }
 }

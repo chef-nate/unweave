@@ -200,7 +200,7 @@ struct MeshBuild {
     };
     std::vector<Bias> instances;
 };
-struct EnvironmentField {
+struct PropertyField {
     std::string name;
     int index;
     std::variant<std::monostate, float, bool, int, Float4, Color, ObjectLink, std::string, Vector3>
@@ -217,7 +217,7 @@ struct Level {
     std::vector<MeshComponent> meshes;
     ObjectLink registry;
     std::unordered_map<std::string, MeshBuild> builds; // ComponentLOD::build_id within this level.
-    std::unordered_map<int, std::vector<EnvironmentField>>
+    std::unordered_map<int, std::vector<PropertyField>>
         environment; // Actor or component export index.
     std::vector<std::string> issues;
 };
@@ -364,6 +364,8 @@ struct TextureExpression {
     int virtual_layer;
 };
 struct BufferLayout {
+    std::string name;
+    int layout_flags;
     uint32_t hash, size;
     int slot, flags;
     struct Member {
@@ -372,6 +374,14 @@ struct BufferLayout {
     std::vector<Member> members;
 };
 struct Uniforms {
+    struct VirtualStack {
+        uint32_t layers;
+        std::array<int, 8> indices;
+        int preallocated;
+    };
+    std::vector<std::string> collections;
+    std::vector<VirtualStack> virtual_stacks;
+    std::vector<uint32_t> name_offsets;
     std::vector<uint8_t> defaults;
     std::vector<NumericExpression> numeric;
     std::vector<std::vector<TextureExpression>> textures;
@@ -401,6 +411,8 @@ struct Material {
     bool instance;
     ObjectLink parent;
     bool static_permutation, cached;
+    // Serialized base and override fields only. Omission does not specify a default.
+    std::vector<PropertyField> properties;
     std::vector<Parameter> parameters;
     std::optional<std::vector<int>> remap;
     std::optional<std::vector<ObjectLink>> references;

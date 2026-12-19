@@ -11,44 +11,7 @@ void read_lighting(Level& level, SceneKind kind, int index, Reader r) {
     auto vector = [&] { return Float4{r.real(), r.real(), r.real(), r.real()}; };
     if (kind == SceneKind::environment) {
         auto& fields = level.environment[index];
-        while (!r.input.empty()) {
-            auto& field = fields.emplace_back();
-            field.name = r.text();
-            field.index = r.number();
-            switch (r.byte()) {
-            case 0:
-                field.unsupported = r.text();
-                break;
-            case 1:
-                field.value = r.real();
-                break;
-            case 2:
-                field.value = bool(r.byte());
-                break;
-            case 3:
-                field.value = r.number();
-                break;
-            case 4:
-                field.value = vector();
-                break;
-            case 5: {
-                auto red = r.byte(), green = r.byte(), blue = r.byte();
-                field.value = Color{blue, green, red, r.byte()};
-                break;
-            }
-            case 6:
-                field.value = r.link();
-                break;
-            case 8:
-                field.value = Vector3{r.real(), r.real(), r.real()};
-                break;
-            case 7:
-                field.value = r.text();
-                break;
-            default:
-                throw std::runtime_error("Invalid environment value");
-            }
-        }
+        read_fields(fields, r);
         return;
     }
     auto guids = [&] { return r.rows([&] { return r.text(); }); };

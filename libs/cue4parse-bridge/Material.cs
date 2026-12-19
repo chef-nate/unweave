@@ -175,6 +175,15 @@ public static unsafe partial class Bridge
         foreach (var resource in material.LoadedMaterialResources ?? []) WriteResource(w, resource, issues);
         w.Write(issues.Count);
         foreach (var issue in issues) w.Write(issue);
+
+        // Preserve serialized values and override bits independently. The typed
+        // projection drops e.g. bOverride_ShadingModel and fills absent defaults.
+        WriteFields(w, material.Properties.Where(t => t.Name.Text is
+            "BasePropertyOverrides" or "BlendMode" or "ShadingModel" or "TwoSided" or
+            "OpacityMaskClipValue" or "DitheredLODTransition" or "bCastDynamicShadowAsMasked" or
+            "MaterialDomain" or "bDisableDepthTest" or "bIsMasked" or "FontParameterValues" or
+            "DoubleVectorParameterValues" or "RuntimeVirtualTextureParameterValues" or
+            "SparseVolumeTextureParameterValues"));
     }
 
     private static void WriteResource(BinaryWriter w, FMaterialResource resource, List<string> issues)
@@ -279,10 +288,23 @@ public static unsafe partial class Bridge
                 Rows(mesh);
             }
         }
-        else w.Write(false);
+        else
+        {
+            w.Write(false);
+            issues.Add("Missing frozen shader metadata");
+        }
         var u = (map.Content as FMaterialShaderMapContent)?.MaterialCompilationOutput.UniformExpressionSet;
         w.Write(u != null);
         if (u == null) { issues.Add("Missing uniform expressions"); return; }
+        w.Write(u.ParameterCollections?.Length ?? 0);
+        foreach (var id in u.ParameterCollections ?? []) w.Write(id.ToString());
+        w.Write(u.VTStacks?.Length ?? 0);
+        foreach (var stack in u.VTStacks ?? [])
+        {
+            w.Write(stack.NumLayers);
+            foreach (var index in stack.LayerUniformExpressionIndices) w.Write(index);
+            w.Write(stack.PreallocatedStackTextureIndex);
+        }
         Bytes(u.DefaultValues);
         w.Write(u.UniformNumericParameters?.Length ?? 0);
         foreach (var p in u.UniformNumericParameters ?? [])
@@ -303,6 +325,7 @@ public static unsafe partial class Bridge
         w.Write(layout != null);
         if (layout != null)
         {
+            w.Write(layout.Name ?? ""); w.Write((int)layout.Flags);
             w.Write((uint)layout.Hash); w.Write((uint)layout.ConstantBufferSize);
             w.Write((int)layout.StaticSlot); w.Write((int)layout.BindingFlags);
             w.Write(layout.Resources?.Length ?? 0);
@@ -311,9 +334,12 @@ public static unsafe partial class Bridge
                 w.Write((int)item.MemberOffset); w.Write((int)item.MemberType);
             }
         }
+        else issues.Add("Missing uniform buffer layout");
         var data = u.UniformPreshaderData;
         w.Write((int)u.UniformPreshaderBufferSize);
         Bytes(data.Data);
+        w.Write(data.NamesOffset?.Length ?? 0);
+        foreach (var offset in data.NamesOffset ?? []) w.Write(offset);
         w.Write(data.Names?.Length ?? 0);
         foreach (var name in data.Names ?? []) w.Write(name.ToString());
         w.Write(u.UniformPreshaders?.Length ?? 0);

@@ -42,6 +42,22 @@ int main() try {
     auto base = read(**s, a.parent.target.value().path);
     s->reset();
     auto& low = *a.resources[0];
+    auto property = [](const Material& m, std::string_view name) -> const PropertyField& {
+        auto it = std::ranges::find(m.properties, name, &PropertyField::name);
+        if (it == m.properties.end())
+            throw std::runtime_error("Missing property " + std::string(name));
+        return *it;
+    };
+    if (low.uniforms->layout->name != "Material" ||
+        std::get<std::string>(property(base, "ShadingModel").value) !=
+            "EMaterialShadingModel::MSM_AresEnvironment" ||
+        std::get<std::string>(property(a, "BasePropertyOverrides.ShadingModel").value) !=
+            std::get<std::string>(property(base, "ShadingModel").value) ||
+        !std::holds_alternative<float>(
+            property(a, "BasePropertyOverrides.OpacityMaskClipValue").value) ||
+        std::ranges::contains(a.properties, "BasePropertyOverrides.bOverride_OpacityMaskClipValue",
+                              &PropertyField::name))
+        throw std::runtime_error("Lost material properties or invented an override");
     if (low.hash != "47B1DB399A2B6E11EA23583CC60317689B117B86" || low.quality != "Low" ||
         low.feature != "SM6" || low.hash != b.resources[0]->hash ||
         low.map_id == b.resources[0]->map_id || low.uniforms->programs.size() != 27 ||

@@ -89,16 +89,27 @@ struct MaterialReader : Reader {
         if (!byte())
             return r;
         auto& u = r.uniforms.emplace();
+        u.collections = rows([&] { return text(); });
+        u.virtual_stacks = rows([&] {
+            Uniforms::VirtualStack stack{};
+            stack.layers = word();
+            for (auto& i : stack.indices)
+                i = number();
+            stack.preallocated = number();
+            return stack;
+        });
         u.defaults = bytes();
         u.numeric = rows([&] { return NumericExpression{key(), text(), number()}; });
         u.textures = rows([&] {
             return rows([&] { return TextureExpression{key(), number(), text(), number()}; });
         });
         if (byte())
-            u.layout = BufferLayout{word(), word(), number(), number(),
-                                    rows([&] { return BufferLayout::Member{number(), number()}; })};
+            u.layout = BufferLayout{text(), number(), word(), word(), number(), number(), rows([&] {
+                                        return BufferLayout::Member{number(), number()};
+                                    })};
         u.buffer_size = number();
         u.opcodes = bytes();
+        u.name_offsets = rows([&] { return word(); });
         u.names = rows([&] { return text(); });
         u.programs = rows([&] { return Uniforms::Program{word(), word(), number(), number()}; });
         u.fields = rows([&] { return Uniforms::Field{number(), number(), text()}; });
@@ -124,8 +135,22 @@ struct MaterialReader : Reader {
         }
         m.resources = rows([&] { return resource(); });
         m.issues = rows([&] { return text(); });
-        if (!input.empty())
-            throw std::runtime_error("Trailing material data");
+        read_fields(m.properties, *this);
+        auto check_link = [&](const ObjectLink& ref) {
+            if (ref.package_index && !ref.target)
+                m.issues.push_back("Unresolved texture index " + std::to_string(ref.package_index));
+        };
+        for (auto& parameter : m.parameters)
+            if (parameter.kind == ParameterKind::texture)
+                check_link(parameter.texture);
+        if (m.references)
+            for (auto& ref : *m.references)
+                check_link(ref);
+        if (m.static_permutation && m.resources.empty())
+            m.issues.emplace_back("Static permutation has no readable shader resources");
+        for (auto& field : m.properties)
+            if (!field.unsupported.empty())
+                m.issues.push_back("Unsupported " + field.unsupported + " field " + field.name);
         for (auto& r : m.resources)
             if (r && r->uniforms) {
                 auto& u = *r->uniforms;
