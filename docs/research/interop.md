@@ -228,9 +228,9 @@ Keep LOD and section order. `MeshLOD::available()` checks for the conventional
 streams. Inspect `issues` for invalid ranges or unsupported data. An unavailable
 LOD can still carry sections and screen size. The main index buffer addresses
 the original vertices. Reversed, depth, reversed depth, wireframe and adjacency
-buffers are separate. The [stock width limitation](#source-index-width)
-applies to each. A value above 65,535 establishes 32 bits for this cook.
-Otherwise `source_bits` stays empty. No second parser or reader fork is used.
+buffers are separate. The [reader patch](#source-index-width) preserves the
+serialized width independently for each buffer that supplies the flag.
+Unavailable buffers have no inferred width.
 
 Each material slot retains optional UV channel metadata including both
 flags and all four local densities. These values describe streaming density,
@@ -275,11 +275,11 @@ remaining gaps.
 | Area | Evidence and limits |
 | --- | --- |
 | Mount and identity | Missing inputs, invalid mappings, reopen and file descriptor checks, exact subobjects and cross-container parent in `valorant_13_11`. The v25 pipeline header supplies game build 6022148. Discovery alone cannot certify the release or mappings. |
-| Scene and geometry | Stream occurrences, absolute channels, template sources, ISM order, custom data, paint, collision and registry joins. The scaffold, Ascent tree UV2 and Canyon wall UV3 are controls. [Stored index width](#source-index-width) remains unknown for small indices. |
+| Scene and geometry | Stream occurrences, absolute channels, template sources, ISM order, custom data, paint, collision and registry joins. The scaffold, Ascent tree UV2 and Canyon wall UV3 are controls. [Stored index width](#source-index-width) is taken from the stream even for small indices. |
 | Lighting and images | Distinct HQ, AO, shadow and per-instance data. Metadata is separate from selected ordinary mip bytes. The cohort samples each linked format/class combination. Virtual tile assembly and runtime surfaces remain outside the ordinary decoder. |
-| Material inputs | `Material::properties` retains serialized root fields and nested `BasePropertyOverrides` including override bits. BasaltB has a stored cutoff without an override tag. UE 5.3 `MaterialInstance.cpp` tests the bit before applying the value. Preserve absence. Uniforms include layout name and flags, collection IDs, VT stacks and preshader name offsets. Full cache defaults, layer stacks and detecting every internally caught partial shader-map read remain open. |
+| Material inputs | `Material::properties` retains serialized root fields and nested `BasePropertyOverrides` including override bits. BasaltB has a stored cutoff without an override tag. UE 5.3 `MaterialInstance.cpp` tests the bit before applying the value. Preserve absence. Uniforms include layout name and flags, collection IDs, VT stacks and preshader name offsets. Typed cached defaults, layer and blend links, remaps and caught inline shader-map errors are retained separately from direct overrides. |
 | Shader data | The session shares one successful immutable catalog across map runs. Cancelled or partial catalogs are never cached. Group reads compare the requested 12 bytes and resolved range against the TOC, preferring the archive owner. The pinned reader can accept a hash match. An altered index is rejected before a valid compressed read. StoneBrickWall tests check frozen ordinals, two wrappers and damaged ranges. Archive matches count slots, without claiming every member was decoded. |
-| Application | Shared run function, headless Ascent and interactive dashboard, cancellation, restart and partial diagnostics. The map path stays serial. The one/eight worker comparison applies only to detached mip decoding. There is no configurable production work budget or reader overlap. |
+| Application | Shared run function, headless Ascent and interactive dashboard, cancellation, restart and partial diagnostics. Both clients accept the same native worker budget. Provider calls remain serial. |
 
 #### Performance review
 
@@ -355,14 +355,67 @@ All four Linux presets passed 11 tests with real inputs. Address and
 undefined behaviour checks ran with leak detection disabled. The native
 unit and regression tests also passed LeakSanitizer. A separate unsuppressed
 `asset_inputs` run reported 58,546 bytes in 83 allocations at exit with
-CoreCLR, globalization and ICU allocating frames. Hosted leak freedom
-remains unverified.
+CoreCLR, globalization and ICU allocating frames. The follow-up reproduced
+the same total. A diagnostic run excluding only those source paths reported
+no residual leaks (37,350, 1,536 and 19,660 bytes excluded respectively).
+The repository carries no suppressions. Hosted leak freedom remains unverified.
 
-The conventional extraction controls pass. Full milestone sign-off remains
-open for the stored width and production worker requirements above.
-Other debt includes repeated membership
-indexing, dashboard counter narrowing and the process-wide provider lock.
-No program analysis or material evaluation was added.
+#### Follow-up validation
+
+The patched reader retains the original instance matrix, the index width
+and the reason a conventional LOD is unavailable. All 1,029 unavailable
+LODs per pass were explicitly cooked out. Each pass also checked 61,661
+cached parameter defaults, 222 populated layer stacks and 263 nonempty
+parent remaps among 15,245 serialized remap arrays.
+
+In Release, dispatching one task per mesh took 68.27 s for two passes
+with eight workers. Validating detached meshes in batches of up to 32
+took 58.13 s with eight and 56.97 s with one. Both emitted identical
+data rows excluding measurements. One worker remains the default.
+Both frontends reported 9,983 Ascent placements, 1,848 matched slots
+and 205 warnings with either budget. The warnings identify cooked-out
+LODs. The dashboard shows Partial and zero errors. Final headless wall
+times were 3.78 and 4.11 s for one and eight workers. The dashboard
+reported 4.07 and 4.12 s for extraction in a 180 × 50 terminal.
+
+Replacing the primary package ID scan with one index per container
+reduced the same one-worker run from 56.97 to 52.22 s. Peak RSS rose
+from 2,421 to 2,461 MiB. The index uses first insertion to preserve
+`Array.IndexOf` semantics. The optional segment and cross-container
+search order are unchanged. All reported data rows matched.
+
+With the indexed reader, a clean one-worker build took 53.07 s and
+peaked at 2,452 MiB. Setting `DOTNET_GCConserveMemory=5` for the same
+two-pass check took 56.30 s at 1,372 MiB. A separate four-pass run with
+that setting took 106.74 s at 1,361 MiB peak. RSS after each pass was
+1,317, 1,321, 1,322 and 1,322 MiB. The 126 output lines excluding measurements matched
+across all passes. These observations do not establish a memory bound.
+The detached 32 MiB texture check took 45.75–46.15 ms with one worker
+and 8.57–8.80 ms with eight. All decoded bytes matched.
+
+The final scheduler overlaps validation with the last provider call in
+each batch. On the indexed reader, eight workers took 52.87 s before
+and 52.41 s after this change. The final clean Release run with one
+worker took 52.21 s including 358 ms mounting, using 55.24 s user and
+3.16 s system CPU. The two budgets produced matching data and diagnostics.
+These single runs give little evidence of a throughput difference.
+Peak RSS was 2,445 MiB with one worker and 2,431 MiB with eight.
+The one-worker result was 95 MiB above the published baseline, with
+1,356 and 1,359 MiB resident after each pass.
+
+| Two-pass stage totals (seconds) | `7e93a37` | Final, one worker | Final, eight workers |
+| --- | ---: | ---: | ---: |
+| Levels | 23.95 | 21.49 | 21.59 |
+| Meshes | 17.03 | 14.84 | 14.83 |
+| Materials | 15.54 | 11.89 | 12.07 |
+| Texture metadata | 2.26 | 1.49 | 1.41 |
+| Shader inventory and matches | 4.87 | 0.35 | 0.35 |
+| Wall time including startup and checks | 66.17 | 52.21 | 52.41 |
+
+The process-wide provider lock remains intentional given the
+[reader concurrency risks](#concurrent-reader-access). Platform hash sets
+are rebuilt per selection. Total shader inventory and matching time is
+small after catalog reuse. There is no program analysis or material evaluation.
 
 #### Prior baseline
 
@@ -408,9 +461,8 @@ had bIsLODCookedOut and bInlined set on both passes. UE 5.3.2
 `Engine/Private/StaticMesh.cpp:757–769` skips both inline and external
 buffer serialization in this case. There were 1,023 two-LOD mesh reads
 missing LOD1 and three three-LOD reads missing LOD1 and LOD2, covering
-217 distinct affected paths. Every mesh had usable LOD0. The stock reader
-discards these flags, so production reports the observed missing buffers
-without assuming that future missing payloads were cooked out.
+217 distinct affected paths. Every mesh had usable LOD0. Production now exposes the cooked-out flag
+separately from stripped, empty and missing bulk data.
 
 **Original performance baseline.** Geometry took 10.01 and 9.44 s,
 about 2,350 and 2,490 mesh reads/s. Reader-thread managed allocations
@@ -477,10 +529,9 @@ share alone does not establish a regression. Oodle accounted for about
 code accounted for about 1%. The low cost of bridge copies supports keeping
 the current batched, native-owned buffers.
 
-The pinned IoPackage reader loads direct imports together and searches
-container package IDs linearly during ReadRealm. A future reader change
-could index those IDs while preserving optional segment and cross-container
-lookup. Avoid duplicating the loader in the bridge. A trial retaining 512
+The original IoPackage reader scanned container package IDs during
+ReadRealm. See the [indexed lookup comparison](#follow-up-validation).
+A trial retaining 512
 recent small packages via strong references reduced managed mesh
 allocations by a further 10% but showed no consistent throughput improvement and could keep
 transitive dependency graphs alive. Only weak reuse remains.
@@ -655,7 +706,7 @@ If provider time dominates a representative run, inspect the chosen file/codec p
 
 ## Extraction requirements for milestone 1
 
-**Start with stock CUE4Parse core.** The [pinned source](https://github.com/FabianFG/CUE4Parse/tree/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse) and retained 13.11 examples support a narrow projection of selected UE records and bulk data. One roadmap field, the original index width, needs a small reader change for full fidelity. The rest of the first slice can start on the stock package. The [format investigation](legacy-knowledge-recovery.md) gives wire layouts, equations and fixture paths. Below, stock means a typed member or reader in this revision. Raw means inspection of already deserialized `UObject.Properties` or `FStructFallback.Properties`, usually via `TryGetValue` or a specific `FPropertyTag`. Custom means additional interpretation or binary decoding in native asset.
+**CUE4Parse core.** The [pinned source](https://github.com/FabianFG/CUE4Parse/tree/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse) and retained 13.11 examples support a narrow projection of selected UE records and bulk data. The [managed build](../development/setup.md#managed-build) applies a pinned patch to that source. The [format investigation](legacy-knowledge-recovery.md) gives wire layouts, equations and fixture paths. Below, stock means a typed member or reader in this revision. Raw means inspection of already deserialized `UObject.Properties` or `FStructFallback.Properties`, usually via `TryGetValue` or a specific `FPropertyTag`. Custom means additional interpretation or binary decoding in native asset.
 
 ### What actually changed in the reference builds
 
@@ -718,10 +769,11 @@ Paths here are under [UE4/Assets/Exports](https://github.com/FabianFG/CUE4Parse/
 
 The review confirmed that both SetIndices overloads end in a uint array.
 Neither the expansion hint nor the skipped external metadata is retained.
-The managed object cannot distinguish two encodings of the same small
-indices. Keep the stock dependency until a reader change is justified.
-
-Expose the existing width flag read-only on each buffer, preferably upstream or as a minimal pinned patch if still needed. Keep width unknown for unavailable buffers and stock projections. Avoid a second LOD parser. Test identical triangles containing only small indices serialized at both widths, plus a 32-bit case above 65535. The maximum value only establishes a lower bound. This blocks the width field alone. Section validation and geometry can use `Buffer` immediately.
+Stock projections cannot distinguish two encodings of the same small
+indices. The pinned patch copies the serialized flag into `SourceBits`
+before conversion. A synthetic check of the built reader returned 16
+and 32 respectively for the same triangle (0, 1, 2), and 32 for
+(0, 1, 65536). The real cohort includes a 32-bit NPEV2 main buffer.
 
 ### Placement and registry joins
 
@@ -771,8 +823,15 @@ The 13.11 integration test checks top and final mips of Ascent Art A AO and HQ a
 
 **Production material reads.** `Session::read_material` returns one declaring export. The shared map run follows parents from mesh slots and component overrides, detects cycles, and reads unique hard-linked texture metadata. Soft cached defaults remain soft paths. The provider stays serialized. One in-memory batch per material carries original parameter rows, cache and remap arrays, frozen bytes, grouped expressions, buffer members and preshader ranges. Optional arrays distinguish absent and empty tables. Association −1 marks unavailable identity. The reader does not evaluate programs or select permutations.
 
-Ascent returned 771 distinct material exports, 4,948 parameter rows, 1,848 resource slots and 1,090 hard-linked textures with 10,508 mips before lighting. BasaltB and SmRocks share Low SM6 resource 47B1DB399A2B6E11EA23583CC60317689B117B86 with distinct map IDs. The integration test checks both Diffuse expressions at texture index one, different direct overrides, the base reference table and StoneBrickWall's first resource. Remaining gaps include complete cache defaults, layer values, nonstandard uniform layouts and upstream internally caught shader-map failures.
+Ascent returned 771 distinct material exports, 6,044 combined parameter and default rows, 1,848 resource slots and 1,090 hard-linked textures with 10,508 mips before lighting. BasaltB and SmRocks share Low SM6 resource 47B1DB399A2B6E11EA23583CC60317689B117B86 with distinct map IDs. The integration test checks both Diffuse expressions at texture index one, different direct overrides, the base reference table and StoneBrickWall's first resource. The patch surfaces failures caught while reading inline resources on both materials and instances. Nonstandard uniform layouts remain unverified.
 
+`Material::defaults` pairs each runtime entry with the parallel value
+array by UE 5.3 `EMaterialParameterType` and serialized ordinal. See
+`MaterialTypes.h` and `MaterialCachedData.cpp`. The projection preserves
+primitive data indices, font pages and dynamic switch flags when present.
+An unpaired array produces a diagnostic. Layer and blend links in
+`Material::properties` retain array order. A parent remap is separate
+from the local stack and from the override rows in `Material::parameters`.
 
 Use [Material classes at the pin](https://github.com/FabianFG/CUE4Parse/tree/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Assets/Exports/Material). Retain a level for each object in the chain, linked by source identities. A name-keyed `GetParams` result cannot preserve all these distinctions.
 
@@ -826,4 +885,5 @@ The source review on 2026-12-18 used the pinned core, local UE 5.3.2 and Val-Viz
 
 Open a mounted session, enumerate or request a bounded selection, return typed native-owned records with indices into contiguous arrays, and retrieve identified bulk slices as needed. Group related properties in the same read. Preserve original IDs, ordering, units and availability where a missing value changes interpretation. Return only the selected source data, including raw shader/frozen blocks needed downstream. Keep the managed provider alive for deferred reads and serialize calls into it. Native work on detached buffers can continue independently. Shader instructions, preshader evaluation, effective instance values and export decisions belong to later milestones.
 
-**Review conclusion.** Nothing blocks starting the Linux bridge and focused extraction. First verify host loading, mapping and codec errors, the known BasaltB export and session reopen. Next check a detached Ascent placement with its registry and texture, then ordered StoneBrickWall membership and the pipeline cache. Exercise a cross-container reference and a compressed group independently. Exact source width needs the [reader exposure](#source-index-width) before claiming complete geometry metadata. Other losses above depend on the requested inputs. No fresh cook extraction, cross-platform run or production change formed part of this review.
+See the [milestone review](#milestone-1-review) for verified behaviour
+on the Linux cook and the remaining limits of this extraction scope.

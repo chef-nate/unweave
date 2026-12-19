@@ -2,9 +2,11 @@
 
 ## Native build
 
-Run from the repository root. Use CMake 3.24 or newer, Ninja, and Clang with
-a C++23 standard library with `std::expected`, oneTBB for the asset library and the .NET SDK described below. On Arch Linux the
-sanitizer preset also needs the Clang sanitizer runtimes (`compiler-rt`).
+Run from the repository root. Use CMake 3.24 or newer, Ninja and Clang
+with a C++23 standard library that supports `std::expected`. The asset
+library also requires oneTBB, Git and the .NET SDK described below.
+On Arch Linux the sanitizer preset needs the Clang sanitizer runtimes
+(`compiler-rt`).
 
 ```sh
 cmake --preset clang-debug
@@ -53,7 +55,7 @@ build/clang-debug/apps/dashboard/unweave-dashboard
 
 Use a UTF-8 terminal of at least 80 columns by 24 rows. Configure the
 [local inputs](#local-discovery) before launching. Both executables accept
-the environment or positional paths and an optional leading
+the environment or positional paths and an optional
 `--map /Game/Maps/Ascent/Ascent` to run a world directly with all serialized streams.
 A physical game map path from discovery also works.
 
@@ -95,9 +97,10 @@ the timeline.
 Install a stable .NET 10 SDK in the 10.0.1xx feature band as selected by
 `global.json`. CMake locates the SDK host pack, downloads the SHA-256 pinned CUE4Parse source
 and applies `libs/cue4parse-bridge/reader.patch` with Git. The patch exposes
-serialized index widths, cooked LOD availability and caught inline material
-read errors. A per-container index preserves the first package ID match and avoids
-linear scans on each package load. The first restore may need network access. For offline use pass
+original instance matrices, serialized index widths, cooked LOD availability
+and caught inline material read errors. A per-container index preserves the
+first package ID match and avoids linear scans on each package load.
+The first restore may need network access. For offline use pass
 `-DUNWEAVE_CUE4PARSE_URL=/absolute/path/to/archive.tar.gz` at configure time
 with the same source archive. Build just the bridge after configuration with
 
@@ -190,7 +193,7 @@ The default is one worker and two passes.
 
 To reduce peak managed memory during long runs, try setting
 `DOTNET_GCConserveMemory=5` for that command only. See the
-[review measurements](../research/interop.md#performance-review).
+[review measurements](../research/interop.md#follow-up-validation).
 `Session::shader_catalog` returns a shared immutable catalog for the mount.
 `Run::shaders` is empty when the request never reaches shader inventory.
 
