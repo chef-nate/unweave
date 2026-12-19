@@ -33,7 +33,9 @@ public static unsafe partial class Bridge
                     {
                         var file = new PathView { Data = p, Length = name.Length };
                         var owner = new PathView { Data = c, Length = container.Length };
-                        return receive(context, kind, &owner, &file, bytes, data.Length) == 0;
+                        int status = receive(context, kind, &owner, &file, bytes, data.Length);
+                        if (status < 0) throw new BatchRejected();
+                        return status == 0;
                     }
                 }
                 if (reader is IoStoreReader io)
@@ -87,7 +89,7 @@ public static unsafe partial class Bridge
                         w.Write(checked((int)ar.Length)); w.Write(ar.ReadBytes((int)ar.Length));
                         if (!Send(2, buffer.ToArray())) return 0;
                     }
-                    catch (Exception e)
+                    catch (Exception e) when (e is not BatchRejected)
                     {
                         if (!Send(3, Encoding.UTF8.GetBytes(e.GetBaseException().Message))) return 0;
                     }
@@ -116,9 +118,27 @@ public static unsafe partial class Bridge
             if (chunk.ChunkType != (byte)EIoChunkType5.ShaderCode)
                 throw new InvalidDataException("Expected shader code chunk");
             var name = owner->ToString();
-            var reader = provider.MountedVfs.OfType<IoStoreReader>().Where(r => r.DoesChunkExist(chunk))
-                .OrderByDescending(r => r.Name == name).FirstOrDefault();
-            if (reader == null || !reader.TryResolve(chunk, out var range) || range.Length != (ulong)packed)
+            // TryResolve may accept a hash match, and FIoChunkId.Equals ignores the index.
+            // Check the exact serialized ID at the range that Read will use.
+            bool Matches(IoStoreReader reader)
+            {
+                if (!reader.TryResolve(chunk, out var range) || range.Length != (ulong)packed)
+                    return false;
+                var toc = reader.TocResource;
+                for (int i = 0; i < toc.ChunkIds.Length; ++i)
+                {
+                    if (toc.ChunkIds[i].ChunkId != chunk.ChunkId) continue;
+                    var entry = toc.ChunkOffsetLengths[i];
+                    if (entry.Offset == range.Offset && entry.Length == range.Length &&
+                        MemoryMarshal.AsBytes(toc.ChunkIds.AsSpan(i, 1)).SequenceEqual(new ReadOnlySpan<byte>(id, 12)))
+                        return true;
+                }
+                return false;
+            }
+            var reader = provider.MountedVfs.OfType<IoStoreReader>()
+                .OrderByDescending(r => r.Name == name).ThenBy(r => r.Name, StringComparer.Ordinal)
+                .FirstOrDefault(Matches);
+            if (reader == null)
                 throw new InvalidDataException("Missing shader group or wrong packed size");
             var raw = reader.Read(chunk);
             if (raw.Length != packed) throw new InvalidDataException("Short packed group");

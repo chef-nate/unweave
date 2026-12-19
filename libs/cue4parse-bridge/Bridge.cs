@@ -110,6 +110,8 @@ public static unsafe partial class Bridge
         }
     }
 
+    private sealed class BatchRejected() : Exception("Native caller rejected data batch");
+
     public enum RowKind { Pak, IoStore, Container }
 
     [StructLayout(LayoutKind.Sequential)]

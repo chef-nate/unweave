@@ -101,6 +101,11 @@ int main(int argc, char** argv) try {
                     continue;
                 auto& group = a.groups.at(e.group);
                 check(group.packed < group.unpacked, "Expected compressed group");
+                ShaderArchive wrong{};
+                wrong.container = a.container;
+                wrong.groups.push_back(group);
+                wrong.groups.front().chunk[8] ^= 1;
+                check(!(*s)->read_group(wrong, 0), "Accepted altered chunk index");
                 auto g = (*s)->read_group(a, e.group);
                 if (!g)
                     throw std::runtime_error(g.error().message);

@@ -56,8 +56,6 @@ public static unsafe partial class Bridge
         public int ActorSlots, NullActors, DuplicateActors, StreamSlots, NullStreams, NonComponents;
     }
 
-    private sealed class BatchRejected() : Exception("Native caller rejected level batch");
-
     private sealed class LevelBatch(nint context,
         delegate* unmanaged[Cdecl]<nint, byte*, int, SceneRow*, int, int> receive)
     {

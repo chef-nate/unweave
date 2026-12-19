@@ -143,6 +143,7 @@ int receive(void* context, int kind, const PathView* owner, const PathView* file
             return 1;
         auto& out = job.out;
         auto path = copy_text(*file);
+        const auto package_count = out.packages.size();
         Reader r{{data, size_t(length)}};
         try {
             switch (kind) {
@@ -160,6 +161,7 @@ int receive(void* context, int kind, const PathView* owner, const PathView* file
                                      std::string(reinterpret_cast<const char*>(data), length));
             }
         } catch (const std::exception& e) {
+            out.packages.resize(package_count);
             out.issues.push_back(path + ": " + e.what());
         }
         return 0;
