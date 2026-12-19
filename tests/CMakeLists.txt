@@ -3,6 +3,11 @@ add_test(NAME toolchain_smoke COMMAND toolchain_smoke)
 set_tests_properties(toolchain_smoke PROPERTIES LABELS unit)
 
 if(TARGET unweave_asset)
+    add_executable(asset_bounds regression/bounds.cpp)
+    target_link_libraries(asset_bounds PRIVATE unweave_asset)
+    add_test(NAME asset_bounds COMMAND asset_bounds)
+    set_tests_properties(asset_bounds PROPERTIES LABELS regression)
+
     function(cook_test name target)
         add_test(NAME ${name} COMMAND ${target} ${ARGN})
         set_tests_properties(${name} PROPERTIES LABELS "integration;cook" SKIP_RETURN_CODE 77)

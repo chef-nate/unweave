@@ -167,6 +167,7 @@ bool cohort(const Inputs& inputs) {
                     if (m.mesh.target && !geometry.contains(m.mesh.target->path))
                         ok = false;
                 }
+            bool uv3 = false;
             for (auto& [key, mesh] : geometry) {
                 if (!mesh) {
                     std::cerr << mesh.error().message << '\n';
@@ -181,6 +182,8 @@ bool cohort(const Inputs& inputs) {
                     std::cerr << "Missing base geometry " << key << '\n';
                     ok = false;
                 }
+                if (key.ends_with(".Shell_9_BackPathToBWallRightDuB"))
+                    uv3 = mesh->lods.front().uv_channels >= 4;
                 for (auto& issue : mesh->issues)
                     std::cerr << name << " " << key << " " << issue << '\n';
                 for (auto& lod : mesh->lods) {
@@ -287,6 +290,8 @@ bool cohort(const Inputs& inputs) {
                 }
             }
             ok &= issues == sockets && missing == sockets && moved == 0;
+            if (name == "Canyon" && !uv3)
+                throw std::runtime_error("Missing Canyon UV3 control");
             if (name == "Triad") {
                 int caches = 0;
                 for (const auto& level : scene->levels)
