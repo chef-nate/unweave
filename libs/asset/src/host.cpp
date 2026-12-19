@@ -80,6 +80,7 @@ Bridge initialize() {
             reinterpret_cast<decltype(Bridge::mesh)>(resolve("ReadMesh")),
             reinterpret_cast<decltype(Bridge::texture)>(resolve("ReadTexture")),
             reinterpret_cast<decltype(Bridge::decode_blocks)>(resolve("DecodeBlocks")),
+            reinterpret_cast<decltype(Bridge::material)>(resolve("ReadMaterial")),
             reinterpret_cast<decltype(Bridge::close)>(resolve("Close"))};
 }
 } // namespace

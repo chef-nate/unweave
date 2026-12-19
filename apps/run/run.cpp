@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <charconv>
 #include <cstdlib>
 #include <format>
@@ -66,6 +67,10 @@ void Progress::tick(double seconds) {
         texture_read = elapsed - opening;
     else if (phase == Phase::decode)
         decoding = elapsed - opening - texture_read;
+    else if (phase == Phase::materials)
+        material_read = elapsed - opening - traversal - geometry;
+    else if (phase == Phase::textures)
+        texture_metadata = elapsed - opening - traversal - geometry - material_read;
     else if (phase == Phase::meshes)
         geometry = elapsed - opening - traversal;
     else
@@ -199,15 +204,105 @@ Run run(const Request& request, std::stop_token stop,
                                          l.components[m.component].identity.path));
                 }
             }
+
+        if (stop.stop_requested())
+            return;
+        update();
+        p.phase = Phase::materials;
+        update();
+        auto failure = [&](const asset::Error& e) {
+            out.diagnostics.push_back({p.phase, e.message, true});
+            ++p.failed_assets;
+        };
+        auto follow = [&](const asset::ObjectLink& root) {
+            auto* link = &root;
+            std::vector<std::string_view> chain;
+            while (link->target && !stop.stop_requested()) {
+                auto& id = *link->target;
+                auto& path = id.path;
+                if (std::ranges::find(chain, path) != chain.end()) {
+                    warn("Material parent cycle · " + path);
+                    return;
+                }
+                if (out.materials.contains(path))
+                    return;
+                chain.push_back(path);
+                auto& m =
+                    out.materials.emplace(path, (*session)->read_material(path)).first->second;
+                if (m && (m->identity.export_index != id.export_index ||
+                          m->identity.container != id.container))
+                    m = std::unexpected(
+                        asset::Error{asset::Stage::reading, "Material origin changed · " + path});
+                if (!m) {
+                    failure(m.error());
+                    return;
+                }
+                ++p.materials;
+                p.resources += m->resources.size();
+                p.parameters += m->parameters.size();
+                for (auto& issue : m->issues)
+                    warn(issue + " · " + path);
+                if (p.materials % 16 == 0)
+                    update();
+                link = &m->parent;
+                if (m->instance && !link->target)
+                    warn("Missing parent · " + path);
+            }
+        };
+        for (auto& [_, mesh] : out.geometry)
+            if (mesh)
+                for (auto& slot : mesh->materials)
+                    follow(slot.material);
+        for (auto& level : out.scene.levels)
+            for (auto& mesh : level.meshes)
+                for (auto& link : mesh.overrides)
+                    follow(link);
+        if (stop.stop_requested())
+            return;
+        update();
+        p.phase = Phase::textures;
+        update();
+        auto inspect = [&](const asset::ObjectLink& link) {
+            if (!link.target || stop.stop_requested())
+                return;
+            auto& id = *link.target;
+            if (out.textures.contains(id.path))
+                return;
+            auto& t =
+                out.textures.emplace(id.path, (*session)->read_texture(id.path)).first->second;
+            if (t && (t->identity.export_index != id.export_index ||
+                      t->identity.container != id.container))
+                t = std::unexpected(
+                    asset::Error{asset::Stage::reading, "Texture origin changed · " + id.path});
+            if (!t) {
+                failure(t.error());
+                return;
+            }
+            ++p.textures;
+            p.mips += t->mips.size();
+            if (t->virtual_texture || t->mips.empty())
+                warn("Virtual or missing ordinary mips · " + id.path);
+            if (p.textures % 32 == 0)
+                update();
+        };
+        for (auto& [path, m] : out.materials)
+            if (m) {
+                for (auto& param : m->parameters)
+                    if (param.kind == asset::ParameterKind::texture)
+                        inspect(param.texture);
+                if (m->references)
+                    for (auto& ref : *m->references)
+                        inspect(ref);
+            }
     };
     execute();
     if (stop.stop_requested()) {
         p.status = Status::cancelled;
         out.error.reset();
     } else
-        p.status = out.error                         ? Status::failed
-                   : (p.warnings || p.meshes.failed) ? Status::partial
-                                                     : Status::complete;
+        p.status = out.error                                            ? Status::failed
+                   : (p.warnings || p.meshes.failed || p.failed_assets) ? Status::partial
+                                                                        : Status::complete;
     update();
     return out;
 }

@@ -640,6 +640,11 @@ The 13.11 integration test checks top and final mips of Ascent Art A AO and HQ a
 
 ### Material and shader inputs to preserve
 
+**Production material reads.** `Session::read_material` returns one declaring export. The shared map run follows parents from mesh slots and component overrides, detects cycles, and reads unique hard-linked texture metadata. Soft cached defaults remain soft paths. The provider stays serialized. One in-memory batch per material carries original parameter rows, cache and remap arrays, frozen bytes, grouped expressions, buffer members and preshader ranges. Optional arrays distinguish absent and empty tables. Association −1 marks unavailable identity. The reader does not evaluate programs or select permutations.
+
+Ascent returned 771 distinct material exports, 4,948 parameter rows, 1,848 resource slots and 1,090 hard-linked textures with 10,508 mips before lighting. BasaltB and SmRocks share Low SM6 resource 47B1DB399A2B6E11EA23583CC60317689B117B86 with distinct map IDs. The integration test checks both Diffuse expressions at texture index one, different direct overrides, the base reference table and StoneBrickWall's first resource. Remaining gaps include complete cache defaults, layer values, nonstandard uniform layouts and upstream internally caught shader-map failures.
+
+
 Use [Material classes at the pin](https://github.com/FabianFG/CUE4Parse/tree/f2add6564b4b0b0a2e94bec24cdcee25d5281b9c/CUE4Parse/UE4/Assets/Exports/Material). Retain a level for each object in the chain, linked by source identities. A name-keyed `GetParams` result cannot preserve all these distinctions.
 
 | Category | Stock access | Raw inspection or limitations |

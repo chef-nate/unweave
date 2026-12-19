@@ -12,7 +12,7 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
     r.actors = p.actors;
     r.instances = p.instances;
     r.warnings = p.warnings;
-    r.errors = p.meshes.failed;
+    r.errors = p.meshes.failed + p.failed_assets;
     auto& a = r.stages[int(Page::assets)];
     constexpr std::array states{Result::running, Result::complete, Result::partial,
                                 Result::cancelled, Result::failed};
@@ -41,6 +41,8 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
     } else {
         a.phases.push_back({"Levels", p.traversal, ""});
         a.phases.push_back({"Meshes", p.geometry, ""});
+        a.phases.push_back({"Materials", p.material_read, ""});
+        a.phases.push_back({"Textures", p.texture_metadata, ""});
         auto& m = p.meshes;
         a.counts = {{"Levels / actors / components",
                      std::format("{} / {} / {}", p.levels, p.actors, p.components)},
@@ -49,7 +51,9 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
                     {"Meshes done / partial / total",
                      std::format("{} / {} / {}", m.complete, m.partial, m.requested)},
                     {"LODs / sections / triangles",
-                     std::format("{} / {} / {}", m.lods, m.sections, m.triangles)}};
+                     std::format("{} / {} / {}", m.lods, m.sections, m.triangles)},
+                    {"Materials / resources", std::format("{} / {}", p.materials, p.resources)},
+                    {"Textures / mips", std::format("{} / {}", p.textures, p.mips)}};
     }
     a.diagnostic_summary = std::format("{} warnings", p.warnings);
     auto time = style::seconds(p.elapsed);

@@ -97,6 +97,7 @@ struct Bridge {
                 char*, int);
     int (*texture)(void*, const PathView*, int, int, int, void*, ReceiveTexture, char*, int);
     int (*decode_blocks)(int, int, int, const std::uint8_t*, int, std::uint8_t*, int, char*, int);
+    int (*material)(void*, const PathView*, void*, int (*)(void*, const uint8_t*, int), char*, int);
     void (*close)(void*);
 };
 const Bridge& bridge();

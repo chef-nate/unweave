@@ -43,6 +43,10 @@ int main(int argc, char** argv) {
     } else {
         for (auto& issue : result.diagnostics)
             std::cerr << issue.message << '\n';
+        std::cout << std::format("{} materials, {} parameters, {} resources ({:.3f}s), {} "
+                                 "textures, {} mips ({:.3f}s), {} failed assets\n",
+                                 p.materials, p.parameters, p.resources, p.material_read,
+                                 p.textures, p.mips, p.texture_metadata, p.failed_assets);
         auto& m = p.meshes;
         std::cout << std::format(
             "{} meshes ({} complete, {} partial, {} failed), {} LODs, {} sections, {} vertices, {} "

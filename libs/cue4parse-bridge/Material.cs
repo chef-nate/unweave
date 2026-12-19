@@ -1,0 +1,251 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using CUE4Parse.UE4.Assets;
+using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Assets.Objects;
+using CUE4Parse.UE4.Assets.Objects.Properties;
+using CUE4Parse.UE4.Objects.UObject;
+
+namespace Unweave;
+
+public static unsafe partial class Bridge
+{
+    // One callback per export. Keep the declaring object's arrays in source order.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    public static int ReadMaterial(nint session, PathView* input, nint context,
+        delegate* unmanaged[Cdecl]<nint, byte*, int, int> receive, byte* error, int size)
+    {
+        string path = "";
+        try
+        {
+            path = input->ToString();
+            int dot = path.IndexOf('.', path.LastIndexOf('/') + 1);
+            if (!path.StartsWith('/') || dot < 1) throw new ArgumentException("Expected /Root/Package.Material");
+            var provider = (CookProvider)GCHandle.FromIntPtr(session).Target!;
+            provider.EnsureVirtualPaths();
+            var selected = SelectExport(provider.LoadPackage(path[..dot]), path[(dot + 1)..]);
+            if (selected.Object?.Value is not UMaterialInterface material)
+                throw new InvalidDataException("Expected a material export");
+            using var buffer = new MemoryStream();
+            using var writer = new BinaryWriter(buffer);
+            Identity(writer, selected);
+            WriteMaterial(writer, material);
+            fixed (byte* bytes = buffer.GetBuffer())
+                if (receive(context, bytes, checked((int)buffer.Length)) != 0)
+                    throw new InvalidDataException("Rejected material data");
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Error(error, size, $"Reading material '{path}': {e.GetBaseException().Message}");
+            return -1;
+        }
+    }
+
+    private static void Identity(BinaryWriter w, ResolvedObject obj)
+    {
+        w.Write(obj.GetPathName());
+        w.Write(obj.Class?.Name.Text ?? "");
+        w.Write(obj.Package.ArchiveName ?? "");
+        w.Write(obj.ExportIndex);
+    }
+
+    private static void Link(BinaryWriter w, FPackageIndex? link)
+    {
+        w.Write(link?.Index ?? 0);
+        var obj = link is { IsNull: false } ? link.ResolvedObject : null;
+        w.Write(obj != null);
+        if (obj != null) Identity(w, obj);
+    }
+
+    private static void Key(BinaryWriter w, FName? name, int? association, int? index)
+    {
+        w.Write(name?.Text ?? "");
+        w.Write(name?.Number ?? -1);
+        w.Write(association ?? -1);
+        w.Write(index ?? int.MinValue);
+    }
+
+    private static void WriteMaterial(BinaryWriter w, UMaterialInterface material)
+    {
+        var instance = material as UMaterialInstance;
+        w.Write(instance != null);
+        Link(w, instance?.Parent);
+        w.Write(instance?.bHasStaticPermutationResource == true);
+        var cache = material.CachedExpressionData;
+        w.Write(cache != null);
+        var issues = new List<string>();
+        void Parameter(byte kind, FMaterialParameterInfo? info, FName? legacy, string guid)
+        {
+            w.Write(kind);
+            Key(w, info?.Name ?? legacy, (int?)info?.Association, info?.Index);
+            w.Write(legacy?.Text ?? "");
+            w.Write(guid);
+        }
+        if (instance is UMaterialInstanceConstant c)
+        {
+            foreach (var p in c.ScalarParameterValues)
+            {
+                Parameter(1, p.ParameterInfo, p.ParameterName, p.ExpressionGUID.ToString());
+                w.Write(p.ParameterValue);
+            }
+            foreach (var p in c.VectorParameterValues)
+            {
+                Parameter(2, p.ParameterInfo, p.ParameterName, p.ExpressionGUID.ToString());
+                w.Write(p.ParameterValue != null);
+                if (p.ParameterValue is { } v)
+                {
+                    w.Write(v.R); w.Write(v.G); w.Write(v.B); w.Write(v.A);
+                }
+            }
+            foreach (var p in c.TextureParameterValues)
+            {
+                Parameter(3, p.ParameterInfo, p.ParameterName, p.ExpressionGUID.ToString());
+                Link(w, p.ParameterValue);
+            }
+        }
+        if (instance?.StaticParameters is { } stat)
+        {
+            foreach (var p in stat.StaticSwitchParameters)
+            {
+                Parameter(4, p.ParameterInfo, null, p.ExpressionGuid.ToString());
+                w.Write(p.bOverride); w.Write(p.Value);
+            }
+            foreach (var p in stat.StaticComponentMaskParameters)
+            {
+                Parameter(5, p.ParameterInfo, null, p.ExpressionGuid.ToString());
+                w.Write(p.bOverride); w.Write(p.R); w.Write(p.G); w.Write(p.B); w.Write(p.A);
+            }
+            foreach (var p in stat.MaterialLayersParameters ?? [])
+            {
+                Parameter(6, p.ParameterInfo, null, p.ExpressionGuid.ToString());
+                w.Write(p.bOverride);
+                if (p.Value != null) issues.Add("Static material layer value unsupported");
+            }
+        }
+        if (cache != null)
+        {
+            foreach (var (slot, field) in new[] { (3, "TextureValues"), (5, "RuntimeVirtualTextureValues"),
+                (6, "SparseVolumeTextureValues") })
+            {
+                var tag = cache.Properties.Find(t => t.Name.Text == field);
+                if (tag == null) continue;
+                var entry = cache.Properties.Find(t => t.Name.Text == "RuntimeEntries" && t.ArrayIndex == slot);
+                if (tag.Tag is not ArrayProperty { Value: { } values } ||
+                    entry?.Tag?.GetValue(typeof(FStructFallback)) is not FStructFallback table ||
+                    !table.TryGetValue(out FMaterialParameterInfo[] names, "ParameterInfoSet") ||
+                    names.Length != values.Properties.Count)
+                {
+                    issues.Add($"Unpaired cached {field}");
+                    continue;
+                }
+                for (int i = 0; i < names.Length; ++i)
+                {
+                    Parameter(7, names[i], null, "");
+                    w.Write(slot);
+                    w.Write(((SoftObjectProperty)values.Properties[i]).Value.ToString());
+                }
+            }
+        }
+        w.Write((byte)0);
+        var remap = instance?.CachedData?.Properties.Find(t => t.Name.Text == "ParentLayerIndexRemap");
+        var refs = cache?.Properties.Find(t => t.Name.Text == "ReferencedTextures");
+        if (remap?.Tag is ArrayProperty { Value: { } indices } && indices.Properties.All(x => x is IntProperty))
+        {
+            w.Write(indices.Properties.Count);
+            foreach (IntProperty value in indices.Properties) w.Write(value.Value);
+        }
+        else
+        {
+            w.Write(-1);
+            if (remap != null) issues.Add("Unreadable ParentLayerIndexRemap");
+        }
+        if (refs?.Tag is ArrayProperty { Value: { } objects } && objects.Properties.All(x => x is ObjectProperty))
+        {
+            w.Write(objects.Properties.Count);
+            foreach (ObjectProperty value in objects.Properties) Link(w, value.Value);
+        }
+        else
+        {
+            w.Write(-1);
+            if (refs != null) issues.Add("Unreadable ReferencedTextures");
+        }
+        w.Write(material.LoadedMaterialResources?.Count ?? 0);
+        foreach (var resource in material.LoadedMaterialResources ?? []) WriteResource(w, resource, issues);
+        w.Write(issues.Count);
+        foreach (var issue in issues) w.Write(issue);
+    }
+
+    private static void WriteResource(BinaryWriter w, FMaterialResource resource, List<string> issues)
+    {
+        void Bytes(byte[]? data)
+        {
+            w.Write(data?.Length ?? 0);
+            if (data != null) w.Write(data);
+        }
+        void Info(FMemoryImageMaterialParameterInfo? p) =>
+            Key(w, p?.Name, (int?)p?.Association, p?.Index);
+        var map = resource.LoadedShaderMap;
+        w.Write(map != null);
+        if (map == null) { issues.Add("Missing shader map"); return; }
+        w.Write(map.ResourceHash?.ToString() ?? "");
+        w.Write(map.ShaderPlatform.ToString());
+        w.Write(map.ShaderMapId.QualityLevel.ToString());
+        w.Write(map.ShaderMapId.FeatureLevel.ToString());
+        w.Write(map.ShaderMapId.CookedShaderMapIdHash?.ToString() ?? "");
+        Bytes(map.FrozenArchive?.FrozenObject);
+        var u = (map.Content as FMaterialShaderMapContent)?.MaterialCompilationOutput.UniformExpressionSet;
+        w.Write(u != null);
+        if (u == null) { issues.Add("Missing uniform expressions"); return; }
+        Bytes(u.DefaultValues);
+        w.Write(u.UniformNumericParameters?.Length ?? 0);
+        foreach (var p in u.UniformNumericParameters ?? [])
+        {
+            Info(p.ParameterInfo); w.Write(p.ParameterType.ToString()); w.Write((int)p.DefaultValueOffset);
+        }
+        w.Write(u.UniformTextureParameters?.Length ?? 0);
+        foreach (var group in u.UniformTextureParameters ?? [])
+        {
+            w.Write(group?.Length ?? 0);
+            foreach (var p in group ?? [])
+            {
+                Info(p.ParameterInfo); w.Write((int)p.TextureIndex); w.Write(p.SamplerSource.ToString());
+                w.Write((int)p.VirtualTextureLayerIndex);
+            }
+        }
+        var layout = u.UniformBufferLayoutInitializer;
+        w.Write(layout != null);
+        if (layout != null)
+        {
+            w.Write((uint)layout.Hash); w.Write((uint)layout.ConstantBufferSize);
+            w.Write((int)layout.StaticSlot); w.Write((int)layout.BindingFlags);
+            w.Write(layout.Resources?.Length ?? 0);
+            foreach (var item in layout.Resources ?? [])
+            {
+                w.Write((int)item.MemberOffset); w.Write((int)item.MemberType);
+            }
+        }
+        var data = u.UniformPreshaderData;
+        w.Write((int)u.UniformPreshaderBufferSize);
+        Bytes(data.Data);
+        w.Write(data.Names?.Length ?? 0);
+        foreach (var name in data.Names ?? []) w.Write(name.ToString());
+        w.Write(u.UniformPreshaders?.Length ?? 0);
+        foreach (var header in u.UniformPreshaders ?? [])
+        {
+            var h = header as FMaterialUniformPreshaderHeader_5_1;
+            w.Write((uint)header.OpcodeOffset); w.Write((uint)header.OpcodeSize);
+            w.Write((int?)h?.FieldIndex ?? -1); w.Write((int?)h?.NumFields ?? -1);
+            if (h == null) issues.Add("Unsupported preshader header");
+        }
+        w.Write(u.UniformPreshaderFields?.Length ?? 0);
+        foreach (var field in u.UniformPreshaderFields ?? [])
+        {
+            w.Write((int)field.BufferOffset); w.Write((int)field.ComponentIndex); w.Write(field.Type.ToString());
+        }
+        if (data.bPreshader2 || data.bPreFixup || data.StructTypes is { Length: > 0 } ||
+            u.UniformExternalTextureParameters is { Length: > 0 } || u.UniformScalarPreshaders is { Length: > 0 } ||
+            u.UniformVectorPreshaders is { Length: > 0 })
+            issues.Add("Additional uniform metadata retained only in frozen image");
+    }
+}

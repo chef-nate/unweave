@@ -11,16 +11,18 @@ std::expected<Request, std::string> arguments(int argc, char** argv);
 std::string world_path(std::string map);
 
 enum class Status { running, complete, partial, cancelled, failed };
-enum class Phase { open, discover, levels, meshes, texture, decode };
-inline constexpr std::array phase_names{"Open",   "Discover", "Levels",
-                                        "Meshes", "Texture",  "Decode"};
+enum class Phase { open, discover, levels, meshes, texture, decode, materials, textures };
+inline constexpr std::array phase_names{"Open",    "Discover", "Levels",    "Meshes",
+                                        "Texture", "Decode",   "Materials", "Textures"};
 struct Progress {
     Status status = Status::running;
     Phase phase = Phase::open;
     const char* phase_name() const { return phase_names[int(phase)]; }
     void tick(double seconds);
     asset::MeshProgress meshes;
-    double elapsed{}, opening{}, discovery{}, traversal{}, geometry{}, texture_read{}, decoding{};
+    double elapsed{}, opening{}, discovery{}, traversal{}, geometry{}, texture_read{}, decoding{},
+        material_read{}, texture_metadata{};
+    size_t materials{}, resources{}, parameters{}, textures{}, mips{}, failed_assets{};
     size_t containers{}, packages{}, maps{}, levels{}, actors{}, components{}, placements{},
         instances{}, unassigned{}, warnings{};
 };
@@ -29,6 +31,8 @@ struct Run {
     asset::Inventory inventory;
     asset::Scene scene;
     asset::Geometry geometry;
+    asset::Materials materials;
+    std::unordered_map<std::string, std::expected<asset::Texture, asset::Error>> textures;
     std::optional<asset::Texture> texture;
     std::optional<asset::Image> image;
     struct Diagnostic {

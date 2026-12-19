@@ -239,6 +239,85 @@ struct MeshProgress {
     std::uint64_t allocated_bytes{}; // Managed allocation on the reader thread.
 };
 
+struct ParameterKey {
+    std::string name;
+    int number, association, index; // -1 association means missing identity.
+};
+enum class ParameterKind {
+    scalar = 1,
+    vector,
+    texture,
+    static_switch,
+    static_mask,
+    layers,
+    cached_texture
+};
+struct Parameter {
+    ParameterKind kind;
+    ParameterKey key;
+    std::string legacy, guid;
+    std::optional<std::array<float, 4>> value;
+    bool overrides{};
+    ObjectLink texture;
+    int cache_slot{};
+    std::string soft_path;
+};
+struct NumericExpression {
+    ParameterKey key;
+    std::string type;
+    int default_offset;
+};
+struct TextureExpression {
+    ParameterKey key;
+    int index;
+    std::string sampler;
+    int virtual_layer;
+};
+struct BufferLayout {
+    uint32_t hash, size;
+    int slot, flags;
+    struct Member {
+        int offset, type;
+    };
+    std::vector<Member> members;
+};
+struct Uniforms {
+    std::vector<uint8_t> defaults;
+    std::vector<NumericExpression> numeric;
+    std::vector<std::vector<TextureExpression>> textures;
+    std::optional<BufferLayout> layout;
+    struct Program {
+        uint32_t offset, size;
+        int field, count;
+    };
+    struct Field {
+        int offset, component;
+        std::string type;
+    };
+    int buffer_size;
+    std::vector<uint8_t> opcodes;
+    std::vector<std::string> names;
+    std::vector<Program> programs;
+    std::vector<Field> fields;
+};
+struct MaterialResource {
+    std::string hash, platform, quality, feature, map_id;
+    std::vector<uint8_t> frozen;
+    std::optional<Uniforms> uniforms;
+};
+struct Material {
+    ObjectIdentity identity;
+    bool instance;
+    ObjectLink parent;
+    bool static_permutation, cached;
+    std::vector<Parameter> parameters;
+    std::optional<std::vector<int>> remap;
+    std::optional<std::vector<ObjectLink>> references;
+    std::vector<std::optional<MaterialResource>> resources;
+    std::vector<std::string> issues;
+};
+using Materials = std::unordered_map<std::string, std::expected<Material, Error>>;
+
 struct Mip {
     std::int64_t offset;
     int width, height, depth, elements;
@@ -275,6 +354,7 @@ class Session {
     // Package-only reads leave selected empty. Discovery is independent.
     std::expected<PackageInfo, Error> read(std::string_view path);
 
+    std::expected<Material, Error> read_material(std::string_view path);
     // Omit the serialized array ordinal for metadata alone.
     std::expected<Texture, Error> read_texture(std::string_view path,
                                                std::optional<size_t> ordinal = {});

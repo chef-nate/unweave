@@ -18,11 +18,11 @@ add_custom_command(OUTPUT "${output}/${assembly}.dll" "${output}/${assembly}.run
         --output "${output}"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     DEPENDS "${bridge}/${assembly}.csproj" "${bridge}/packages.lock.json" "${bridge}/Bridge.cs"
-            "${bridge}/Read.cs" "${bridge}/Level.cs" "${bridge}/Placement.cs" "${bridge}/Texture.cs" "${bridge}/Mesh.cs"
+            "${bridge}/Read.cs" "${bridge}/Level.cs" "${bridge}/Placement.cs" "${bridge}/Material.cs" "${bridge}/Texture.cs" "${bridge}/Mesh.cs"
             "${PROJECT_SOURCE_DIR}/global.json" VERBATIM)
 add_custom_target(cue4parse_bridge DEPENDS "${output}/${assembly}.dll" "${output}/${assembly}.runtimeconfig.json")
 
-add_library(unweave_asset STATIC src/asset.cpp src/host.cpp src/texture.cpp src/mesh.cpp)
+add_library(unweave_asset STATIC src/asset.cpp src/host.cpp src/material.cpp src/texture.cpp src/mesh.cpp)
 add_dependencies(unweave_asset cue4parse_bridge)
 target_include_directories(unweave_asset PUBLIC include PRIVATE "${host}")
 target_compile_definitions(unweave_asset PRIVATE NETHOST_USE_AS_STATIC UNWEAVE_BRIDGE_DIR="${output}")
