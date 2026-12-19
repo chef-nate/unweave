@@ -41,5 +41,5 @@ add_library(unweave_asset STATIC src/asset.cpp src/host.cpp src/lighting.cpp src
 add_dependencies(unweave_asset cue4parse_bridge)
 target_include_directories(unweave_asset PUBLIC include PRIVATE "${host}")
 target_compile_definitions(unweave_asset PRIVATE NETHOST_USE_AS_STATIC UNWEAVE_BRIDGE_DIR="${output}")
-target_link_libraries(unweave_asset PRIVATE TBB::tbb
+target_link_libraries(unweave_asset PRIVATE TBB::tbb unweave_dxbc
     "${host}/${CMAKE_STATIC_LIBRARY_PREFIX}nethost${CMAKE_STATIC_LIBRARY_SUFFIX}" ${CMAKE_DL_LIBS})

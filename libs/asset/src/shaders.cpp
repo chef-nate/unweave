@@ -1,3 +1,4 @@
+#include "dxbc.hpp"
 #include "reader.hpp"
 #include <algorithm>
 #include <set>
@@ -289,38 +290,10 @@ std::expected<ShaderWrapper, std::string> read_wrapper(Bytes member) try {
     auto code = r.input;
     w.code_size = code.size();
     w.code_offset = member.size() - optional - code.size();
-    require(r.word() == 0x43425844, "Expected DXBC after resource tables");
-    r.take(20);
-    require(r.word() == code.size(), "DXBC length mismatch");
-    auto count = r.word();
-    require(count <= r.input.size() / 4, "Truncated DXBC part table");
-    size_t end = 32 + 4ULL * count;
-    std::vector<uint32_t> offsets;
-    while (count--)
-        offsets.push_back(r.word());
-    std::ranges::sort(offsets);
-    for (auto off : offsets) {
-        require(off == end, "DXBC part overlap or gap");
-        auto part = at(code, off);
-        auto tag = part.word(), length = part.word();
-        Reader data{part.take(length)};
-        end += 8ULL + length;
-        require(tag != 0x52444853 && tag != 0x58454853, "Legacy program in DXIL wrapper");
-        if (tag != 0x4c495844)
-            continue;
-        require(!w.dxil_size, "Repeated DXIL part");
-        w.stage = data.word() >> 16;
-        require(w.stage <= 15 && data.word() * 4ULL == length && data.word() == tag,
-                "Invalid DXIL program header");
-        data.word();
-        auto start = data.word(), size = data.word();
-        require(start >= 16 && size >= 4 && 8ULL + start + size <= length,
-                "Invalid DXIL bitcode range");
-        w.dxil_offset = w.code_offset + off + 16ULL + start;
-        w.dxil_size = size;
-        require(at(member, w.dxil_offset).word() == 0xdec04342, "Missing bitcode header");
-    }
-    require(end == code.size() && w.dxil_size, "Missing DXIL or trailing bytes");
+    auto program = dxbc::read(code).executable;
+    w.stage = program.stage;
+    w.dxil_offset = w.code_offset + program.offset;
+    w.dxil_size = program.bitcode.size();
     return w;
 } catch (const std::exception& e) {
     return std::unexpected(e.what());
