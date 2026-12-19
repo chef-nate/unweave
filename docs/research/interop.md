@@ -4,7 +4,7 @@ The asset library hosts framework-dependent .NET 10 in process. See
 [local discovery](../development/setup.md#local-discovery) for inputs and commands.
 
 1. `libs/asset/src/host.cpp` uses nethost to locate hostfxr and resolves the
-   five Cdecl bridge entry points once per process using the bridge runtime
+   Cdecl bridge entry points once per process using the bridge runtime
    configuration and `load_assembly_and_get_function_pointer`.
 2. `Session::open` passes UTF-8 path views to `libs/cue4parse-bridge/Bridge.cs`.
    A managed handle owns the provider until the native session closes.
@@ -265,7 +265,108 @@ index and total length agree with the stored stride.
 
 ### Integrated extraction checks
 
-The clean Linux Clang Release run on 13.11 covered 927 worlds in 32 selections twice in one session. Both passes returned 197,937 placements, 23,885 mesh reads, 17,261 materials, 23,551 texture metadata records and 46,744 resource slots matched by platform and archive hash. Counts are per selection and include reuse across selections. The run had zero failed mesh, material or texture reads. Each pass retained 1,029 unavailable LOD occurrences, six unresolved skeletal attachments, three empty convex shapes and two render targets without stored surfaces. Nine pixel formats were sampled. Only selected shader groups and texture surfaces were decoded.
+#### Milestone 1 review
+
+Starting point `7e93a37`. Linux, Clang Release, same local 13.11 cook.
+The scope is conventional geometry, material inputs and selected shader
+and image payloads. The following checks distinguish observed results from
+remaining gaps.
+
+| Area | Evidence and limits |
+| --- | --- |
+| Mount and identity | Missing inputs, invalid mappings, reopen and file descriptor checks, exact subobjects and cross-container parent in `valorant_13_11`. The v25 pipeline header supplies game build 6022148. Discovery alone cannot certify the release or mappings. |
+| Scene and geometry | Stream occurrences, absolute channels, template sources, ISM order, custom data, paint, collision and registry joins. The scaffold, Ascent tree UV2 and Canyon wall UV3 are controls. [Stored index width](#source-index-width) remains unknown for small indices. |
+| Lighting and images | Distinct HQ, AO, shadow and per-instance data. Metadata is separate from selected ordinary mip bytes. The cohort samples each linked format/class combination. Virtual tile assembly and runtime surfaces remain outside the ordinary decoder. |
+| Material inputs | `Material::properties` retains serialized root fields and nested `BasePropertyOverrides` including override bits. BasaltB has a stored cutoff without an override tag. UE 5.3 `MaterialInstance.cpp` tests the bit before applying the value. Preserve absence. Uniforms include layout name and flags, collection IDs, VT stacks and preshader name offsets. Full cache defaults, layer stacks and detecting every internally caught partial shader-map read remain open. |
+| Shader data | The session shares one successful immutable catalog across map runs. Cancelled or partial catalogs are never cached. Group reads compare the requested 12 bytes and resolved range against the TOC, preferring the archive owner. The pinned reader can accept a hash match. An altered index is rejected before a valid compressed read. StoneBrickWall tests check frozen ordinals, two wrappers and damaged ranges. Archive matches count slots, without claiming every member was decoded. |
+| Application | Shared run function, headless Ascent and interactive dashboard, cancellation, restart and partial diagnostics. The map path stays serial. The one/eight worker comparison applies only to detached mip decoding. There is no configurable production work budget or reader overlap. |
+
+#### Performance review
+
+The original shader phase rebuilt 28 archives, 43,612 maps and 352,758
+outputs per selection. Reusing the catalog reduced summed shader time from
+4.87 to 0.34 s over both passes and wall time from 66.17 to 61.25 s.
+The session retains the native catalog until close, and outstanding results
+share its lifetime. The application still builds the two platform hash sets
+per selection.
+
+A temporary managed probe compared identical two-pass reads with catalog
+reuse, before and after reusing the material projection stream. Reader-thread
+allocations from projection fell from 9.57 to 3.36 GB, process managed
+allocations from 78.55 to 72.32 GB, Gen 2 collections from 148 to 121 and
+GC pause time from 4.43 to 4.34 s. Wall time was 63.38 and 60.06 s.
+The largest stream capacity was 569,628 bytes in both runs. The stream is
+reset before each export. Native results own their contents. No package
+graph is retained by the stream.
+
+Peak RSS varied from 1,791 to 2,420 MiB in those instrumented runs.
+Allocation savings do not imply lower peak RSS. A separate run with
+`DOTNET_GCConserveMemory=5` took 61.38 s and peaked at 1,331 MiB.
+On the final clean build the same setting took 62.21 s and peaked at
+1,350 MiB, with the same reported data as the default run.
+This is an optional process setting. The library leaves runtime GC policy
+to the host. No forced collections or persistent cache were added.
+
+A cold Ascent `perf` sample at the starting commit attributed 37% of
+user cycles to JIT-generated code, 28% to CoreCLR, 15% to the JIT compiler,
+5% to Oodle and 1.7% to the native executable. At 1,392 samples this is
+a coarse breakdown. The managed reader remains the principal throughput
+constraint. A native pool for the small validation loops has limited scope
+to improve wall time. The [reader concurrency risks](#concurrent-reader-access)
+still apply.
+
+#### Final validation
+
+The clean Release build returned the same 250 cohort output rows as the
+starting run after removing timings, allocations and RSS and excluding the
+new totals lines. The comparison covers reported data. Individual checks sample payloads. Each pass covered 927 worlds, 197,937 placements, 23,885 mesh
+reads, 17,261 materials, 23,551 texture records and 46,744 matched slots
+with zero failed reads. The 1,029 unavailable LODs, six skeletal attachments,
+three empty hulls and two render targets per pass were unchanged.
+
+| Seconds across both passes | Starting commit | Reviewed build |
+| --- | ---: | ---: |
+| Levels | 23.95 | 24.14 |
+| Meshes | 17.03 | 16.69 |
+| Materials | 15.54 | 14.03 |
+| Texture metadata | 2.26 | 2.17 |
+| Shader inventory and matches | 4.87 | 0.34 |
+| Wall time including startup and checks | 66.17 | 59.55 |
+
+Host, initialization, mount, discovery and first virtual package took 34,
+166, 332, 97 and 297 ms. The process used 62.39 s user and 3.34 s system
+CPU (110%). Peak RSS rose from 1,878 MiB on the local starting run to
+2,430 MiB at Bonsai on pass two, 80 MiB above the earlier published peak.
+RSS after releasing each pass was 1,353 and 1,399 MiB. Peak memory remains
+sensitive to managed collection timing. Two passes cannot establish a bound.
+
+Cold Ascent Art A took 1.78 s wall at 549 MiB. The selected HQ lightmap
+took 1.04 s at 408 MiB including 16 ms to decode. The detached 32 MiB
+comparison matched every byte in 52–56 ms with one worker and 11–12 ms
+with eight. For three cold full Ascent runs, headless wall time ranged
+from 4.18 to 4.53 s. The dashboard reached its final status in 3.82 to
+4.51 s in a 180 × 50 pseudo-terminal. Median CPU including startup and
+exit was 5.48 s headless and 5.84 s interactive, including the result
+browser and redraws. The timing spread exceeds the difference in median
+wall time. Both showed 9,983 placements and 1,848 matched slots. A separate
+interactive run cancelled a repeat and completed the next request.
+
+All four Linux presets passed 11 tests with real inputs. Address and
+undefined behaviour checks ran with leak detection disabled. The native
+unit and regression tests also passed LeakSanitizer. A separate unsuppressed
+`asset_inputs` run reported 58,546 bytes in 83 allocations at exit with
+CoreCLR, globalization and ICU allocating frames. Hosted leak freedom
+remains unverified.
+
+The conventional extraction controls pass. Full milestone sign-off remains
+open for the stored width and production worker requirements above.
+Other debt includes the pinned private matrix accessor, repeated membership
+indexing, dashboard counter narrowing and the process-wide provider lock.
+No program analysis or material evaluation was added.
+
+#### Prior baseline
+
+The pre-review clean Linux Clang Release run on 13.11 covered 927 worlds in 32 selections twice in one session. Both passes returned 197,937 placements, 23,885 mesh reads, 17,261 materials, 23,551 texture metadata records and 46,744 resource slots matched by platform and archive hash. Counts are per selection and include reuse across selections. The run had zero failed mesh, material or texture reads. Each pass retained 1,029 unavailable LOD occurrences, six unresolved skeletal attachments, three empty convex shapes and two render targets without stored surfaces. Nine pixel formats were sampled. Only selected shader groups and texture surfaces were decoded.
 
 Both passes together took 66.68 s including startup and validation. Mounting took 333 ms. Peak RSS was 2,350 MiB, with 1,546 and 1,550 MiB after each pass. The earlier geometry review measured 2,170 MiB peak. Mesh reading now includes collision and took 9.08 and 8.09 s against the earlier 7.81 and 7.09 s. Reader-thread mesh allocations were approximately 11.1 GiB per pass. Material reads took 8.27 and 7.46 s, texture metadata 1.13 and 1.07 s and shader inventories 2.50 and 2.45 s. Repeated shader inventories are included once per selection. Ascent took 2.01 and 1.38 s in the mounted session.
 

@@ -21,6 +21,16 @@ Use the same preset name for all three commands.
 | `clang-sanitize` | Debug with AddressSanitizer and UndefinedBehaviorSanitizer on non-Windows hosts |
 | `gcc-debug` | Debug with GCC on Linux |
 
+On Linux, run the native-only sanitizer checks with leak detection enabled
+where the host allows thread inspection. Separate the tests that load CoreCLR
+when checking address and undefined behaviour errors. LeakSanitizer reports
+runtime and ICU allocations at process exit even for the failed-open test.
+
+```sh
+ctest --preset clang-sanitize -L 'unit|regression'
+ASAN_OPTIONS=detect_leaks=0 ctest --preset clang-sanitize -L integration
+```
+
 Each build has its own `build/<preset>/` directory and compilation database.
 Pass `-DBUILD_TESTING=OFF` at configure time to omit tests. Use `-DUNWEAVE_BUILD_ASSET=OFF` to omit the asset library, CLI and .NET requirement. Windows and macOS builds remain unverified.
 
@@ -165,6 +175,12 @@ The 13.11 snapshot has six unresolved skeletal attachments, three empty convex e
 ```sh
 build/clang-release/tests/asset_cohort
 ```
+
+To reduce peak managed memory during long runs, try setting
+`DOTNET_GCConserveMemory=5` for that command only. See the
+[review measurements](../research/interop.md#performance-review).
+`Session::shader_catalog` returns a shared immutable catalog for the mount.
+`Run::shaders` is empty when the request never reaches shader inventory.
 
 For the optional detached decode comparison, run the following with the same inputs. It loads Ascent, selects eight 1024² DXT5 mip payloads in path order, closes the session and compares all decoded bytes using one and eight native callers. Timings include output allocation and thread startup. Map traversal and provider calls remain serialized.
 
