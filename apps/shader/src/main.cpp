@@ -51,8 +51,11 @@ int main(int argc, char** argv) {
         std::cout << std::format("Input {} {} rows {} columns {}\n", input.id, input.name,
                                  input.rows, input.columns);
     for (auto& d : g.discards)
-        std::cout << std::format("Discard #{} predicate %{} guard %{} effective %{}\n", d.site,
-                                 uint32_t(d.predicate), uint32_t(d.guard), uint32_t(d.effective));
+        std::cout << std::format("Discard #{} predicate %{} guard %{} effective %{} {}\n", d.site,
+                                 uint32_t(d.predicate), uint32_t(d.guard), uint32_t(d.effective),
+                                 g.slice(d.effective).complete() ? "complete" : "partial");
+    if (!g.slice(g.discarded).complete())
+        std::cout << "Combined discard partial\n";
     for (auto& o : g.outputs) {
         auto c = o.component;
         auto slice = g.slice(o);

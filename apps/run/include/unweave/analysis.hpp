@@ -9,8 +9,9 @@ struct ShaderProgress {
         unsupported{}, malformed{}, failed_entries{}, complete{}, partial{}, discards{}, issues{},
         affected{}, parsed{}, verified{}, legacy{}, reflected{}, missing{}, invalid_stat{},
         graph_bytes{}, retained_bytes{}, reused{}, unchecked_stat{}, verification_failures{};
+    size_t no_outputs{}, partial_discards{}, unresolved_discard{}, entry_warnings{};
     bool limited() const {
-        return unsupported || malformed || partial || failed_entries || invalid_stat || issues;
+        return unsupported || malformed || partial || failed_entries || entry_warnings || issues;
     }
     double selection{}, reading{}, imports{}, tracing{}, reflection{}, elapsed{};
 };
@@ -56,14 +57,17 @@ struct ShaderResults {
         std::string error;
         bool unsupported{}, finished{};
         size_t complete{}, partial{}, discards{}, bytes{};
+        size_t partial_discards{};
+        bool unresolved_discard{};
         struct Gap {
             size_t sites{};
+            bool discard{};
             std::vector<shader::Component> components;
         };
         std::map<std::string, Gap> gaps;
     };
     struct Count {
-        size_t occurrences{}, programs{}, outputs{}, example{};
+        size_t occurrences{}, programs{}, entries{}, outputs{}, example{};
     };
     std::vector<Map> maps;
     std::vector<Entry> entries;

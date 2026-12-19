@@ -116,14 +116,20 @@ Explorer shader_results(const unweave::Run& run) {
                 if (program->unsupported)
                     status = "Unsupported";
                 else if (reason.empty()) {
-                    status = program->partial ? "Partial" : "Complete";
-                    detail = std::format("P{} · {} complete, {} partial, {} discards", *e.program,
-                                         program->complete, program->partial, program->discards);
+                    status = program->partial || program->unresolved_discard ? "Partial"
+                             : !program->gaps.empty()                        ? "Issues"
+                             : !e.diagnostics.empty()                        ? "Metadata"
+                                                                             : "Complete";
+                    detail = std::format("P{} · {} complete, {} partial, {} discards ({} partial)",
+                                         *e.program, program->complete, program->partial,
+                                         program->discards, program->partial_discards);
                     for (auto& [message, gap] : program->gaps) {
                         if (!reason.empty())
                             reason += " · ";
                         reason += std::format("{} ({} sites, {} components)", message, gap.sites,
                                               gap.components.size());
+                        if (gap.discard)
+                            reason += " · affects discard";
                         for (auto c : gap.components)
                             reason += std::format(" {}[{}].{}", c.element, c.row, c.column);
                     }
@@ -312,13 +318,16 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
             {"Decoded / unsupported", std::format("{} / {}", m.decoded, m.unsupported)},
             {"Malformed / entry errors", std::format("{} / {}", m.malformed, m.failed_entries)},
             {"Components full / partial", std::format("{} / {}", m.complete, m.partial)},
-            {"Discard sites / issues", std::format("{} / {}", m.discards, m.issues)},
-            {"STAT ok / missing / failed",
+            {"Discard sites / partial", std::format("{} / {}", m.discards, m.partial_discards)},
+            {"STAT read / missing / failed",
              std::format("{} / {} / {}", m.reflected, m.missing, m.invalid_stat)}};
         r.shaders = {"Decoded programs", int(m.decoded), int(m.unique)};
         s.events.push_back(
             {time, std::format("Worker sums · import {:.3f}s, trace {:.3f}s, reflection {:.3f}s",
                                m.imports, m.tracing, m.reflection)});
+        s.events.push_back(
+            {time, std::format("{} programs with unresolved discard · {} entries with diagnostics",
+                               m.unresolved_discard, m.entry_warnings)});
         if (run) {
             for (auto& [name, n] : run->analysis.profiles)
                 s.events.push_back(

@@ -180,7 +180,13 @@ ordinal. Many memberships can reference one entry. Several entries can
 share a single executable. Reflection counts refer to entries. Output,
 discard and operation counts refer to unique programs. A complete component
 has no reachable issue in its value, write or visibility slice. Several
-causes can affect the same component. Worker times overlap. Group time
+causes can affect the same component. Partial discard sites include both
+predicate and guard dependencies. The combined discard check also covers
+unknown effects in programs without explicit sites or outputs. A cause
+counts program issues once per executable and container diagnostics once
+per entry, including reused containers. STAT availability means it was
+read. Check entry diagnostics for conflicting or incomplete information.
+Worker times overlap. Group time
 includes provider access, decompression and copying into native memory.
 
 For downstream callers, link `unweave_run`, include `<unweave/run.hpp>` and

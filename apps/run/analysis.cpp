@@ -115,6 +115,15 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
         return;
     for (auto& issue : p.issues)
         ++result.gaps[issue.message].sites;
+    // An unknown effect can influence discard without an explicit discard
+    // site, even in programs with no output signature.
+    auto killed = g.slice(g.discarded);
+    result.unresolved_discard = !killed.complete();
+    for (auto i : killed.issues)
+        result.gaps.at(p.issues[i].message).discard = true;
+    if (result.unresolved_discard)
+        for (auto& d : g.discards)
+            result.partial_discards += !g.slice(d.effective).complete();
     for (auto& o : g.outputs) {
         auto slice = g.slice(o);
         if (slice.complete())
@@ -146,10 +155,14 @@ struct Work {
 };
 void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     auto& entry = out.entries[w.entry];
-    auto count = [&](const std::string& message, size_t sites = 1, size_t outputs = 0) {
+    auto cause = [&](const std::string& message) -> ShaderResults::Count& {
         auto& c = out.causes[message];
         if (!c.occurrences)
             c.example = w.entry;
+        return c;
+    };
+    auto count = [&](const std::string& message, size_t sites = 1, size_t outputs = 0) {
+        auto& c = cause(message);
         c.occurrences += sites;
         ++c.programs;
         c.outputs += outputs;
@@ -158,7 +171,9 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     ++p.processed;
     if (!entry.error.empty()) {
         ++p.failed_entries;
-        count(entry.error);
+        auto& c = cause(entry.error);
+        ++c.occurrences;
+        ++c.entries;
     }
     if (!entry.program)
         return;
@@ -168,16 +183,21 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     ++distribution.entries;
     using Stat = ShaderResults::Entry::Stat;
     p.unchecked_stat += entry.stat == Stat::unchecked;
+    p.reflection += w.reflection;
     if (program.error.empty() && entry.error.empty()) {
-        p.reflection += w.reflection;
         if (entry.stat == Stat::available)
             ++p.reflected;
         else if (entry.stat == Stat::failed)
             ++p.invalid_stat;
         else
             ++p.missing;
-        for (auto& d : entry.diagnostics)
-            count(d);
+        p.entry_warnings += !entry.diagnostics.empty();
+        for (auto it = entry.diagnostics.begin(); it != entry.diagnostics.end(); ++it) {
+            auto& c = cause(*it);
+            ++c.occurrences;
+            if (std::find(entry.diagnostics.begin(), it, *it) == it)
+                ++c.entries;
+        }
     }
     if (program.first != w.entry)
         return;
@@ -230,7 +250,10 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     p.graph_bytes += program.bytes;
     p.complete += program.complete;
     p.partial += program.partial;
+    p.no_outputs += !program.complete && !program.partial;
     p.discards += program.discards;
+    p.partial_discards += program.partial_discards;
+    p.unresolved_discard += program.unresolved_discard;
     p.affected += program.partial != 0;
     for (auto& [message, gap] : program.gaps) {
         count(message, gap.sites, gap.components.size());

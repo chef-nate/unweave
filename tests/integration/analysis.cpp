@@ -146,9 +146,9 @@ int main() try {
     auto& p = one.progress.analysis;
     check(!one.error && p.memberships == 50913 && p.selected == 4972 && p.processed == p.selected &&
               p.groups == 913 && p.unique == 2818 && p.decoded == p.unique && p.complete == 21261 &&
-              p.partial == 918 && p.affected == 57 && p.discards == 1282 &&
-              p.retained_bytes == p.graph_bytes && p.reflected == p.selected &&
-              p.unchecked_stat == 0 && p.reused == 2150 &&
+              p.partial == 918 && p.affected == 57 && p.discards == 1282 && !p.partial_discards &&
+              !p.unresolved_discard && !p.entry_warnings && p.retained_bytes == p.graph_bytes &&
+              p.reflected == p.selected && p.unchecked_stat == 0 && p.reused == 2150 &&
               one.analysis.profiles.at("ps_6_6").entries +
                       one.analysis.profiles.at("vs_6_6").entries ==
                   p.selected,
@@ -213,6 +213,20 @@ int main() try {
               std::ranges::none_of(
                   cancelled.analysis.entries, [](auto& e) { return e.analysis || e.wrapper; }),
           "Cancellation or summary retention");
+    auto store = run({.inputs = *inputs,
+                      .scope = ShaderScope::member,
+                      .member = "1E6BF7B93DF10C2BC43B07E8F56ABE36354683F4"});
+    auto& stats = store.progress.analysis;
+    check(!store.error && stats.decoded == 1 && stats.no_outputs == 1 && !stats.partial &&
+              !stats.discards && stats.unresolved_discard == 1 &&
+              store.analysis.programs.at(0).gaps.at("Unresolved discard effect").discard,
+          "Lost possible discard in a shader with no output signature");
+#ifdef CHECK_DASHBOARD
+    auto rows = dashboard::shader_results(store);
+    check(rows.records.at(0).cause == "Partial" &&
+              rows.records[0].reason.contains("affects discard"),
+          "Unresolved shader shown as complete");
+#endif
 } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";
     return 1;

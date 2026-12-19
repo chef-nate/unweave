@@ -91,6 +91,10 @@ int main(int argc, char** argv) {
         std::cout << std::format(
             "{} exact container reuses, {} unchecked STAT, {} verification failures\n", a.reused,
             a.unchecked_stat, a.verification_failures);
+        std::cout << std::format(
+            "{} programs without output components, {} partial discard sites, {} programs with "
+            "unresolved combined discard, {} entries with diagnostics\n",
+            a.no_outputs, a.partial_discards, a.unresolved_discard, a.entry_warnings);
         for (auto& [name, n] : out.profiles)
             std::cout << std::format(
                 "Profile {} {} programs, {} entries, {} decoded, {} unsupported, {} malformed, {} "
@@ -104,10 +108,11 @@ int main(int argc, char** argv) {
         for (auto& [message, count] : out.causes) {
             auto& e = out.entries[count.example];
             auto& archive = result.shaders->archives[e.archive];
-            std::cout << std::format(
-                "{} occurrences, {} cases, {} affected components · {} [{}:{} {}]\n",
-                count.occurrences, count.programs, count.outputs, message, e.archive, e.index,
-                archive.shaders[e.index].hash);
+            std::cout << std::format("{} occurrences, {} program cases, {} entry cases, {} "
+                                     "affected components · {} [{}:{} {}]\n",
+                                     count.occurrences, count.programs, count.entries,
+                                     count.outputs, message, e.archive, e.index,
+                                     archive.shaders[e.index].hash);
         }
         std::cout << std::format("Wall catalog {:.4f}s, analysis {:.4f}s ({:.1f} programs/s) "
                                  "including selection {:.4f}s and group reads {:.4f}s. Worker sums "
