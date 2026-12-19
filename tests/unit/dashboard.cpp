@@ -205,6 +205,16 @@ void check_availability() {
 int main() try {
     check_availability();
     unweave::Run fixture{};
+    auto& mesh = fixture.geometry["mesh"].value();
+    auto& lod = mesh.lods.emplace_back();
+    lod.positions.resize(1);
+    lod.basis.resize(1);
+    lod.indices.values = {0, 0, 0};
+    lod.sections.emplace_back();
+    lod.issues.emplace_back("Inconsistent section");
+    check(lod.available() && results(fixture).records.at(0).cause == "Partial",
+          "available buffers do not hide LOD diagnostics");
+    fixture.geometry.clear();
     fixture.progress.status = unweave::Status::partial;
     fixture.diagnostics = {{unweave::Phase::meshes, "mesh, \"one\"", false, "Empty hull"},
                            {unweave::Phase::textures, "other", true}};

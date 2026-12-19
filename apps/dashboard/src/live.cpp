@@ -44,10 +44,13 @@ Explorer results(const unweave::Run& run) {
         if (m) {
             auto available =
                 std::ranges::count_if(m->lods, [](auto& lod) { return lod.available(); });
+            bool partial =
+                !m->issues.empty() || size_t(available) != m->lods.size() ||
+                std::ranges::any_of(m->lods, [](auto& lod) { return !lod.issues.empty(); });
             asset(m->identity, "Mesh",
                   std::format("{} / {} LODs, {} slots, {} shapes", available, m->lods.size(),
                               m->materials.size(), m->collision ? m->collision->shapes.size() : 0),
-                  m->issues.empty() && size_t(available) == m->lods.size() ? "Read" : "Partial");
+                  partial ? "Partial" : "Read");
         }
     for (auto& [_, m] : run.materials)
         if (m)
