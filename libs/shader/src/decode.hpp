@@ -14,6 +14,6 @@ inline void require(bool ok, const char* message) {
 }
 using Pointees = llvm::DenseMap<llvm::Metadata*, llvm::Type*>;
 std::string type_name(llvm::Type*);
-void metadata(llvm::Module&, const Pointees&, Program&, const Options*);
+llvm::Function* metadata(llvm::Module&, const Pointees&, Program&, const Options*);
 void reflect(Analysis&, Program);
 } // namespace unweave::shader

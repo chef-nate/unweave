@@ -13,7 +13,7 @@ if(NOT LLVM_VERSION_MAJOR EQUAL 23)
 endif()
 
 add_library(unweave_shader STATIC src/analyse.cpp src/metadata.cpp src/operations.cpp
-    src/computation.cpp src/trace.cpp src/control.cpp src/bindings.cpp)
+    src/computation.cpp src/trace.cpp src/control.cpp src/bindings.cpp src/storage.cpp)
 target_include_directories(unweave_shader PUBLIC include PRIVATE dxc)
 target_include_directories(unweave_shader SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(unweave_shader PRIVATE unweave_dxbc)
@@ -28,7 +28,7 @@ if(BUILD_TESTING)
     add_executable(shader_decode "${PROJECT_SOURCE_DIR}/tests/unit/shader.cpp"
         "${PROJECT_SOURCE_DIR}/tests/unit/trace.cpp")
     target_include_directories(shader_decode SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
-    target_link_libraries(shader_decode PRIVATE unweave_shader)
+    target_link_libraries(shader_decode PRIVATE unweave_shader unweave_dxbc)
     if(TARGET LLVM AND LLVM_LINK_LLVM_DYLIB)
         target_link_libraries(shader_decode PRIVATE LLVM)
     else()

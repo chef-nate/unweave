@@ -1,5 +1,5 @@
 #include "DxilConstants.h"
-#include "trace.hpp"
+#include "decode.hpp"
 #include <algorithm>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/Metadata.h>
@@ -233,7 +233,8 @@ void annotations(llvm::Module& module, Program& p) {
 }
 } // namespace
 
-void metadata(llvm::Module& module, const Pointees& pointees, Program& p, const Options* options) {
+llvm::Function* metadata(llvm::Module& module, const Pointees& pointees, Program& p,
+                         const Options* options) {
     auto model = tuple(named(module, "dx.shaderModel"), 3);
     require(version(named(module, "dx.version")) == p.dxil &&
                 text(model[0]) == (p.stage == Stage::vertex ? "vs" : "ps") &&
@@ -269,8 +270,7 @@ void metadata(llvm::Module& module, const Pointees& pointees, Program& p, const 
     }
     resources(list, pointees, p);
     annotations(module, p);
-    if (function)
-        Trace(*function, p, options->outputs);
+    return function;
 }
 
 void reflect(Analysis& out, Program stat) {

@@ -1,3 +1,4 @@
+#include "executable.hpp"
 #include "shader_fixture.hpp"
 #include <iostream>
 #include <llvm/AsmParser/Parser.h>
@@ -195,6 +196,35 @@ declare %dx.types.Handle @dx.op.createHandle(i32,i8,i32,i32,i1)
           "Legacy unbounded range");
 }
 
+void inventory() {
+    auto audit = [](std::string source) {
+        auto bytes = container({{"DXIL", program(assemble(source))}});
+        ImportStats stats;
+        auto result = import_program(unweave::dxbc::read(bytes).executable, {}, stats, true);
+        check(result && stats.verified, "Expected a verified module");
+        return stats.storage;
+    };
+    auto args = audit(replace(pixel, "ret void", "call void @f(i8 4)\nret void") +
+                      "\ndeclare void @f(i8)\n");
+    check(args.byte_argument && !args.byte_storage && !args.other_pointer,
+          "Scalar arguments are not memory");
+    auto memory = audit(replace(pixel, "ret void", R"(
+      %a = alloca [2 x { i8, i32 }]
+      %b = getelementptr [2 x { i8, i32 }], ptr %a, i32 0, i32 1, i32 0
+      %v = load i8, ptr %b
+      store i8 %v, ptr %b
+      ret void
+    )"));
+    check(memory.allocations && memory.geps && memory.aggregates && memory.loads && memory.stores &&
+              memory.byte_storage,
+          "Missing nested i8 storage");
+    auto globals = audit(std::string(pixel) + R"(
+      @words = global [4 x i32] zeroinitializer
+      @address = global ptr getelementptr (i8, ptr @words, i32 2)
+    )");
+    check(globals.globals && globals.expressions && globals.geps && globals.byte_storage,
+          "Missing constant GEP");
+}
 void signatures() {
     auto source = replace(pixel, "null, null, null", "!3, null, null");
     source += R"(
@@ -232,6 +262,7 @@ int main() try {
     import();
     ranges();
     legacy_handle();
+    inventory();
     signatures();
     trace_tests();
 } catch (const std::exception& e) {

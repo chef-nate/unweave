@@ -1,7 +1,9 @@
 #include "DxilConstants.h"
-#include "decode.hpp"
 #include "dxbc.hpp"
+#include "executable.hpp"
+#include "trace.hpp"
 #include <algorithm>
+#include <chrono>
 #include <llvm/Bitcode/BitcodeReader.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DiagnosticInfo.h>
@@ -14,7 +16,9 @@
 #include <utility>
 
 namespace unweave::shader {
+void inventory(const llvm::Module&, ImportStats::Storage&);
 namespace {
+using Clock = std::chrono::steady_clock;
 namespace dx = hlsl::DXIL;
 // DXC serializes component types and system values in the container's
 // D3D numbering, independently of the DXIL metadata enums.
@@ -89,7 +93,7 @@ constexpr auto native =
     "e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64";
 
 void decode(const dxbc::Program& header, Program& p, std::vector<std::string>& diagnostics,
-            const Options* options = nullptr) {
+            const Options* options = nullptr, ImportStats* stats = nullptr, bool audit = false) {
     struct Log {
         std::vector<std::string>& diagnostics;
         bool reflection;
@@ -113,12 +117,16 @@ void decode(const dxbc::Program& header, Program& p, std::vector<std::string>& d
     llvm::ParserCallbacks callbacks(
         [&](llvm::StringRef triple, llvm::StringRef layout) -> std::optional<std::string> {
             p.layout = layout.str();
+            if (stats)
+                stats->layout = p.layout;
             unsupported = triple != "dxil-ms-dx" || (layout != legacy && layout != native);
             if (unsupported || layout != legacy)
                 return std::nullopt;
             // Import only. LLVM's resulting i8 strides, padding and implied memory
             // alignments cannot be used to reconstruct original pointer accesses.
             p.legacy_override = true;
+            if (stats)
+                stats->legacy = true;
             return layout.str().replace(layout.find("i8:32"), 5, "i8:8");
         });
     Pointees pointees;
@@ -141,6 +149,8 @@ void decode(const dxbc::Program& header, Program& p, std::vector<std::string>& d
             throw dxbc::Unsupported("Unsupported DXIL triple or layout: " + reason);
         throw std::runtime_error("DXIL import: " + reason);
     }
+    if (stats)
+        stats->parsed = true;
     if (unsupported || p.layout.empty())
         throw dxbc::Unsupported("Unsupported DXIL triple or layout");
     if (!messages.error.empty())
@@ -149,19 +159,37 @@ void decode(const dxbc::Program& header, Program& p, std::vector<std::string>& d
     llvm::raw_string_ostream log(reason);
     if (llvm::verifyModule(**module, &log))
         throw std::runtime_error("DXIL verification: " + reason);
-    metadata(**module, pointees, p, options);
+    if (stats)
+        stats->verified = true;
+    if (audit)
+        inventory(**module, stats->storage);
+    if (header.stage > 1)
+        throw dxbc::Unsupported("Unsupported shader stage");
+    if (auto* entry = metadata(**module, pointees, p, options)) {
+        auto start = Clock::now();
+        Trace(*entry, p, options->outputs);
+        stats->trace = std::chrono::duration<double>(Clock::now() - start).count();
+    }
 }
 } // namespace
 
-std::expected<Analysis, Error> analyse(dxbc::Bytes bytes, Options options) try {
-    auto container = dxbc::read(bytes);
-    auto& code = container.executable;
+void Executable::release_computation() {
+    auto& p = *program;
+    Program declarations{p.stage, p.model, p.dxil, std::move(p.layout)};
+    declarations.inputs = std::move(p.inputs);
+    declarations.outputs = std::move(p.outputs);
+    declarations.resources = std::move(p.resources);
+    p = std::move(declarations);
+}
+std::expected<Executable, Error> import_program(const dxbc::Program& code, Options options,
+                                                ImportStats& stats, bool audit) try {
     auto program = std::make_shared<Program>();
     auto& p = *program;
     p.model = {code.model >> 4, code.model & 15};
     p.dxil = {dx::GetDxilVersionMajor(code.version), dx::GetDxilVersionMinor(code.version)};
-    if (code.stage > 1 || p.model.major != 6 || p.model.minor > dx::kDxilReleasedMinor ||
-        p.dxil.major != 1 || p.dxil.minor > dx::kDxilReleasedMinor)
+    if ((code.stage > 1 && !audit) || p.model.major != 6 ||
+        p.model.minor > dx::kDxilReleasedMinor || p.dxil.major != 1 ||
+        p.dxil.minor > dx::kDxilReleasedMinor)
         throw dxbc::Unsupported("Expected a DXIL 1.x SM6 vertex or pixel shader");
     if (code.version != dx::MakeDxilVersion(1, p.model.minor))
         throw std::runtime_error("DXIL version disagrees with shader model");
@@ -170,6 +198,24 @@ std::expected<Analysis, Error> analyse(dxbc::Bytes bytes, Options options) try {
         (options.model && *options.model != p.model))
         return std::unexpected(Error{Failure::mismatch, "Unexpected shader stage or model"});
 
+    Executable executable{program};
+    auto start = Clock::now();
+    decode(code, p, executable.diagnostics, &options, &stats, audit);
+    stats.import = std::chrono::duration<double>(Clock::now() - start).count() - stats.trace;
+    return executable;
+} catch (const SelectionError& e) {
+    return std::unexpected(Error{Failure::mismatch, e.what()});
+} catch (const dxbc::Unsupported& e) {
+    return std::unexpected(Error{Failure::unsupported, e.what()});
+} catch (const std::runtime_error& e) {
+    return std::unexpected(Error{Failure::malformed, e.what()});
+}
+
+std::expected<Analysis, Error> inspect(const dxbc::Container& container,
+                                       const Executable& executable) try {
+    auto& code = container.executable;
+    auto& program = executable.program;
+    auto& p = *program;
     Analysis result{program, {code.offset, code.bitcode.size()}};
     bool input = false, output = false;
     const dxbc::Part* stat = nullptr;
@@ -193,7 +239,7 @@ std::expected<Analysis, Error> analyse(dxbc::Bytes bytes, Options options) try {
             result.psv = {part.offset, part.bytes.size()};
         }
     }
-    decode(code, p, result.diagnostics, &options);
+    result.diagnostics = executable.diagnostics;
     reconcile(result, true);
     reconcile(result, false);
     if (!stat || duplicate)
@@ -213,8 +259,17 @@ std::expected<Analysis, Error> analyse(dxbc::Bytes bytes, Options options) try {
             result.diagnostics.push_back(std::string("Unavailable STAT reflection: ") + e.what());
         }
     return result;
-} catch (const SelectionError& e) {
-    return std::unexpected(Error{Failure::mismatch, e.what()});
+} catch (const std::runtime_error& e) {
+    return std::unexpected(Error{Failure::malformed, e.what()});
+}
+
+std::expected<Analysis, Error> analyse(dxbc::Bytes bytes, Options options) try {
+    auto container = dxbc::read(bytes);
+    ImportStats stats;
+    auto executable = import_program(container.executable, options, stats);
+    if (!executable)
+        return std::unexpected(executable.error());
+    return inspect(container, *executable);
 } catch (const dxbc::Unsupported& e) {
     return std::unexpected(Error{Failure::unsupported, e.what()});
 } catch (const std::runtime_error& e) {
