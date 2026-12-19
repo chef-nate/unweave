@@ -105,6 +105,7 @@ struct Sample {
     uint32_t opcode;
     std::optional<size_t> texture, sampler; // Indices in Program::handles.
     NodeId node = NodeId::none;
+    bool comparison{};
 };
 struct Program {
     Stage stage;

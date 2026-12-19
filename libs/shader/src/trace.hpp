@@ -46,7 +46,8 @@ class Trace {
     void operations();
     void control();
     void outputs();
-    void read(llvm::CallBase&, uint32_t opcode, const Handle*);
+    void read(llvm::CallBase&, uint32_t opcode);
+    void bindings();
     llvm::Type* signature_type(const SignatureElement&) const;
     void signature(llvm::CallBase&, uint32_t opcode);
     NodeId guard(llvm::Instruction& inst) const {

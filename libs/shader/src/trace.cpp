@@ -22,6 +22,7 @@ Trace::Trace(llvm::Function& function, Program& program, std::span<const Compone
     outputs();
     for (size_t i = 0; i < pending.size(); ++i)
         lower(std::move(pending[i]));
+    bindings();
 }
 
 uint32_t Trace::type(llvm::Type* ty) {

@@ -345,7 +345,7 @@ declare %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32,%dx.types.Handle,i32,i
 !16 = !{i32 0,ptr undef,!"s",i32 0,i32 3,i32 2,i32 0,null}
 !17 = !{i32 0,i32 9}
 !18 = !{i32 1,ptr undef,!"raw",i32 0,i32 6,i32 1,i32 11,i32 0,null}
-!19 = !{i32 2,ptr undef,!"structured",i32 0,i32 7,i32 1,i32 12,i32 0,!20}
+!19 = !{i32 2,ptr undef,!"structured",i32 0,i32 7,i32 2,i32 12,i32 0,!20}
 !20 = !{i32 1,i32 32}
 )";
 void accesses() {
@@ -392,6 +392,8 @@ join:
  %a = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 0,i32 4,i1 false)
  %s = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 3,i32 0,i32 3,i1 false)
  %x = call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 99,%dx.types.Handle %a,%dx.types.Handle %s,float %u,float %u,float undef,float undef,i32 undef,i32 undef,i32 undef,float undef)
+ %pick = select i1 %test, %dx.types.Handle %a, %dx.types.Handle undef
+ %y = call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 60,%dx.types.Handle %pick,%dx.types.Handle %s,float %u,float %u,float undef,float undef,i32 undef,i32 undef,i32 undef,float undef)
  %r = extractvalue %dx.types.ResRet.f32 %x, 0
  call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %r)
  call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %u)
@@ -404,13 +406,20 @@ join:
               partial.slice(out(partial, 1).value).complete() &&
               reaches(partial, out(partial, 0).value, unsupported->samples[0].node),
           "Unsupported sample signature was lost or blocked independent outputs");
+    auto& missing = unsupported->samples.at(1);
+    check(!partial.slice(missing.node).complete() && missing.sampler == 1 && !missing.texture,
+          "Undefined texture choice hid an independent sampler");
     auto buffers = trace(shader(R"(
  %c = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 2,i32 0,i32 3,i1 false)
  %r = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 1,i32 6,i1 false)
  %s = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 2,i32 7,i1 false)
  %a = call float @dx.op.cbufferLoad.f32(i32 58,%dx.types.Handle %c,i32 36,i32 4)
  %b = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139,%dx.types.Handle %r,i32 48,i32 undef,i8 3,i32 4)
- %d = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139,%dx.types.Handle %s,i32 3,i32 12,i8 15,i32 4)
+ %s2 = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 2,i32 8,i1 false)
+ %pick = select i1 %test, %dx.types.Handle %s, %dx.types.Handle %s2
+ %d = call %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32 139,%dx.types.Handle %pick,i32 3,i32 12,i8 15,i32 4)
+ %invalid = select i1 %test, %dx.types.Handle %c, %dx.types.Handle %r
+ %mixed = call float @dx.op.cbufferLoad.f32(i32 58,%dx.types.Handle %invalid,i32 36,i32 4)
  %enabled = extractvalue %dx.types.ResRet.f32 %b, 1
  %masked = extractvalue %dx.types.ResRet.f32 %b, 2
  call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %enabled)
@@ -423,6 +432,9 @@ join:
               h.reads.at(1).byte_offset(h, 1) == 52 && !h.reads[1].byte_offset(h, 2) &&
               h.reads.at(2).byte_offset(h, 2) == 116,
           "Byte, mask or stride addressing");
+    check(h.slice(h.reads[2].node).complete() && !h.slice(h.reads.at(3).node).complete() &&
+              !h.reads[3].byte_offset(h, 0),
+          "Incompatible handle alternative accepted as a cbuffer");
     check(h.slice(out(h, 0).value).complete() && !h.slice(out(h, 1).value).complete(),
           "Masked lane contaminated the whole buffer access");
 }

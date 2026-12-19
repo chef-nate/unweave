@@ -13,7 +13,7 @@ if(NOT LLVM_VERSION_MAJOR EQUAL 23)
 endif()
 
 add_library(unweave_shader STATIC src/analyse.cpp src/metadata.cpp src/operations.cpp
-    src/computation.cpp src/trace.cpp src/control.cpp)
+    src/computation.cpp src/trace.cpp src/control.cpp src/bindings.cpp)
 target_include_directories(unweave_shader PUBLIC include PRIVATE dxc)
 target_include_directories(unweave_shader SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_link_libraries(unweave_shader PRIVATE unweave_dxbc)

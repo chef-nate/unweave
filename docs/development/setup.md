@@ -127,7 +127,11 @@ shared program, keyed by the program and the relevant node or use.
 
 A declared handle's `resource` indexes `Program::resources`. Absolute
 register index and relative array offset are separate. Heap references stay
-symbolic. A trace preserves numerical operations without evaluating them.
+symbolic. For a select or phi of handles, read addressing is available when
+the alternatives agree on the addressing mode and stride. Conflicts leave
+the access and its alternatives in the graph with a local issue.
+
+A trace preserves numerical operations without evaluating them.
 Iteration, opaque call effects, UAV dependencies and uncertain memory
 accesses can leave reachable issues. Only simple same-block scalar loads
 from native-layout stack slots with proven stores are resolved.

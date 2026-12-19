@@ -177,74 +177,6 @@ Handle creation(CallBase& call, Site site, Origin origin, const Sites& sites, Pr
     return h;
 }
 
-void check_annotation(const Program& p, const Handle& h) {
-    const auto& a = *h.properties;
-    if (!h.resource) {
-        if (h.source) {
-            auto origin = p.handles[*h.source].origin;
-            require((origin == Origin::sampler_heap) == (a.kind == uint32_t(ResourceKind::Sampler)),
-                    "Annotation disagrees with descriptor heap");
-        }
-        return;
-    }
-    auto& r = p.resources[*h.resource];
-    require(r.binding.kind == a.kind && (r.binding.category == ResourceClass::uav) == a.uav &&
-                (!a.stride || !r.stride || a.stride == r.stride) &&
-                (!a.bytes || !r.bytes || a.bytes == r.bytes) &&
-                (!a.component || !r.component || a.component == r.component),
-            "Handle annotation disagrees with declaration");
-}
-
-void check_binding(const Program& p, const Sample& sample, bool sampler, CallBase& call,
-                   bool comparison) {
-    auto index = sampler ? sample.sampler : sample.texture;
-    if (!index)
-        return;
-    auto& h = p.handles[*index];
-    require(h.origin != (sampler ? Origin::resource_heap : Origin::sampler_heap),
-            "Wrong sample descriptor heap");
-    const Resource* r = h.resource ? &p.resources[*h.resource] : nullptr;
-    if (r)
-        require(r->binding.category == (sampler ? ResourceClass::sampler : ResourceClass::srv),
-                "Wrong sample resource class");
-    if (sampler) {
-        if (r)
-            require(r->sampler_kind == uint32_t(comparison), "Wrong sampler comparison mode");
-        if (h.properties)
-            require(h.properties->kind == uint32_t(ResourceKind::Sampler) &&
-                        h.properties->comparison_or_counter == comparison,
-                    "Invalid sampler annotation");
-        return;
-    }
-    if (!r && !h.properties)
-        return;
-    ResourceKind kind = ResourceKind(r ? r->binding.kind : h.properties->kind);
-    require(dx::IsAnyTexture(kind) && kind != ResourceKind::Texture2DMS &&
-                kind != ResourceKind::Texture2DMSArray &&
-                !(kind == ResourceKind::Texture3D && comparison),
-            "Invalid sampled texture kind");
-    unsigned coords = kind == ResourceKind::Texture1D || kind == ResourceKind::Texture1DArray   ? 1
-                      : kind == ResourceKind::Texture2D || kind == ResourceKind::Texture2DArray ? 2
-                                                                                                : 3;
-    unsigned offsets = dx::IsAnyTextureCube(kind) ? 0 : coords;
-    if (dx::IsAnyArrayTexture(kind))
-        ++coords;
-    for (unsigned i = 0; i < 4; ++i)
-        require(llvm::isa<llvm::UndefValue>(
-                    call.getArgOperand(operand::kTextureSampleCoord0OpIdx + i)) == (i >= coords),
-                "Sample coordinates disagree with texture dimension");
-    bool has_offsets =
-        !llvm::isa<llvm::UndefValue>(call.getArgOperand(operand::kTextureSampleOffset0OpIdx));
-    for (unsigned i = 0; i < 3; ++i) {
-        auto* v = call.getArgOperand(operand::kTextureSampleOffset0OpIdx + i);
-        require(llvm::isa<llvm::UndefValue>(v) == (!has_offsets || i >= offsets),
-                "Sample offsets disagree with texture dimension");
-        if (has_offsets && i < offsets && p.model.minor < 7) {
-            int32_t offset = int32_t(constant(v, 32));
-            require(offset >= -8 && offset <= 7, "Sample offset out of range");
-        }
-    }
-}
 llvm::StringRef suffix(llvm::Type* type) {
     if (type->isFloatTy())
         return "f32";
@@ -309,13 +241,13 @@ bool check_math(CallBase& c, Op op) {
     return true;
 }
 
-bool optional_slot(const Graph& graph, const Node& n, unsigned i, unsigned count) {
+bool optional_slot(const Node& n, unsigned i, unsigned count) {
     if (n.kind == Kind::input)
         return i == 4; // Vertex axis.
     if (n.kind == Kind::read) {
         if (Op(n.dxil) == Op::TextureLoad)
             return i > 3;
-        return i == 3 && graph.reads[n.index].address != Address::structured;
+        return i == 3 && (Op(n.dxil) == Op::BufferLoad || Op(n.dxil) == Op::RawBufferLoad);
     }
     if (n.kind != Kind::sample || n.issue != UINT32_MAX || i < 4)
         return false;
@@ -393,7 +325,7 @@ void Trace::signature(CallBase& c, uint32_t opcode) {
     }
 }
 
-void Trace::read(CallBase& c, uint32_t opcode, const Handle* h) {
+void Trace::read(CallBase& c, uint32_t opcode) {
     auto op = Op(opcode);
     bool legacy = op == Op::CBufferLoadLegacy, linear = op == Op::CBufferLoad;
     bool texture = op == Op::TextureLoad, raw = op == Op::RawBufferLoad;
@@ -446,45 +378,13 @@ void Trace::read(CallBase& c, uint32_t opcode, const Handle* h) {
     }
     if (linear || raw)
         r.alignment = constant(c.getArgOperand(count - 1), 32);
-    auto* resource = h && h->resource ? &p.resources[*h->resource] : nullptr;
-    auto* props = h && h->properties ? &*h->properties : nullptr;
-    auto kind = ResourceKind(resource ? resource->binding.kind : props ? props->kind : 0);
-    if (legacy || linear) {
-        require(!resource || resource->binding.category == ResourceClass::cbuffer,
-                "Expected cbuffer handle");
-        r.address = legacy ? Address::legacy_row : Address::linear_bytes;
-        r.stride = legacy ? 16 : 1;
-    } else if (texture) {
-        require(kind == ResourceKind::Invalid || dx::IsAnyTexture(kind), "Expected texture handle");
-        r.address = Address::texel;
-    } else if (!raw && kind == ResourceKind::TypedBuffer)
-        r.address = Address::typed_element;
-    else if (kind == ResourceKind::RawBuffer) {
-        r.address = Address::raw_bytes;
-        r.stride = 1;
-    } else if (kind == ResourceKind::StructuredBuffer) {
-        r.address = Address::structured;
-        r.stride = props ? props->stride.value_or(0) : resource->stride.value_or(0);
-        r.offset = value(c.getArgOperand(3));
-    }
     auto& node = g.nodes[uint32_t(id)];
     node.kind = Kind::read;
     node.index = uint32_t(g.reads.size());
-    if (r.address == Address::unresolved || (r.address == Address::structured && !r.stride))
-        issue(node, "Unknown buffer addressing or structure stride");
-    if ((resource && resource->binding.category == ResourceClass::uav) || (props && props->uav))
-        issue(node, "Unresolved UAV memory effects");
     g.reads.push_back(r);
 }
 
 void Trace::operations() {
-    llvm::DenseMap<Value*, size_t> handles;
-    llvm::SmallVector<CallBase*> annotations, reads;
-    struct PendingSample {
-        CallBase* call;
-        const SampleOp& op;
-    };
-    llvm::SmallVector<PendingSample> samples;
     auto unknown = [&](CallBase& call) {
         if (!call.onlyReadsMemory() || !call.doesNotThrow() || !call.willReturn()) {
             auto id = value(&call);
@@ -520,7 +420,18 @@ void Trace::operations() {
         auto [name, overload] = fn->getName().drop_front(6).split('.');
         auto sample = std::ranges::find(sample_ops, name, &SampleOp::name);
         if (sample != std::end(sample_ops)) {
-            samples.push_back({call, *sample});
+            auto& s = p.samples.emplace_back(site, uint32_t(op));
+            s.node = value(call);
+            auto& node = g.nodes[uint32_t(s.node)];
+            node.kind = Kind::sample;
+            node.index = uint32_t(p.samples.size() - 1);
+            try {
+                require(op == sample->code, "Sample opcode and callee disagree");
+                check_sample(*call, *sample, overload, p.model);
+                s.comparison = sample->comparison;
+            } catch (const std::runtime_error& e) {
+                issue(node, e.what());
+            }
             continue;
         }
         if (op == Op::LoadInput || op == Op::StoreOutput) {
@@ -540,7 +451,12 @@ void Trace::operations() {
         }
         if (op == Op::CBufferLoad || op == Op::CBufferLoadLegacy || op == Op::BufferLoad ||
             op == Op::RawBufferLoad || op == Op::TextureLoad) {
-            reads.push_back(call);
+            try {
+                read(*call, uint32_t(op));
+            } catch (const std::runtime_error& e) {
+                auto id = value(call);
+                issue(g.nodes[uint32_t(id)], e.what());
+            }
             continue;
         }
         auto matches = [&](Op expected, llvm::StringRef callee) {
@@ -564,7 +480,6 @@ void Trace::operations() {
             Handle h{site, Origin::annotation};
             h.properties = annotation(call->getArgOperand(2));
             p.handles.push_back(h);
-            annotations.push_back(call);
         } else {
             if (!math(op))
                 unknown(*call);
@@ -572,62 +487,8 @@ void Trace::operations() {
         }
         auto id = value(call);
         p.handles.back().node = id;
-        handles[call] = p.handles.size() - 1;
         g.nodes[uint32_t(id)].kind = Kind::handle;
-        g.nodes[uint32_t(id)].index = uint32_t(handles[call]);
-    }
-    // A dominating definition may occur later in physical block order.
-    // Selects and phis remain ordered choices in the operand graph.
-    auto lookup = [&](CallBase* call, unsigned operand) -> std::optional<size_t> {
-        auto it = handles.find(call->getArgOperand(operand));
-        if (it != handles.end())
-            return it->second;
-        return {};
-    };
-    for (auto* call : annotations) {
-        auto& h = p.handles[handles.at(call)];
-        h.source = lookup(call, 1);
-        if (!h.source)
-            continue;
-        auto& origin = p.handles[*h.source];
-        require(origin.origin != Origin::annotation, "Repeated handle annotation");
-        h.resource = origin.resource;
-        h.index = origin.index;
-        h.dynamic_index = origin.dynamic_index;
-        h.array_offset = origin.array_offset;
-        h.nonuniform = origin.nonuniform;
-        check_annotation(p, h);
-    }
-    for (auto [call, spec] : samples) {
-        auto code = constant(call->getArgOperand(0), 32);
-        auto& s = p.samples.emplace_back(sites.at(call), code);
-        s.node = value(call);
-        auto& node = g.nodes[uint32_t(s.node)];
-        node.kind = Kind::sample;
-        node.index = uint32_t(p.samples.size() - 1);
-        // Even an unknown signature denotes an occurrence. Keep its raw
-        // arguments available, without assuming the binding positions.
-        try {
-            require(code == uint32_t(spec.code), "Sample opcode and callee disagree");
-            auto suffix = call->getCalledFunction()->getName().drop_front(6).split('.').second;
-            check_sample(*call, spec, suffix, p.model);
-            s.texture = lookup(call, operand::kTextureSampleTexHandleOpIdx);
-            s.sampler = lookup(call, operand::kTextureSampleSamplerHandleOpIdx);
-            check_binding(p, s, false, *call, spec.comparison);
-            check_binding(p, s, true, *call, spec.comparison);
-        } catch (const std::runtime_error& e) {
-            issue(node, e.what());
-        }
-    }
-    for (auto* c : reads) {
-        require(c->arg_size() >= 2, "Missing read handle");
-        auto h = lookup(c, 1);
-        try {
-            read(*c, constant(c->getArgOperand(0), 32), h ? &p.handles[*h] : nullptr);
-        } catch (const std::runtime_error& e) {
-            auto id = value(c);
-            issue(g.nodes[uint32_t(id)], e.what());
-        }
+        g.nodes[uint32_t(id)].index = uint32_t(p.handles.size() - 1);
     }
 }
 
@@ -649,20 +510,13 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
     for (unsigned i = dxil ? 1 : 0; i < c.arg_size(); ++i) {
         auto* arg = c.getArgOperand(i);
         if (llvm::isa<llvm::UndefValue>(arg) && !llvm::isa<llvm::PoisonValue>(arg) &&
-            optional_slot(g, n, i, c.arg_size())) {
+            optional_slot(n, i, c.arg_size())) {
             args.push_back(unused_slot(arg->getType()));
         } else
             args.push_back(value(arg));
     }
-    if (n.kind == Kind::input)
+    if (n.kind == Kind::input || n.kind == Kind::sample || n.kind == Kind::read)
         return;
-    if (n.kind == Kind::sample || n.kind == Kind::read) {
-        if (c.arg_size() > 1 && (llvm::isa<llvm::UndefValue>(c.getArgOperand(1)) ||
-                                 (n.kind == Kind::sample && c.arg_size() > 2 &&
-                                  llvm::isa<llvm::UndefValue>(c.getArgOperand(2)))))
-            issue(n, "Undefined resource handle");
-        return;
-    }
     if (dxil && check_math(c, Op(n.dxil))) {
         n.kind = Kind::dxil;
         return;
