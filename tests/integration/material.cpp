@@ -1,7 +1,7 @@
+#include "cook.hpp"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
-#include <unweave/run.hpp>
 
 using namespace unweave::asset;
 namespace {
@@ -26,11 +26,11 @@ std::string diffuse(const Material& m) {
     throw std::runtime_error("Missing diffuse identity");
 }
 } // namespace
-int main(int argc, char** argv) try {
-    auto r = unweave::arguments(argc, argv);
-    if (!r)
+int main() try {
+    auto inputs = cook_inputs();
+    if (!inputs)
         return 77;
-    auto s = Session::open(r->inputs);
+    auto s = Session::open(*inputs);
     if (!s)
         throw std::runtime_error(s.error().message);
     auto a = read(**s, "/Game/Environment/Infinity/WorldMaterials/Rock/M1/"

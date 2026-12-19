@@ -108,7 +108,9 @@ ctest --preset clang-release
 An optional fifth argument supplies a local zlib-ng library. Set `UNWEAVE_ZLIB`
 for the same option in CTest. Keep codec paths stable across sessions in one
 process. Positional paths override the environment as a group. The test reads the environment and
-skips the snapshot check when `UNWEAVE_CONTAINERS` is unset.
+skips snapshot checks when `UNWEAVE_CONTAINERS` is unset. Incomplete cook
+configuration fails the checks. Use `ctest --preset clang-release -LE cook`
+for the data-independent suite or `-L cook` for snapshot integration tests.
 
 The `valorant_13_11` test expects the complete 13.11.00.6022148 snapshot.
 It exercises targeted reads before discovery on two independent opens,
@@ -161,7 +163,7 @@ and uses Linux `/proc/self/status` for RSS. It runs separately from CTest.
 The 13.11 snapshot has six unresolved skeletal attachments, three empty convex elements and two render targets without ordinary mips per pass. The cohort also checks archive matches and decodes one top mip per material-linked texture format and class.
 
 ```sh
-build/clang-release/tests/asset_discovery cohort
+build/clang-release/tests/asset_cohort
 ```
 
 For the optional detached decode comparison, run the following with the same inputs. It loads Ascent, selects eight 1024² DXT5 mip payloads in path order, closes the session and compares all decoded bytes using one and eight native callers. Timings include output allocation and thread startup. Map traversal and provider calls remain serialized.

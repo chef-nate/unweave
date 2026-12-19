@@ -1,9 +1,9 @@
+#include "cook.hpp"
 #include <algorithm>
 #include <bit>
 #include <future>
 #include <iostream>
 #include <stdexcept>
-#include <unweave/run.hpp>
 
 using namespace unweave::asset;
 namespace {
@@ -104,10 +104,12 @@ void compare_workers(std::unique_ptr<Session> session) {
 } // namespace
 int main(int argc, char** argv) try {
     bool workers = argc == 2 && std::string_view(argv[1]) == "workers";
-    auto r = unweave::arguments(workers ? 1 : argc, argv);
-    if (!r)
+    if (!workers && argc != 1)
+        return 1;
+    auto inputs = cook_inputs();
+    if (!inputs)
         return 77;
-    auto s = Session::open(r->inputs);
+    auto s = Session::open(*inputs);
     if (!s)
         throw std::runtime_error(s.error().message);
     if (workers) {

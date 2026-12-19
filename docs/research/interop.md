@@ -345,7 +345,7 @@ perf map available while reading the recording.
 
 ```sh
 DOTNET_PerfMapEnabled=3 perf record -N -F 499 -e cycles:u --user-callchains \
-    --call-graph fp -o /tmp/unweave.perf -- build/clang-release/tests/asset_discovery cohort
+    --call-graph fp -o /tmp/unweave.perf -- build/clang-release/tests/asset_cohort
 perf report --stdio --children -g graph,1,caller --sort dso,symbol -i /tmp/unweave.perf
 perf script -F period,ip,sym,dso -i /tmp/unweave.perf
 ```

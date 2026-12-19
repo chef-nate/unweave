@@ -1,7 +1,7 @@
+#include "cook.hpp"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
-#include <unweave/run.hpp>
 using namespace unweave::asset;
 namespace {
 void check(bool ok, const std::string& message) {
@@ -48,11 +48,11 @@ void membership(const MaterialResource& resource, const ShaderArchive& a, const 
     check(count == 30, "Unexpected frozen row count");
 }
 } // namespace
-int main(int argc, char** argv) try {
-    auto r = unweave::arguments(argc, argv);
-    if (!r)
+int main() try {
+    auto inputs = cook_inputs();
+    if (!inputs)
         return 77;
-    auto s = Session::open(r->inputs);
+    auto s = Session::open(*inputs);
     if (!s)
         throw std::runtime_error(s.error().message);
     std::stop_source stopped;
