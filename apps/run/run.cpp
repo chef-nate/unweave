@@ -404,10 +404,8 @@ Run run(const Request& request, std::stop_token stop,
         const std::function<void(const Progress&)>& publish, const OnMap& on_map) {
     return execute_request(nullptr, request, stop, publish, on_map);
 }
-Run run_map(asset::Session& session, std::string world, std::stop_token stop, int workers) {
-    return execute_request(
-        &session,
-        Request{.world = std::move(world), .workers = workers, .until = Endpoint::extract}, stop,
-        {}, {});
+Run run(asset::Session& session, const Request& request, std::stop_token stop,
+        const std::function<void(const Progress&)>& publish, const OnMap& on_map) {
+    return execute_request(&session, request, stop, publish, on_map);
 }
 } // namespace unweave

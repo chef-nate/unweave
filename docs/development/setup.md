@@ -314,6 +314,12 @@ and one for extraction. Override with `--workers 1` through `--workers 32`.
 Texture inspection always ends at extraction. Options precede any cook paths.
 Without a workload the CLI only discovers packages.
 
+For callers reusing an open session, replace the extraction helper
+`run_map(session, path)` with
+`run(session, {.world = path, .until = Endpoint::extract})`.
+Omit `.until` for Automatic. Supply a normalized object path from
+`world_path`. The supplied session takes the place of the input paths.
+
 `--all-maps` runs each primary map in order on one mount. Each map has
 independent results, including repeated placements and its own executable
 deduplication. Failures are reported and subsequent maps still run.

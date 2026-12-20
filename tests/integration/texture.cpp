@@ -50,7 +50,8 @@ void verify(Session& session, const std::string& path, std::string_view format, 
 void compare_workers(std::unique_ptr<Session> session) {
     std::vector<Texture> batch;
     {
-        auto map = unweave::run_map(*session, "/Game/Maps/Ascent/Ascent.Ascent");
+        auto map = unweave::run(*session, {.world = "/Game/Maps/Ascent/Ascent.Ascent",
+                                           .until = unweave::Endpoint::extract});
         check(!map.error && !map.progress.failed_assets && map.progress.placements == 9983,
               "Ascent selection failed");
         std::vector<std::string_view> paths;

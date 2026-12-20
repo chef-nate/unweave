@@ -127,6 +127,7 @@ struct Run {
 using OnMap = std::function<void(const Run&)>;
 Run run(const Request&, std::stop_token stop = {},
         const std::function<void(const Progress&)>& publish = {}, const OnMap& on_map = {});
-// Reuse a mounted provider for successive map selections.
-Run run_map(asset::Session&, std::string world, std::stop_token stop = {}, int workers = 1);
+// Reuse the supplied mount in place of opening Request::inputs.
+Run run(asset::Session&, const Request&, std::stop_token stop = {},
+        const std::function<void(const Progress&)>& publish = {}, const OnMap& on_map = {});
 } // namespace unweave

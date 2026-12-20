@@ -70,7 +70,9 @@ bool cohort(const Inputs& inputs, int workers, int passes) {
         std::cout << "world unique occurrences streams actors components links depth sockets "
                      "absolute moved nested cross issues nulls other models ms RSS_MiB\n";
         auto run = [&](const std::string& path) {
-            auto result = unweave::run_map(**session, path, {}, workers);
+            auto result = unweave::run(
+                **session,
+                {.world = path, .workers = workers, .until = unweave::Endpoint::extract});
             if (result.error) {
                 std::cerr << result.error->message << '\n';
                 ok = false;

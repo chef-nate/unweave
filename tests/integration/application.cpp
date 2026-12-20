@@ -99,10 +99,19 @@ int check_application(const Inputs& inputs) {
               << " tree " << tree << '\n';
     if (!roof || !tree || !foundation || painted != 593 || overrides != 1)
         return 1;
-    request.world = "/Game/Missing.Missing";
-    auto failure = unweave::run(request);
-    return failure.progress.status == unweave::Status::failed && failure.error &&
-                   failure.error->message.contains(request.world)
+    auto session = Session::open(inputs);
+    if (!session)
+        return 1;
+    auto failure = unweave::run(**session, {.world = "/Game/Missing.Missing"});
+    if (failure.progress.status != unweave::Status::failed || !failure.error ||
+        !failure.error->message.contains("/Game/Missing.Missing"))
+        return 1;
+    // A local lookup failure must leave the mount usable with the normal defaults.
+    auto next = unweave::run(**session, {.world = "/Game/Maps/Init/Init.Init"});
+    return next.progress.status == unweave::Status::complete && next.progress.levels == 1 &&
+                   next.progress.scope == (unweave::shader_available
+                                               ? unweave::ShaderScope::materials
+                                               : unweave::ShaderScope::none)
                ? 0
                : 1;
 }
