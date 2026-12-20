@@ -1,8 +1,9 @@
 # Outstanding DXIL computations
 
 Phase 2D.1 investigation, 20 December 2026. **Sign-off is on hold.**
-The [Phase 2D.2 plan](#phase-2d2-plan) awaits review. No
-production behaviour or coverage classification changed.
+The investigation and [Phase 2D.2 plan](#phase-2d2-plan) below describe
+the original baseline. Steps 1–3 are implemented. See the
+[Phase 2D.2A results](#phase-2d2a-results) for current production coverage.
 
 **Prioritize ordered control flow and private array contents.** A single
 cloth pattern accounts for **37,812 of 42,447 partial components (89.1%)**.
@@ -688,6 +689,137 @@ symbolic event recovery with individually reported unresolved
 cross-invocation values. That is the recommended boundary. Deterministic
 GPU scheduling, numerical emulation and material binding are outside
 this investigation.
+
+## Phase 2D.2A results
+
+Linux x86-64, LLVM 23.1.7, Clang Release, same mounted cook, implementation
+`26068d0`. **41,461 previously partial components recovered**. The production
+audit verified all 162,822 executables again and traced 161,831 VS/PS
+programs. Of 1,484,087 declared components, 1,483,101 (99.934%) have
+complete symbolic dependencies. No component previously complete became
+partial. The 987 CS and four GS executables remain verification-only.
+
+| Production audit | Partial components | Programs with partial components | Programs with unresolved discard |
+| --- | ---: | ---: | ---: |
+| Phase 2D.1, repeated | 42,447 | 2,190 | 2 |
+| Operations and effects | 42,435 | 2,189 | 1 |
+| Dominating private arrays | 42,385 | 2,172 | 1 |
+| Single-level loops | 986 | 155 | 1 |
+
+A temporary measurement at the existing summary call recorded first-entry
+hashes and component status for the affected programs. All 2,191 original affected hashes were distinct, including
+the outputless clear. Matched by hash and signature element, row and column.
+Checked for new affected hashes and newly partial components within those
+programs. Deduplication still uses exact executable identity. The timing
+runs below omit this measurement.
+
+### Recovery by original cohort
+
+| Original population | Components recovered | Components remaining |
+| --- | ---: | ---: |
+| ShaderPrint half conversion | 12 | 0 |
+| Acyclic late array initialization | 50 | 0 |
+| Cloth including secondary recurrences | 37,812 | 0 |
+| Other vertex material and bone loops | 2,284 | 0 |
+| Atmosphere integration | 896 | 0 |
+| Other single-level pixel loops without tables or queries | 347 | 0 |
+| MSAA position, three without loop-local tables | 12 | 0 |
+| MSAA position, six with loop-local tables | 6 | 18 |
+| Landscape neighbour LOD | 42 | 495 |
+| Other mutable or loop-local pixel tables | 0 | 9 |
+| Nested sampling and other nested exact loops | 0 | 436 |
+| Multiple exiting blocks including voxel discard | 0 | 28 |
+
+The plan grouped whole programs by the last capability they needed.
+Its 41,413 estimate excluded **48** components whose only remaining
+dependency after steps 1–2 was loop control. Six MSAA alpha components
+and 42 components across 12 landscape programs became complete without
+forwarding a single mutable load. The real mixed controls in
+`tests/integration/dxil.cpp` require a recovered component linked to
+normal return alongside a still-partial sibling.
+
+All 18 sample-position sites retain the handle, sample number and external
+pattern. Both half conversions in ShaderPrint retain their low-half
+operation. The outputless UAV clear has one complete resource write.
+It has no discard. Of 25,792 explicit discard sites, the voxel traversal
+still has one unresolved execution guard. The constant-true predicate
+alone cannot establish kill coverage.
+
+### Contract and limits
+
+- The [public API](../development/setup.md#following-control-flow)
+  stores one body per supported loop. LLVM LoopInfo, dominance, SCCs,
+  irreducibility and ScalarEvolution establish shape and optional counts.
+  The existing edge table supplies entry, predecessor, back and exit
+  identities. No cloned blocks or separate CFG are needed. The event
+  index is built on demand. The graph records return coverage separately
+  from accumulated kills and per-visit values. A preceding possible kill
+  or opaque continuation participates in a resource write's guard.
+- The private-array proof walks all object uses. The fixed, acyclic
+  stores dominating a read are ordered by dominance. Checking that the
+  last of them dominates every read proves one shared snapshot. Each
+  element keeps its last store site and value. No layout inference from
+  i8 padding or speculative alias forwarding is involved. Mutable and
+  loop-local definitions remain unresolved in 42 programs (522 components).
+- The remaining 113 programs (464 components) need nested or multiple-exit
+  control. These sets are now disjoint. General irreducible control stays
+  conservative. No further unsupported VS/PS DXIL call family appeared.
+- Across **all** components, 1,357,250 need external inputs and 1,088,786
+  carry possible validity conditions, including 135,868 bounds checks and
+  1,468 termination checks. The unions include partial roots. Arithmetic
+  requirements include LLVM flag promises such as no NaNs or infinities.
+  They flag work for the consumer and do not count numerical failures.
+- Across the **41,461 recovered** components, 41,416 need external inputs
+  and 41,459 carry validity conditions. These include 38,159 with bounds
+  checks, 37,826 with an undef alternative and 1,004 with termination
+  checks. The categories overlap. A possible undef field in an inactive
+  cloth slot must stay distinct from a zero. A consumer checks only the
+  selected path and visit, including the actual index and count. No
+  numerical parity, input availability or unconditional termination is
+  implied.
+
+All 15 Release tests passed. The shader and dashboard unit tests also
+passed with address, undefined-behaviour and leak checks. The real DXIL
+and Ascent integration tests passed with address and undefined-behaviour
+checks, disabling leak detection for the managed host.
+
+Authored tests replay a supplied sample response for zero through four
+visits after import. They check a conditional accumulator, simultaneous
+phi swap, repeated coordinates, bypass and actual exit values. Separate
+cases cover two sequential loops, signed and floating comparisons, a
+missing exit, malformed operations, invalid indices, skipped definitions
+and unknown effects. The real controls also cover both cloth shapes,
+incremented subscripts on position paths, the 255 influence upper bound,
+material sine and repeated explicit-LOD atmosphere sampling.
+
+### Cost and retention
+
+Warm runs with the same [measurement boundaries](dxil-tracing.md#batch-measurements).
+Times are seconds. Import, trace including summaries, and reflection are
+overlapping worker sums. Throughput uses unique programs per analysis
+second. RSS covers the process including the managed host.
+
+| Workload | Catalog | Selection | Groups | Import | Trace | Reflection | Analysis wall | Total wall | Programs/s | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ascent retained, 1 | 0.124 | 0.016 | 0.167 | 0.884 | 0.413 | 2.061 | 3.592 | 7.632 | 785 | 1,362 |
+| Ascent retained, 8 | 0.117 | 0.015 | 0.187 | 1.087 | 0.506 | 2.439 | 0.775 | 4.846 | 3,637 | 1,404 |
+| Full SM6 summary, 8 | 0.116 | 0.068 | 4.799 | 61.441 | 25.635 | 127.360 | 34.065 | 34.782 | 4,780 | 2,539 |
+
+The previous eight-participant full audit took 32.695 analysis seconds
+with 19.983 trace worker seconds. The new summaries traverse every output
+for requirements even on issue-free programs. The increase in trace work
+is visible. The wall difference includes changes in import, reflection
+and group time. These are individual runs. Profile repeated slicing
+before introducing additional indexes.
+
+The full audit retained zero graphs after summarization. Its cumulative
+graph capacity estimate changed from 4,564,782,556 to 4,561,158,456 bytes.
+A single fixed write dominating all returns needs no propagated output
+state. Loops without relevant writes can forward an unchanged definition.
+Ascent retained 79,348,064 bytes (75.67 MiB), up 93,956 bytes. Both
+worker settings produced identical graphs and associations. Ascent
+retains 495 partial components in 33 landscape VS programs, down from
+918 in 57 VS programs. All selected PS and discard traces are complete.
 
 [loops]: https://llvm.org/docs/LoopTerminology.html
 [se]: https://github.com/llvm/llvm-project/blob/llvmorg-23.1.7/llvm/lib/Analysis/ScalarEvolution.cpp#L8548-L8585

@@ -10,9 +10,10 @@ translation stage is needed for the tested profiles. This resolves the
 The original investigation covered import and structured access. The
 [implementation plan](#implementation-plan) led to the [production cook
 audit](#phase-2c-cook-audit) and [integrated workloads](../development/setup.md#integrated-shader-analysis).
-The [Phase 2D.1 investigation](dxil-coverage.md) groups the remaining
-dependencies across all four stages and proposes a remediation sequence
-for review. The coverage figures below remain the production baseline.
+The [Phase 2D.1 investigation](dxil-coverage.md) groups the original gaps
+across all four stages. See [Phase 2D.2A](dxil-coverage.md#phase-2d2a-results)
+for current loop, memory and effect coverage. Figures below describe
+the earlier production baseline.
 
 ## Real program checks
 
