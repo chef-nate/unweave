@@ -152,13 +152,20 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
         for (auto i : store.issues)
             result.gaps.at(p.issues[i].message).store = true;
     }
-    for (auto& o : g.outputs) {
-        auto slice = g.slice(o);
-        auto req = slice.requirements;
+    auto record = [&](shader::Requirements req) {
         counts.runtime += req.inputs != 0;
         counts.conditional += req.conditions != 0;
         counts.bounds += bool(req.conditions & shader::Requirements::bounds);
         counts.termination += bool(req.conditions & shader::Requirements::termination);
+    };
+    if (p.issues.empty()) {
+        for (auto req : g.output_requirements())
+            record(req);
+        return;
+    }
+    for (auto& o : g.outputs) {
+        auto slice = g.slice(o);
+        record(slice.requirements);
         if (slice.complete())
             continue;
         --result.complete;

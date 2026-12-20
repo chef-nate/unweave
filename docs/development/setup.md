@@ -161,6 +161,9 @@ distinct. These flags identify checks for a consumer, without evaluating
 them or proving the shader free of undefined behaviour.
 
 Use `graph.slice(root)` on an `Output` to visit all three roots together.
+For just the input and validity masks, `graph.output_requirements()`
+returns one entry per output in the same order. It shares work within
+the call on acyclic graphs. Use the slice for issue and node identities.
 Use `graph[id]` and `graph.operands(id)` at any retained node.
 `graph.types[node.type]` gives the display name, numeric scalar category,
 bit width and fixed lane count. Integer signedness follows the operation.

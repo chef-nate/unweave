@@ -42,6 +42,10 @@ auto trace(const Bytes& bytes, std::span<const Component> selected = {}) {
     auto a = analyse(bytes, {.outputs = selected});
     if (!a)
         throw std::runtime_error(a.error().message);
+    auto& g = a->program->graph;
+    auto req = g.output_requirements();
+    for (size_t i = 0; i < g.outputs.size(); ++i)
+        check(req.at(i) == g.slice(g.outputs[i]).requirements, "Output summary and slice disagree");
     return a->program;
 }
 const Output& out(const Graph& g, unsigned column, unsigned row = 0) {
