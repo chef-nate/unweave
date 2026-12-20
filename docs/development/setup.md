@@ -54,10 +54,14 @@ build/gcc-debug/apps/shader/unweave-shader /path/to/container.dxbc
 ```
 
 The last command takes a complete DXBC container containing DXIL. It prints
-the profile, entry, inputs, output dependency roots, discard predicates and
-gaps. Append `--output ELEMENT ROW COLUMN` once per requested signature
+the profile, entry, inputs, component roots, stream events, compute
+operations, resource writes, discard predicates and gaps. Append
+`--output ELEMENT ROW COLUMN` once per requested signature
 component. Supply the DXIL element ID and zero-based relative row
-and column. Node numbers are local to that invocation. Exit status 0 means
+and column. Use `--site N` to inspect a static resource write, stream
+event, wave, shared access or barrier by instruction ordinal. This filters
+the event listing and leaves whole-program diagnostics enabled. Node
+numbers are local to that invocation. Exit status 0 means
 decoded, 1 means the request failed and 2 means decoded with diagnostics. CMake
 remembers the build options. Set both back to `ON` to restore the full build.
 
@@ -69,8 +73,10 @@ container signature rows, bitcode and PSV ranges, feature flags, reflection
 and a shared immutable `Program`. Ranges are byte locations in the original
 container. All decoded records survive release of the input.
 
-The initial scope is single-entry SM6 vertex and pixel shaders with the
-known DXC native or legacy layouts. Structural checks and LLVM verification
+The supported profiles are single-entry SM6 vertex, pixel, geometry and
+compute shaders with the known DXC native or legacy layouts. Geometry
+currently supports triangle input and one triangle-strip stream.
+Structural checks and LLVM verification
 cover analysis inputs. Use trusted shader sources. Check
 `Analysis::diagnostics` for missing or conflicting metadata. Only consistent
 STAT names link to executable resources.
@@ -81,7 +87,7 @@ Leave `Options::outputs` empty for all declared components. To select just
 one, give its signature element ID, relative row and relative column. A
 missing component returns `Failure::mismatch`. For example, inside a function
 taking the container span `bytes` and returning `bool`, check the value and
-coverage of the first component of element 0 with
+coverage of the first VS or PS component of element 0 with
 
 ```cpp
 using namespace unweave::shader;
@@ -102,6 +108,51 @@ discard. Each discard has a predicate, a guard and their conjunction.
 an explicit `unwritten` alternative. The graph retains matching individual
 writes, all reachable samples and reads, and discard sites even with a
 narrow selection.
+
+### Geometry and compute effects
+
+Use `graph.slice(event.node)` for one entry of `graph.streams` or
+`graph.stores`. Include the execution guard, as the default slice does.
+Check `graph.returned` for unknown effects or continuation gaps. A GS or CS
+program with no known observable sites is reported as incomplete. A static
+site can run many times or never. Traverse [control flow](#following-control-flow)
+for the actual sequence. Results belong to a specific invocation and visit.
+
+- Geometry uses `Program::geometry` for input primitive, topology, active
+  streams, instance count and vertex limit. The last input operand identifies
+  the vertex. An emit takes the stream and ordered value/write pairs for its
+  `components` snapshot. Check the maximum over executed emissions. Each emit
+  invalidates the output registers. A cut closes the current strip, as does
+  return. Both event kinds preserve their original sites and stream numbers.
+- Compute uses `Program::compute->threads` for group dimensions (x fastest)
+  and `wave_size` for an explicit size constraint when present. Invocation
+  nodes keep the exact system operation and axis where applicable. Wave
+  operations use the active lanes at that visit. Supply participation, lane
+  mapping and width at runtime. Check the source lane is active for a lane
+  read. Group index alone does not identify a lane.
+- Resource writes are `Access` records. Follow handle alternatives, view
+  properties and the original address operands. Check byte alignment, mask,
+  lane width, structured stride and any format conversion. Apply view-specific
+  bounds rules. `Access::byte_offset` only resolves fixed linear addresses.
+  The external root of an atomic is its indivisible update, including
+  operation, address and operands. A consumed old value is a separate
+  `previous` node with the event and candidate sources as children.
+- Shared accesses name the object by `NodeId(node.index)`. Their first
+  operand is an element index and `bits` on the access gives byte alignment.
+  Shared stores and atomic adds have a second payload operand. A load's
+  second child is a proven store or a `sources` node. Nonzero `sources.bits`
+  gives a shared object's extent in elements. Initial contents are undefined.
+  A zero extent identifies the candidate UAV writes across possibly overlapping
+  views. A UAV load appends these sources to its address operands.
+- Source lists are conservative and can be cyclic. Apply guards, addresses,
+  invocation identity and ordering before choosing a writer. Mode 8 fences
+  shared memory. Mode 9 additionally requires the group to rendezvous at
+  the same dynamic barrier. A group sync guards continuation on paths
+  executing it. `Requirements::convergence` marks a participation check.
+  Atomics alone supply no general fence. `Issue::cross_invocation` identifies
+  unproved values due to ordering, visibility or interference. A complete
+  effect describes the update by one invocation. It does not predict the
+  final contents of a resource after the dispatch.
 
 ### Following control flow
 
@@ -188,7 +239,7 @@ shared program, keyed by the program and the relevant node or use.
 | Sample | Texture handle, sampler handle, four coordinates, three offsets, then opcode-specific arguments. For SampleBias the final two are bias and clamp. TextureGather has two offsets followed by a channel. Projections 0–3 share the occurrence and 4 is status. |
 | DXIL 75 | Multisampled texture handle and sample number. Project x or y from the external sample position. |
 | DXIL 130 / 131 | Float to low-half bits or low-half bits to float, retaining the legacy conversion opcode. |
-| Store | `graph.stores` indexes guarded resource writes, independent of output selection and discard. For pixel TextureStore.i32 the operands are the UAV handle, three coordinate slots, four values and mask. The supported Texture2D form has an unused third coordinate. |
+| Store | `graph.stores` indexes guarded resource writes, independent of output selection and discard. TextureStore takes the UAV handle, three coordinate slots, four values and mask. BufferStore uses two address slots. RawBufferStore adds alignment after the mask. AtomicBinOp takes the handle, operation, three address slots and operand. AtomicCompareExchange takes the handle, three address slots, comparison and replacement. |
 | Handle | Descriptor index expression, or source handle for an annotation. Follow select and phi alternatives with their guards. Direct `Sample::texture` and `Sample::sampler` indices into `Program::handles` are independent and optional. |
 | Read | Handle and ordered address operands. `Read::byte_offset(graph, lane)` returns a known byte location for an enabled lane. Dynamic indices stay in the graph. Typed element indices and texels require view information. |
 
@@ -252,7 +303,7 @@ all matching SM6 archive memberships from the extracted material hierarchy.
 The member request selects every SM6 archive row matching a UE shader hash.
 The explicit audit reads the entire mounted SM6 collection, including entries
 unreferenced by a material. It also inventories storage in verified modules
-and imports other stages for verification only. Neither of the last two
+and traces all four observed stages. Neither of the last two
 requests reads a map. The full audit is outside CTest.
 
 Each membership identifies a declaring resource, archive map and ordered
@@ -262,10 +313,12 @@ discard and operation counts refer to unique programs. A complete component
 has no reachable issue in its value, write or visibility slice.
 `traces` counts components with runtime inputs and validity requirements
 independently across both complete and partial slices. Bounds and termination
-are overlapping subsets of the latter requirements. Resource writes are
-counted by static site with their own partial total, including programs
-with no output signature. Several
-causes can affect the same component. Partial discard sites include both
+are overlapping subsets of the latter requirements. `traces.effects` counts
+static resource stores, resource atomics, emits and cuts separately from
+VS/PS components. Emitted component snapshots have their own count.
+`cross_invocation` counts affected external sites once each. The per-cause
+counts can overlap on the same component or effect.
+Partial discard sites include both
 predicate and guard dependencies. The combined discard check also covers
 unknown effects in programs without explicit sites or outputs. A cause
 counts program issues once per executable and container diagnostics once

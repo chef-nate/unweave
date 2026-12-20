@@ -61,8 +61,8 @@ representative byte copy and declarations per distinct program live until
 the run ends. A separate bounded comparison table (96 MiB of bytes) can
 reuse inspection of identical DXBC containers for repeated UE hashes.
 The hash alone never establishes equality. Each entry checks the archive
-frequency against the VS/PS profile and keeps its own wrapper association.
-Summary requests release graphs after collecting component diagnostics.
+frequency against the DXIL stage and keeps its own wrapper association.
+Summary requests release graphs after collecting component and effect diagnostics.
 Retained requests share immutable computations independently of reflection.
 There is no cross-run cache.
 
@@ -92,6 +92,15 @@ A dynamic private store is a single event with an address and payload.
 Each lane retains its previous definition on a nonmatching update.
 These rules apply to proven private storage. They supply no ordering
 guarantee between GPU invocations.
+
+[Geometry and compute effects](../development/setup.md#geometry-and-compute-effects)
+use this same graph. Geometry snapshots register values just before each
+emission. Compute preserves resource stores and indivisible atomic updates
+as roots even when no returned value has users. Atomic old values, UAV reads
+and shared loads can retain explicit visibility or ordering gaps. Shared
+objects carry candidate writers and barriers once per object. Each consumer
+supplies invocation state, active lanes and bindings. The library neither
+expands a dispatch nor assumes disjoint resource views.
 
 ## Production data flow
 
@@ -177,7 +186,7 @@ Each component returns its own useful counts and item diagnostics. An optional l
 | Stage | Primary display | Useful breakdown |
 | --- | --- | --- |
 | Asset | Requested and read packages/exports, placed sections | Mesh LODs, instances, images/mips, missing references, linked build records, shader groups and members |
-| Shader | Unique programs analysed out of selected programs | Stage/profile, traced outputs and discard predicates, unsupported operations affecting a requested output |
+| Shader | Unique programs analysed out of selected programs | Stage/profile, traced components, discard predicates, stream and resource effects, gaps affecting a requested root |
 | Material | Resolved, partial and unresolved material uses | Effective texture bindings, CPU reads supplied, ambiguous variants, affected placements or triangles |
 | Package | Written objects and images out of those selected | Reused meshes, approximated materials, omissions and write failures |
 

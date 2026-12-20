@@ -1,9 +1,9 @@
 # Outstanding DXIL computations
 
-Phase 2D.1 investigation, 20 December 2026. **Sign-off is on hold.**
+Phase 2D.1 investigation, 20 December 2026. **Milestone 2 awaits final review.**
 The investigation and [Phase 2D.2 plan](#phase-2d2-plan) below describe
-the original baseline. Steps 1–5 are implemented. See the
-[Phase 2D.2B results](#phase-2d2b-results) for current production coverage.
+the original baseline. Steps 1–7 are implemented. See the
+[Phase 2D.2C results](#phase-2d2c-results) for current production coverage.
 
 **Prioritize ordered control flow and private array contents.** A single
 cloth pattern accounts for **37,812 of 42,447 partial components (89.1%)**.
@@ -396,8 +396,8 @@ A temporary metadata-only compatibility check on all 987 CS and four GS
 entries passed executable metadata, signature reconciliation and STAT
 inspection with **991 available and zero diagnostics**. The additional
 pixel control was checked separately for discard. This establishes
-reader reuse for this cook. Production still rejects these stages for
-computation and reports their STAT parts unchecked.
+reader reuse for this cook. At the investigation baseline production rejected these stages for
+computation and reported their STAT parts unchecked.
 
 Extend `Stage`, model checks, `Options`, CLI formatting, archive frequency
 checks and profile reporting consistently. Use explicit mappings between
@@ -502,8 +502,9 @@ of sampler identity, and keep alias assumptions explicit.
 
 **Synchronization and unresolved reads.**
 
-- 24 programs load from UAVs (8 texture, 11 typed and 9 raw/structured
-  load sites). In 23, at least one read and write or atomic share the
+- 24 programs load from UAVs (8 texture, 95 BufferLoad and 9 RawBufferLoad
+  sites, corrected by the production site count in Phase 2D.2C).
+  In 23, at least one read and write or atomic share the
   same source handle SSA value before annotation. This does not establish
   overlapping addresses. Distinct handles also need not mean disjoint
   views. `4C53A11123BF3963D0008E948418E904F9F5FBAF` is the distinct-source
@@ -964,6 +965,178 @@ AddressSanitizer and UndefinedBehaviorSanitizer passed on shader and
 dashboard unit tests and the real DXIL and Ascent analysis tests.
 Leak detection was enabled for the native tests and disabled for
 the managed host as in the [test setup](../development/setup.md#native-build).
+
+## Phase 2D.2C results
+
+The Linux Clang Release audit of the same 13.11 cook read **177,620 entries**
+in 27,821 groups. All **162,822** unique SM6.6 programs imported, verified
+and produced a graph. All entries had STAT with zero inspection failures
+or diagnostics. The 162,807 legacy overrides and 15 native layouts gave
+zero i8 storage candidates. The audit includes all four stages through
+the [same public graph](../development/setup.md#geometry-and-compute-effects).
+
+| Stage | Entries | Programs | Observable roots | Complete | Partial |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Pixel | 136,734 | 124,931 | Output components | 508,645 | 0 |
+| Vertex | 39,895 | 36,900 | Output components | 975,442 | 0 |
+| Geometry | 4 | 4 | Emits and cuts | 35 | 0 |
+| Compute | 987 | 987 | Resource stores and atomics | 2,284 | 2,250 |
+
+The 25,792 explicit discard sites, all combined discard roots and the
+single pixel UAV clear remain complete. The 17 VS/PS programs with no
+components still have their own count. Component masks of possible
+requirements are unchanged at 1,357,250 runtime, 1,088,786 conditional,
+136,341 bounds and 1,020 termination. A temporary comparison at the
+production summary boundary against `e346f3e` matched all 161,831
+executable identities and fingerprints of node kinds, types, sites,
+block and operand indices, constants, requirements, ordered children,
+component roots and combined discard ID. The comparison checks graph structure.
+Numerical evaluation remains outside scope.
+
+The four [geometry controls](#geometry) produced 27 emissions, eight
+cuts and 243 complete component snapshots. Of the 35 sites, 29 require
+runtime inputs and 29 carry validity checks. Output register state
+follows predecessor edges and simultaneous phi transitions. After
+an emission it starts unwritten again on that path. Each emission
+requires a vertex budget check, including repeated visits. A cut is
+an operation on the stream built by earlier executed events.
+
+### Compute coverage
+
+Counts are static sites in unique programs. Columns headed partial
+are subsets. A program is complete here when it has observable effects,
+each effect has a complete slice and continuation has no unresolved
+dependencies. Store counts exclude atomics. No program had zero sites.
+Five programs had only atomic external effects.
+
+| Disjoint cohort | Programs | Complete programs | Stores | Partial stores | Atomics | Partial atomics |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | 725 | 725 | 1,427 | 0 | 0 | 0 |
+| Loops | 83 | 83 | 355 | 0 | 0 | 0 |
+| Private arrays | 19 | 19 | 25 | 0 | 0 | 0 |
+| Wave operations | 9 | 9 | 30 | 0 | 0 | 0 |
+| UAV reads | 14 | 0 | 240 | 105 | 0 | 0 |
+| Resource atomics | 25 | 6 | 1,031 | 1,013 | 219 | 170 |
+| Group shared storage | 112 | 2 | 1,131 | 924 | 76 | 38 |
+| **Total** | **987** | **844** | **4,239** | **2,042** | **295** | **208** |
+
+All 4,534 effects require runtime inputs and 4,243 have possible
+validity checks. Of 143 partial programs, 94 have at least one
+independently complete effect. In 49 all external effects are partial.
+No unsupported DXIL or LLVM instruction family was reported. Each gap
+concerns a possible read value. Multiple causes can reach the same root.
+
+| Unresolved value | Sites | Programs | Affected external effects |
+| --- | ---: | ---: | ---: |
+| UAV read | 112 | 24 | 660 |
+| Resource atomic previous value | 233 | 27 | 1,817 |
+| Shared atomic previous value | 5 | 5 | 228 |
+| Shared read visibility | 4,969 | 110 | 962 |
+
+A complete effect specifies participation, destination, operands and
+the update to apply at one visit. Atomic add, OR, unsigned maximum,
+exchange and compare-exchange retain the read-modify-write operation.
+A consumer of its old value needs the preceding state. This separate
+dependency keeps all 62 unused-result atomics observable. An atomic
+effect becomes partial if a gap reaches its own arguments or guard.
+There is no promise about the last writer of a dispatch.
+
+The production graph counted 112 UAV reads including 95 BufferLoad
+sites. The initial tally of 11 missed repeated calls. The 24-program
+population is unchanged. The candidate list conservatively includes
+all external writes, even the same site on another invocation. Resources
+can have different views over the same storage. Actual intersections
+require bound views, coordinates, offsets, masks and runtime control.
+The distinct-view control `4C53A111` has one partial and four complete
+stores. A candidate edge is a possible dependency and can overestimate
+the affected set. It never proves forwarding.
+
+The 2,575 wave calls in 51 programs operate on active participants at
+the dynamic call. Width, membership and activity are runtime inputs.
+A selected lane must participate. The 190 shared objects retain 4,811
+stores, 4,975 loads and 45 sequentially consistent LLVM atomic adds.
+The graph distinguishes 18 fence-only barriers from 806 group
+rendezvous with a fence. A rendezvous adds a convergence requirement
+to reachable continuation. Neither a barrier nor static order alone
+identifies a unique visible writer. Candidate lists include writes and
+fences for the object, including possible back edges. Check actual
+visits and synchronization before narrowing them.
+
+The seven unfenced cases separate into three patterns (UE hash prefixes).
+
+- `09A527DF` and `4C392669` use one or two fields per flattened thread
+  ID. LLVM pattern matching, closed object uses, disjoint record extents
+  and a unique dominating noncyclic writer prove six reads local. Nine
+  resource writes have complete slices. The address and writer remain
+  inspectable.
+- `7F36020B` reads another thread's record via XOR with one. Wave
+  scheduling cannot establish visibility. One of two writes is partial.
+- `F5EE06F6`, `082E4A17`, `AEBD1AAA` and `EF5D5BFC` use a stride of
+  16 and data-dependent offsets involving float-to-integer conversions
+  and loop values. Bounds on the entire shared object would still allow
+  crossing a record boundary. Recovering these reads requires stronger
+  range and reaching-write proofs. Three also have resource atomics.
+
+Keep these gaps until a consumer can establish address partitioning,
+participation, synchronization and interference. This also applies to
+the 105 fenced programs. The retained relations support further proof
+without duplicating a graph per invocation. They do not simulate GPU
+execution. Material consumers can continue to bind immutable VS/PS
+graphs per use. They must keep invocation and visit state separate.
+
+### Release verification and costs
+
+Linux Clang Release with LLVM 23.1.7, using fresh uninstrumented
+`unweave-extract` processes and the same [commands](../development/setup.md#integrated-shader-analysis)
+as Phase 2D.2B. Times are seconds. Import, trace and reflection are
+overlapping worker sums. Analysis wall includes selection, group reads
+and decompression. Throughput divides unique programs by analysis wall.
+Peak RSS includes the managed host.
+
+| Workload | Catalog | Selection | Groups | Import | Trace | Reflection | Analysis wall | Total wall | Programs/s | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full SM6, 8 | 0.120 | 0.066 | 4.513 | 58.134 | 22.542 | 120.705 | 31.938 | 32.621 | 5,098 | 2,589 |
+| Ascent retained, 1 | 0.117 | 0.015 | 0.160 | 0.872 | 0.390 | 2.042 | 3.526 | 7.391 | 799 | 1,337 |
+| Ascent retained, 8 | 0.115 | 0.016 | 0.185 | 1.055 | 0.471 | 2.303 | 0.745 | 4.683 | 3,785 | 1,399 |
+| Ascent summary, 1 | 0.118 | 0.016 | 0.156 | 0.887 | 0.364 | 1.948 | 3.449 | 7.413 | 817 | 1,034 |
+| Ascent summary, 8 | 0.118 | 0.015 | 0.192 | 1.107 | 0.453 | 2.279 | 0.762 | 4.813 | 3,696 | 1,061 |
+
+The [previous audit](#phase-2d2b-results) took 35.818 seconds of analysis
+and peaked at 2,576 MiB. All five wall measurements were lower in this
+run. Import and reflection also varied. There is no evidence of a
+significant slowdown or a basis to attribute a speedup to the changes.
+The extra work for shared objects and synchronization is confined to
+compute. One source list per shared object and one per program with
+potential UAV interference avoid repeating candidate vectors on each read.
+
+The cumulative graph capacity estimate rose by 41,065,672 bytes to
+4,602,295,624 (+0.90%). The 991 new graphs account for 37,181,692 bytes,
+with a largest graph of 346,656 bytes. The balance comes from the empty
+stream vector in each VS/PS graph and the expanded pixel store record.
+These estimates cover graph objects and vector capacities, excluding
+separately allocated strings, program metadata and allocator overhead.
+Summary mode retained zero graph bytes. Ascent retained 79,457,436 bytes
+(+67,632, or 24 per program). All four runs agreed on 50,913 memberships,
+4,972 entries, 913 groups and 2,818 programs. All 22,179 components and
+1,282 explicit discards remained complete. The established 205 asset
+warnings were independent of shader analysis.
+
+A temporary selection of all 991 new entries through the production
+runner matched one-participant retained fingerprints against the
+eight-participant summary audit. The comparison included ordered children,
+node properties, store addressing, stream snapshots and individual
+program counts. The uninstrumented audit reproduced the coverage totals.
+The Ascent test also compared retained graphs and associations directly,
+checked cancellation and tested a compute atomic-only member through
+retained, summary and filtered dashboard export paths.
+
+Standalone Release with cook settings unset, asset off and dashboard
+off passed 3/3. Restoring the primary preset and rebuilding cleanly
+passed 15/15. AddressSanitizer and UndefinedBehaviorSanitizer passed
+`shader_decode`, `dashboard_controls`, `dxil_controls` and `ascent_analysis`.
+Leak checking was enabled on the two native tests and disabled on the
+two managed-host integrations. The build reported NU1900 for unavailable
+NuGet vulnerability metadata.
 
 [loops]: https://llvm.org/docs/LoopTerminology.html
 [se]: https://github.com/llvm/llvm-project/blob/llvmorg-23.1.7/llvm/lib/Analysis/ScalarEvolution.cpp#L8548-L8585
