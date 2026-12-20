@@ -85,6 +85,14 @@ blocks and instruction sites. Structural completeness, runtime inputs and
 validity conditions are independent. A complete recurrence can still need
 a bound check or fail to terminate on particular inputs.
 
+A block names its innermost loop. Parent links and the original successor
+edges identify reentry and exits. Output registers and mutable private
+array elements use the same predecessor and simultaneous transition rules.
+A dynamic private store is a single event with an address and payload.
+Each lane retains its previous definition on a nonmatching update.
+These rules apply to proven private storage. They supply no ordering
+guarantee between GPU invocations.
+
 ## Production data flow
 
 The arrows show execution order. The application keeps earlier results available throughout the run. Material reads both assets and shader analyses. Package reads the original assets alongside resolved uses. Neither requires a copy passed through intervening libraries.

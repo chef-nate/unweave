@@ -2,8 +2,8 @@
 
 Phase 2D.1 investigation, 20 December 2026. **Sign-off is on hold.**
 The investigation and [Phase 2D.2 plan](#phase-2d2-plan) below describe
-the original baseline. Steps 1–3 are implemented. See the
-[Phase 2D.2A results](#phase-2d2a-results) for current production coverage.
+the original baseline. Steps 1–5 are implemented. See the
+[Phase 2D.2B results](#phase-2d2b-results) for current production coverage.
 
 **Prioritize ordered control flow and private array contents.** A single
 cloth pattern accounts for **37,812 of 42,447 partial components (89.1%)**.
@@ -681,12 +681,12 @@ after each step. Effort is relative to the current tracer.
   Returning a conditional or partial result is necessary when the
   shader and supplied context do not determine a value.
 
-**Decisions for review.** Approve a shared representation of
+**Decisions at investigation review.** The approved changes cover a shared representation of
 control and effects that distinguishes loop visits, a separate validity and input
 classification alongside strict dependency coverage, and explicit
-per-stage effect metrics. Decide whether Milestone 2 should require
+per-stage effect metrics. The recommended Milestone 2 boundary is
 symbolic event recovery with individually reported unresolved
-cross-invocation values. That is the recommended boundary. Deterministic
+cross-invocation values. Deterministic
 GPU scheduling, numerical emulation and material binding are outside
 this investigation.
 
@@ -820,6 +820,150 @@ Ascent retained 79,348,064 bytes (75.67 MiB), up 93,956 bytes. Both
 worker settings produced identical graphs and associations. Ascent
 retains 495 partial components in 33 landscape VS programs, down from
 918 in 57 VS programs. All selected PS and discard traces are complete.
+
+## Phase 2D.2B results
+
+**All 986 remaining vertex and pixel components and the last discard
+guard now have complete symbolic dependencies.** On the same cook, all
+177,620 entries across 27,821 groups again yielded 162,822 distinct verified
+executables. Of the 161,831 supported programs, 36,900 VS account for
+975,442 components and 124,931 PS for 508,645. This includes 17 programs
+without declared components. All 25,792 discard sites and the single
+resource write have complete dependencies. There are no remaining VS/PS
+issues. The 987 compute and four geometry programs remain verification-only
+and outside these totals.
+
+### Comparison with Phase 2D.2A
+
+Temporary measurements at the production summary boundary matched the
+first entry ordinal and UE hash for each supported program to `7c43ee5`.
+Compared output coordinates by element, row and column, plus combined
+discard per program. No new partial root appeared. As a regression check,
+the per-program fingerprints of the ordered list of previously complete
+slices matched, using sorted instruction sites and DXIL opcodes within
+each slice. These fingerprints check dependency presence and multiplicity.
+The tests below check operand order, control and value selection.
+
+| Original cohort | Programs | Recovered components | Runtime inputs | Possible undef | Bounds | Termination |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Landscape neighbour LOD | 33 | 495 | 495 | 495 | 495 | 0 |
+| Loop-local MSAA tables | 6 | 18 | 18 | 0 | 18 | 0 |
+| Other pixel tables and indexed stores | 3 | 9 | 9 | 0 | 9 | 0 |
+| Nested sampling and other nested loops | 106 | 436 | 435 | 0 | 0 | 0 |
+| Multiple exiting blocks, including voxel traversal | 7 | 28 | 28 | 4 | 0 | 16 |
+| **Total** | **155** | **986** | **985** | **499** | **522** | **16** |
+
+The [memory change](../development/setup.md#inspecting-dependencies)
+(`d3f1bf4`) alone left 464 partial components in 113 programs and one
+partial discard. The [loop change](../development/setup.md#following-control-flow)
+(`b12800f`) closed those dependencies. All 986 recovered components carry
+arithmetic obligations. No recovered slice reported a proven invalid
+access. Across all outputs, 1,357,250 require external inputs and 1,088,786
+carry potential validity conditions, both unchanged. Bounds checks rose
+from 135,868 to 136,341 as private addresses became visible. Termination
+checks fell from 1,468 to 1,020 as LLVM established counts or upper bounds
+for additional loops. The columns overlap. A complete symbolic transition
+can still have a nonterminating execution or require an unavailable input.
+
+### What the graph establishes
+
+- A checked object use walk still rejects escapes, volatile or atomic
+  accesses and mismatched address shapes. The common dominating snapshot
+  remains shared. For changing stack arrays the builder orders accesses
+  within each block and applies the output register propagation algorithm
+  to element definitions. Each fixed write replaces a lane. Each indexed
+  write shares a single address and payload event across the possible lane
+  updates. The previous definition survives a mismatch. Loads reference
+  the version at the read site. Back edges bind the predecessor's complete
+  state, including values written in a nested loop. Construction is bounded
+  per object and independent of runtime visit counts.
+- In the landscape control the four fixed neighbour reads each lead to
+  an update in the header. Its index starts at zero and increments by one.
+  The four proved header visits execute this store on every visit. The
+  conservative slice includes the initial undefined state and symbolic
+  address check. Following the actual recurrence replaces all four lanes.
+  An untaken initial alternative does not invalidate the last write.
+  In the MSAA control both five-element tables are rebuilt in the loop
+  header. Storage lasts for the invocation. Reinitialization follows the
+  actual stores. Dynamic allocation and separate lifetime intrinsics are
+  outside this proof. The three other pixel controls retain per-visit
+  definitions, including a load from one table feeding an indexed store
+  into another.
+- LoopInfo preorder records parent and innermost membership. Original
+  edges describe all entries, continues and breaks. Only loop-wide
+  ScalarEvolution facts can supply a count or bound. The authored nested
+  switch test checks three inner entries, six body visits and two effective
+  kill predicates on one path, versus three body visits and no kill on
+  the early-exit path. Exit-specific values, outer register and private
+  memory carry, conditional definitions, invalid stores and rejected
+  aliases have independent regression checks.
+- Real controls exercise the inner implicit-LOD sample, nested exact
+  counts, a two-exit volume shader and the voxel traversal. The voxel
+  predicate is constant true. Its **guard** reaches reflected
+  `BlockBuffer` reads and exit edges from the outer and both inner loops.
+  It still requires runtime data and termination and arithmetic checks.
+- The graph is immutable after import. Material consumers must keep
+  invocation and visit state outside it, choose the actual edge, resolve
+  symbolic addresses and apply validity checks to executed events and
+  selected values. Coverage establishes neither numerical GPU parity nor
+  a resolved material. General aliasing, irreducible flow and loops
+  without a unique latch or possible exit remain conservative. These
+  private-memory rules do not establish inter-invocation visibility.
+
+### Measurement and verification
+
+Individually slicing every output and combined discard gave 342,427,858
+node visits for 70,169,770 graph nodes before the changes. The new
+totals were 342,458,973 visits and 70,170,728 nodes. Reserving slice storage and changing visited
+flags alone gave no improvement. `Graph::output_requirements()` in
+`0c87ef7` instead shares acyclic subexpressions within a call. Cyclic
+graphs use the original visited-set algorithm. Programs with issues keep
+their detailed per-root diagnostics. The measured summary calls fell from
+4.35 worker-seconds at baseline and 4.08 after loop recovery to 2.32.
+Every batched mask matched its individual slice on the full population.
+No summary cache survives the call.
+
+Uninstrumented Linux Release runs below use the same boundaries as
+[Phase 2D.2A](#cost-and-retention). Times are seconds. Group reading
+includes decompression. Import, trace including summaries, and reflection
+are overlapping worker sums. Wall times include the relevant worker
+and provider work. Throughput uses analysis wall time. Peak RSS covers
+the whole process.
+
+| Workload | Catalog | Selection | Groups | Import | Trace | Reflection | Analysis wall | Total wall | Programs/s | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full SM6, 8, 2D.2A rerun | 0.109 | 0.064 | 4.537 | 58.065 | 24.135 | 120.756 | 32.197 | 32.853 | 5,057 | 2,561 |
+| Full SM6, 8, 2D.2B | 0.116 | 0.069 | 4.958 | 65.409 | 25.119 | 135.902 | 35.818 | 36.533 | 4,546 | 2,576 |
+| Ascent retained, 1 | 0.118 | 0.016 | 0.164 | 0.899 | 0.401 | 2.100 | 3.629 | 7.692 | 777 | 1,351 |
+| Ascent retained, 8 | 0.122 | 0.016 | 0.199 | 1.234 | 0.548 | 2.786 | 0.860 | 5.182 | 3,277 | 1,405 |
+| Ascent summary, 1 | 0.131 | 0.019 | 0.180 | 0.925 | 0.380 | 2.005 | 3.594 | 7.779 | 784 | 1,042 |
+| Ascent summary, 8 | 0.116 | 0.016 | 0.197 | 1.223 | 0.496 | 2.553 | 0.824 | 4.963 | 3,422 | 1,061 |
+
+The full analysis wall time grew by 3.62 seconds against this rerun and
+1.75 against the earlier published run. Import and reflection each took
+about 12.6% more worker time than in the rerun. Both are unchanged code.
+Trace took 0.98 more worker-seconds than in the rerun and 0.52 fewer
+than the published run. Individual timings do not isolate a causal wall
+time change. The cumulative graph capacity estimate grew 71,496 bytes
+to 4,561,229,952 bytes. Summary runs retained zero graph bytes.
+
+All four Ascent runs had 50,913 memberships, 4,972 entries, 913 group
+reads and 2,818 unique programs. All 22,179 components and 1,282 discard
+sites were complete. The 1,696 components with potential bounds checks
+and zero with termination checks agreed across configurations. The
+retained graph estimate grew 41,740 bytes to 79,389,804 bytes (75.71 MiB).
+The one- and eight-participant retained runs produced identical graphs
+and associations in the integration test. The asset stage still reports
+the known 205 cooked-out LODs independently of shader coverage.
+
+The standalone Release configuration passed all three tests with asset
+and dashboard support disabled and cook variables unset. After restoring
+the primary configuration, a clean Release rebuild passed all 15 tests,
+including real controls, dashboard consistency and cancellation.
+AddressSanitizer and UndefinedBehaviorSanitizer passed on shader and
+dashboard unit tests and the real DXIL and Ascent analysis tests.
+Leak detection was enabled for the native tests and disabled for
+the managed host as in the [test setup](../development/setup.md#native-build).
 
 [loops]: https://llvm.org/docs/LoopTerminology.html
 [se]: https://github.com/llvm/llvm-project/blob/llvmorg-23.1.7/llvm/lib/Analysis/ScalarEvolution.cpp#L8548-L8585

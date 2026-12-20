@@ -11,7 +11,7 @@ The original investigation covered import and structured access. The
 [implementation plan](#implementation-plan) led to the [production cook
 audit](#phase-2c-cook-audit) and [integrated workloads](../development/setup.md#integrated-shader-analysis).
 The [Phase 2D.1 investigation](dxil-coverage.md) groups the original gaps
-across all four stages. See [Phase 2D.2A](dxil-coverage.md#phase-2d2a-results)
+across all four stages. See [Phase 2D.2B](dxil-coverage.md#phase-2d2b-results)
 for current loop, memory and effect coverage. Figures below describe
 the earlier production baseline.
 
