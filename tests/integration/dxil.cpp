@@ -284,6 +284,7 @@ void stages(asset::Session& session, const asset::ShaderCatalog& catalog) {
     };
     for (auto c : {ComputeCase{"15998A74AE27E60FB65DAE34E3667F44846483B4", 3, 0},
                    ComputeCase{"09A527DF587D00C59824C99F7CC6528490FFC96E", 4, 0},
+                   ComputeCase{"4C392669326826F3926C09D74EDCB87250CCF9A2", 5, 0},
                    ComputeCase{"7F36020B7C49EC295B1179EF9E284EC7FF96346F", 2, 1},
                    ComputeCase{"4C53A11123BF3963D0008E948418E904F9F5FBAF", 5, 1},
                    ComputeCase{"0A96919E4CED961D62105BBA5E0F2062A97FC875", 2, 1},
@@ -301,6 +302,22 @@ void stages(asset::Session& session, const asset::ShaderCatalog& catalog) {
                 check(std::ranges::any_of(s.nodes,
                                           [&](auto i) { return g[i].kind == Kind::sources; }),
                       "Missing possible writers");
+        }
+        if (std::string_view(c.hash).starts_with("09A527DF") ||
+            std::string_view(c.hash).starts_with("4C392669")) {
+            size_t local = 0;
+            for (const auto& event : g.events()) {
+                check(event.type != Event::Type::barrier, "Unexpected group barrier");
+                if (event.type != Event::Type::shared_load)
+                    continue;
+                auto id = NodeId(event.index);
+                auto source = g.operands(id)[1];
+                check(g[source].kind == Kind::shared_store && g[source].index == g[id].index &&
+                          g.slice(id).complete(),
+                      "Unfenced load lost its unique writer");
+                ++local;
+            }
+            check(local == 3, "Unexpected number of private shared loads");
         }
         check(c.partial || wave, "Missing wave participation");
         check(g.stores.size() == c.writes && partial == c.partial,

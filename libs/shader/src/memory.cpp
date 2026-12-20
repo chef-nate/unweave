@@ -77,6 +77,21 @@ NodeId Trace::writers() {
 }
 
 void Trace::shared_memory() {
+    // DXC charges allocation bytes across all group-shared globals. Only
+    // the supported scalar layouts are independent of the i8 import fix.
+    uint64_t remaining = dx::kMaxTGSMSize;
+    for (auto& object : entry.getParent()->globals()) {
+        if (object.getAddressSpace() != dx::kTGSMAddrSpace)
+            continue;
+        auto* array = llvm::dyn_cast<llvm::ArrayType>(object.getValueType());
+        auto* type = array ? array->getElementType() : object.getValueType();
+        if (!type->isIntegerTy(32) && !type->isFloatTy() && !type->isHalfTy())
+            continue;
+        auto count = array ? array->getNumElements() : 1;
+        auto bytes = entry.getDataLayout().getTypeAllocSize(type).getFixedValue();
+        require(count <= remaining / bytes, "Compute shared memory exceeds byte limit");
+        remaining -= count * bytes;
+    }
     struct Object {
         NodeId sources;
         Args writes;
@@ -112,7 +127,7 @@ void Trace::shared_memory() {
         auto* index = llvm::ConstantInt::get(llvm::Type::getInt32Ty(entry.getContext()), 0);
         llvm::Value* subscript = index;
         bool shape =
-            base && extent && extent <= dx::kMaxTGSMSize &&
+            base && extent &&
             (!base->hasInitializer() || llvm::isa<llvm::UndefValue>(base->getInitializer())) &&
             (array ? array->getElementType() : base->getValueType()) == ty &&
             (ty->isIntegerTy(32) || ty->isFloatTy() || ty->isHalfTy());

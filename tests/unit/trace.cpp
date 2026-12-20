@@ -1096,6 +1096,51 @@ declare i32 @dx.op.waveReadLaneAt.i32(i32,i32,i32)
               (l[w].requirements.conditions & Requirements::convergence),
           "Lost thread-local writer or active source lane requirement");
 
+    // Distinct invocations can address the same element even when every
+    // address is in range. A branch may also bypass the only local writer.
+    auto ambiguous = [&](std::string writer) {
+        auto program = trace(compute(R"(
+ %i = call i32 @dx.op.flattenedThreadIdInGroup.i32(i32 96)
+ %ptr = getelementptr [64 x i32], ptr addrspace(3) @mem, i32 0, i32 %i
+)" + writer + R"(
+ %v = load i32, ptr addrspace(3) %ptr
+ call void @dx.op.rawBufferStore.i32(i32 140,%dx.types.Handle %dst,i32 %i,i32 4,i32 %v,i32 undef,i32 undef,i32 undef,i8 1,i32 4)
+ call void @dx.op.rawBufferStore.i32(i32 140,%dx.types.Handle %dst,i32 %i,i32 8,i32 %x,i32 undef,i32 undef,i32 undef,i8 1,i32 4)
+)",
+                                     shared));
+        auto& graph = program->graph;
+        auto use = graph.stores.at(0).node;
+        auto source = graph.operands(graph.operands(use)[3])[1];
+        check(!graph.slice(use).complete() && graph[source].kind == Kind::sources &&
+                  graph.slice(graph.stores.at(1).node).complete(),
+              "Shared writer ambiguity lost or independent effect tainted");
+    };
+    ambiguous(R"(
+ store i32 %x, ptr addrspace(3) %ptr
+ %other = and i32 %i, 31
+ %alias = getelementptr [64 x i32], ptr addrspace(3) @mem, i32 0, i32 %other
+ store i32 1, ptr addrspace(3) %alias
+)");
+    ambiguous(R"(
+ %go = icmp ult i32 %i, 32
+ br i1 %go,label %write,label %read
+write:
+ store i32 %x, ptr addrspace(3) %ptr
+ br label %read
+read:
+)");
+    ambiguous(R"(
+ store i32 %x, ptr addrspace(3) %ptr
+ store i32 1, ptr addrspace(3) %ptr
+)");
+
+    auto allocation = [&](unsigned extra) {
+        return analyse(compute("", "@mem = internal addrspace(3) global [8191 x i32] undef\n"
+                                   "@tail = internal addrspace(3) global [" +
+                                       std::to_string(extra) + " x float] undef\n"));
+    };
+    check(allocation(1) && !allocation(2), "Shared memory limit is in bytes across objects");
+
     auto mixed = trace(compute(R"(
  %ptr = getelementptr [64 x i32], ptr addrspace(3) @mem, i32 0, i32 0
  store i32 %x, ptr addrspace(3) %ptr
