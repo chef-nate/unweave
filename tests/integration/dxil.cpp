@@ -227,6 +227,68 @@ void bindings(const Analysis& result) {
               material->fields.at(0).type == "[17 x <4 x float>]",
           "Missing SmRocks buffer layout");
 }
+void complex_loops(asset::Session& session, const asset::ShaderCatalog& catalog) {
+    enum Case { runtime, exact, early, voxel };
+    for (auto [hash, kind] : {std::pair{"03DC12B0A2814285F10A184BF7A7EF33017D6909", runtime},
+                              {"0595562F83B4EF0380DC4A07E32DB14F096D1220", exact},
+                              {"15A1877FE02E7A44A14A3958E1369F41EE1516BF", early},
+                              {"E83E9637500AE6628F776C6BFD7403D6E27AAD1B", voxel}}) {
+        auto a = control(session, catalog, hash, Stage::pixel);
+        auto& p = *a.program;
+        auto& g = p.graph;
+        auto& outer = g.loops.at(0);
+        auto exits = [&](unsigned loop, const Slice& slice) {
+            return std::ranges::count_if(g.edges, [&](auto& e) {
+                return g.in_loop(e.from, loop) && !g.in_loop(e.to, loop) &&
+                       std::ranges::contains(slice.nodes, e.guard);
+            });
+        };
+        auto normal = g.slice(g.returned);
+        check(normal.complete() && outer.parent == UINT32_MAX, "Lost normal return");
+        if (kind == early) {
+            check(outer.exiting == UINT32_MAX && exits(0, normal) == 2 &&
+                      !g.blocks[outer.header].trip_count,
+                  "Early exit became a fixed count");
+            continue;
+        }
+        auto& inner = g.loops.at(1);
+        check(inner.parent == 0 && g.in_loop(inner.latch, 0), "Missing inner loop");
+        if (kind == exact)
+            check(g.blocks[outer.header].trip_count && g.blocks[inner.header].trip_count,
+                  "Missing nested visit counts");
+        if (kind == runtime) {
+            auto target = g.slice(g.outputs.at(0));
+            check(std::ranges::any_of(p.samples,
+                                      [&](auto& s) {
+                                          return s.opcode == 60 && g.in_loop(g[s.node].block, 1) &&
+                                                 std::ranges::contains(target.nodes, s.node);
+                                      }),
+                  "Missing inner implicit-LOD sample");
+        }
+        if (kind == voxel) {
+            auto& d = g.discards.at(0);
+            auto guard = g.slice(d.guard);
+            check(g[d.predicate].kind == Kind::constant && g[d.predicate].bits == 1 &&
+                      g.slice(g.discarded).complete() && guard.complete() && g.loops.size() == 3 &&
+                      g.loops[2].parent == 0,
+                  "Voxel traversal or constant-true kill missing");
+            for (unsigned i : {0, 1, 2})
+                check(exits(i, guard) >= 2, "Voxel guard lost a traversal exit");
+            check(std::ranges::any_of(
+                      guard.nodes,
+                      [&](auto id) {
+                          if (g[id].kind != Kind::read || !g.in_loop(g[id].block, 0))
+                              return false;
+                          auto handle = g.operands(id)[0];
+                          auto resource = p.handles.at(g[handle].index).resource;
+                          return std::ranges::any_of(a.reflection->names, [&](auto& n) {
+                              return n.resource == resource && n.name.contains("BlockBuffer");
+                          });
+                      }),
+                  "Voxel kill no longer depends on block data");
+        }
+    }
+}
 void recurrences(asset::Session& session, const asset::ShaderCatalog& catalog) {
     // One component can depend on loop exit without reading the mutable object.
     for (auto stage : {Stage::pixel, Stage::vertex}) {
@@ -394,6 +456,7 @@ int main() try {
         throw std::runtime_error(session.error().message);
     auto catalog = (*session)->shader_catalog().value();
     recurrences(**session, *catalog);
+    complex_loops(**session, *catalog);
     auto vs = control(**session, *catalog, "2353E9A0D9B4BA9C497F3E98DB28AF998983AE11",
                       Stage::vertex, 5980);
     auto ps = control(**session, *catalog, "FDF9BECEB83DE98A70B0BC685F41ED55F143630A", Stage::pixel,

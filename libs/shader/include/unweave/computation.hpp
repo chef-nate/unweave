@@ -113,15 +113,16 @@ struct Block {
     NodeId guard;
     enum class Cycle : uint8_t { none, natural, irreducible } cycle{};
     bool returns{};
-    uint32_t loop = UINT32_MAX; // Graph::loops for supported cycles.
+    uint32_t loop = UINT32_MAX; // Innermost supported Graph::loops index.
     // Exact header visits per entry if proved. Only set on a loop header.
     uint32_t trip_count{};
     bool operator==(const Block&) const = default;
 };
 struct Loop {
     // Entry, back and exit edges retain their original successor numbers in Graph::edges.
-    uint32_t header, latch, exiting;
-    uint32_t max_visits{}; // Zero if unknown, never a substitute for the actual exit test.
+    uint32_t header, latch, exiting; // UINT32_MAX for multiple exiting blocks.
+    uint32_t max_visits{};        // Zero if unknown, never a substitute for the actual exit test.
+    uint32_t parent = UINT32_MAX; // UINT32_MAX for an outermost loop.
     bool operator==(const Loop&) const = default;
 };
 struct Event {
@@ -209,6 +210,8 @@ struct Graph {
         return n.block == UINT32_MAX ? NodeId::none : blocks.at(n.block).guard;
     }
     const Output* output(Component) const;
+    // An exit edge leaves the loop if it contains the source but not the destination.
+    bool in_loop(uint32_t block, uint32_t loop) const;
     // Ordered within each block. Follow edges for dynamic order, including repeated visits.
     std::vector<Event> events() const;
     // Follow explicit children and, by default, instruction execution guards.

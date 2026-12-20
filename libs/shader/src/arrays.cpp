@@ -96,8 +96,7 @@ NodeId Trace::table(Value* base, llvm::ArrayType* array, llvm::LoadInst& load) {
     auto object = add(version, initial);
     auto modified = [&](uint32_t loop) {
         return std::ranges::any_of(accesses, [&](auto* a) {
-            return llvm::isa<llvm::StoreInst>(a) &&
-                   g.blocks[block_ids.at(a->getParent())].loop == loop;
+            return llvm::isa<llvm::StoreInst>(a) && g.in_loop(block_ids.at(a->getParent()), loop);
         });
     };
     auto transfer = [&](uint32_t block, Args& state) {

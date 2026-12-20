@@ -112,10 +112,15 @@ At a join choose the pair matching the actual incoming edge. A synthetic
 final phi without a block chooses among return guards. `Block::returns`
 identifies a normal return and `Graph::returned` describes its coverage.
 
-For supported single-level loops, `Block::loop` indexes `Graph::loops`.
-Each loop identifies the header, latch and one exiting block. Edges from
-outside the loop to the header enter it. A latch edge to the header
-starts another visit. An edge to a block outside the loop exits.
+For a supported natural loop, `Block::loop` identifies the innermost
+loop and `Loop::parent` links to its enclosing loop. Both use `UINT32_MAX`
+for absence. `graph.in_loop(block, loop)` includes descendants. A header
+edge from outside starts a fresh frame, even on the second visit to its
+parent. A latch edge back to the header continues that frame. An edge
+from inside to outside exits the loop and can leave several levels at
+once. `Loop::exiting` is a convenience for a unique exiting block and
+equals `UINT32_MAX` when there are several. Inspect all crossing edges,
+including their original successor numbers and switch cases.
 `Kind::visit` refers to one arrival at its indexed block, with the
 possible incoming edges as children. Never solve a cyclic guard as a
 timeless boolean or combine different visits when choosing a phi.
@@ -138,8 +143,10 @@ timeless boolean or combine different visits when choosing a phi.
   count or bound, check termination separately. Exhausting an evaluation
   budget leaves the result unknown.
 - Keep state per invocation and visit outside the graph. Do not memoize
-  by node alone across visits. Nested loops, multiple exiting blocks,
-  irreducible cycles and unsupported memory updates retain scoped gaps.
+  by node alone across visits. On reentry initialize header phis from
+  the actual entering edge. Memory allocated at function entry persists
+  until an executed definition replaces it. Irreducible cycles, missing
+  or ambiguous latches and unsupported memory updates retain scoped gaps.
 
 ### Inspecting dependencies
 

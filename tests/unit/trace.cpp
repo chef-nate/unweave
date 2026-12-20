@@ -52,6 +52,16 @@ const Output& out(const Graph& g, unsigned column, unsigned row = 0) {
 bool reaches(const Graph& g, NodeId root, NodeId child) {
     return std::ranges::contains(g.slice(root).nodes, child);
 }
+NodeId incoming(const Graph& g, NodeId phi, uint32_t pred) {
+    auto args = g.operands(phi);
+    check(g[phi].kind == Kind::phi, "Lost phi");
+    for (size_t i = 0; i < args.size(); i += 2) {
+        auto& e = g.edges.at(g[args[i]].index);
+        if (e.from == pred && e.to == g[phi].block)
+            return args[i + 1];
+    }
+    throw std::runtime_error("Lost predecessor");
+}
 void branches() {
     auto p = trace(shader(R"(
  br i1 %test, label %join, label %other
@@ -317,6 +327,100 @@ done:
               g.edges.at(g[g.operands(j)[0]].index).from == g[i].block &&
               reaches(g, a.written, prev) && reaches(g, b.written, i),
           "Lost zero-body path, carried write or exit value between loops");
+}
+void nested_exits() {
+    auto p = trace(shader(R"(
+ %a = alloca [1 x float]
+ store float 0.0, ptr %a
+ br label %outer
+outer:
+ %i = phi i32 [1, %entry], [%next, %join]
+ br label %inner
+inner:
+ %j = phi i32 [0, %outer], [%step, %body]
+ %key = select i1 %test, i32 %j, i32 9
+ switch i32 %key, label %body [ i32 1, label %join ]
+body:
+ %old = load float, ptr %a
+ %value = fadd float %old, 1.0
+ store float %value, ptr %a
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 2,float %value)
+ %kill = icmp eq i32 %j, 1
+ call void @dx.op.discard(i32 82,i1 %kill)
+ %step = add i32 %j, 1
+ %more = icmp ult i32 %step, %i
+ br i1 %more, label %inner, label %join
+join:
+ %result = phi i32 [%j, %inner], [%step, %body]
+ %next = add i32 %i, 1
+ %again = icmp ule i32 %next, 3
+ br i1 %again, label %outer, label %done
+done:
+ %f = uitofp i32 %result to float
+ %final = load float, ptr %a
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %f)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %final)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto& outer = g.loops.at(0);
+    auto& inner = g.loops.at(1);
+    auto arg = [&](NodeId id, unsigned i) { return g.operands(id)[i]; };
+    auto from = [&](NodeId id, uint32_t b) { return incoming(g, id, b); };
+    auto edge = [&](uint32_t block, Edge::Test test) -> const Edge& {
+        auto it = std::ranges::find_if(g.edges,
+                                       [&](auto& e) { return e.from == block && e.test == test; });
+        check(it != g.edges.end(), "Missing exit edge");
+        return *it;
+    };
+    auto& stop = edge(inner.header, Edge::Test::case_value);
+    auto& finish = edge(inner.latch, Edge::Test::when_false);
+    auto result = arg(out(g, 0).value, 0);
+    auto j = from(result, inner.header), step = from(result, inner.latch);
+    auto more = arg(finish.guard, 1), i = arg(more, 1);
+    auto key = arg(stop.guard, 1);
+    check(outer.parent == UINT32_MAX && inner.parent == 0 && inner.exiting == UINT32_MAX &&
+              g.in_loop(inner.latch, 0) && !g.in_loop(outer.header, 1) &&
+              g.blocks[outer.header].trip_count == 3 && !g.blocks[inner.header].trip_count &&
+              stop.to == outer.latch && finish.to == outer.latch &&
+              edge(inner.latch, Edge::Test::when_true).to == inner.header && arg(more, 0) == step &&
+              g.instructions.at(g[more].index).predicate == "ult" && arg(step, 0) == j &&
+              from(j, inner.latch) == step && arg(key, 1) == j && g[key].kind == Kind::select,
+          "Lost break, reentry or exit-specific phi");
+    auto carried = arg(out(g, 1).value, 0);
+    auto before = from(carried, inner.header), update = from(carried, inner.latch);
+    auto value = arg(update, 0), initial = from(before, outer.header);
+    auto reg = out(g, 2).value;
+    auto& kill = g.discards.at(0);
+    check(g.slice(out(g, 1)).complete() && g.slice(g.discarded).complete() &&
+              from(initial, outer.latch) == carried && from(before, inner.latch) == update &&
+              arg(arg(value, 0), 0) == before && from(reg, inner.latch) == value &&
+              from(from(from(reg, inner.header), outer.header), outer.latch) == reg &&
+              arg(kill.predicate, 0) == j && g[kill.effective].kind == Kind::occurred &&
+              reaches(g, kill.guard, key) && reaches(g, out(g, 2).visible, kill.effective),
+          "Lost outer carry, inner write or conditional kill");
+    // Replay the two paths. Without the break, visit 1 + 2 + 3 times
+    // and kill on the second visit in each of the last two inner loops.
+    for (bool stop_early : {false, true}) {
+        unsigned visits = 0, kills = 0;
+        uint64_t last = 0;
+        for (auto n = g[from(i, g.entry)].bits; n <= 3; ++n) {
+            auto k = g[from(j, outer.header)].bits;
+            for (;;) {
+                if ((stop_early ? k : g[arg(key, 2)].bits) == g[arg(stop.guard, 2)].bits)
+                    break;
+                ++visits;
+                kills += k == g[arg(kill.predicate, 1)].bits;
+                k += g[arg(step, 1)].bits;
+                if (k >= n)
+                    break;
+            }
+            last = k;
+        }
+        check(stop_early ? visits == 3 && !kills && last == 1
+                         : visits == 6 && kills == 2 && last == 3,
+              "Incorrect nested visit sequence");
+    }
 }
 void effects() {
     auto p = trace(shader(R"(
@@ -692,16 +796,7 @@ end:
         check(e != g.edges.end(), "Missing conditional edge");
         return *e;
     };
-    auto from = [&](NodeId phi, uint32_t pred) {
-        auto args = g.operands(phi);
-        check(g[phi].kind == Kind::phi, "Lost phi");
-        for (size_t i = 0; i < args.size(); i += 2) {
-            auto& e = g.edges.at(g[args[i]].index);
-            if (e.from == pred && e.to == g[phi].block)
-                return args[i + 1];
-        }
-        throw std::runtime_error("Lost predecessor");
-    };
+    auto from = [&](NodeId phi, uint32_t pred) { return incoming(g, phi, pred); };
     auto number = [&](NodeId id) {
         check(g[id].kind == Kind::constant, "Expected initial value");
         return std::bit_cast<float>(uint32_t(g[id].bits));
@@ -979,6 +1074,7 @@ void fixture::trace_tests() {
     counted_loop();
     cycles();
     sequential_loops();
+    nested_exits();
     effects();
     tables();
     snapshots();

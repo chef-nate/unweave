@@ -25,33 +25,37 @@ void Trace::control() {
             sites[&inst] = site++;
     }
     llvm::ReversePostOrderTraversal<llvm::Function*> rpo(&entry);
-    llvm::SmallVector<llvm::Loop*, 2> candidates;
     for (auto it = llvm::scc_begin(&entry); !it.isAtEnd(); ++it) {
         if (!it.hasCycle())
             continue;
-        // A single natural loop must cover the entire cyclic region.
-        auto* loop = loops.getLoopFor(it->front());
-        if (loop && loop->isOutermost() && loop->isInnermost() &&
-            loop->getNumBlocks() == it->size() && loop->getLoopLatch() && loop->getExitingBlock())
-            candidates.push_back(loop);
         for (auto* b : *it)
             g.blocks[block_ids.at(b)].cycle =
                 loops.getLoopFor(b) ? Block::Cycle::natural : Block::Cycle::irreducible;
     }
-    if (!candidates.empty() && !llvm::containsIrreducibleCFG<llvm::BasicBlock*>(rpo, loops)) {
+    if (!loops.empty() && !llvm::containsIrreducibleCFG<llvm::BasicBlock*>(rpo, loops)) {
         llvm::TargetLibraryInfoImpl impl(entry.getParent()->getTargetTriple());
         llvm::TargetLibraryInfo tli(impl);
         llvm::AssumptionCache ac(entry);
         llvm::ScalarEvolution se(entry, tli, ac, dom, loops);
-        for (auto* loop : candidates) {
-            auto header = block_ids.at(loop->getHeader());
-            auto index = uint32_t(g.loops.size());
-            g.blocks[header].trip_count = se.getSmallConstantTripCount(loop);
-            g.loops.push_back({header, block_ids.at(loop->getLoopLatch()),
-                               block_ids.at(loop->getExitingBlock()),
-                               se.getSmallConstantMaxTripCount(loop)});
-            for (auto* block : loop->blocks())
-                g.blocks[block_ids.at(block)].loop = index;
+        // Preorder assigns the parent first. Retain the whole nest only
+        // when every level has a unique back edge and a possible exit.
+        for (auto* outer : loops) {
+            auto nest = outer->getLoopsInPreorder();
+            if (std::ranges::any_of(nest, [](auto* loop) {
+                    return !loop->getLoopLatch() || loop->hasNoExitBlocks();
+                }))
+                continue;
+            for (auto* loop : nest) {
+                auto header = block_ids.at(loop->getHeader());
+                auto index = uint32_t(g.loops.size());
+                auto* exiting = loop->getExitingBlock();
+                g.blocks[header].trip_count = se.getSmallConstantTripCount(loop);
+                g.loops.push_back({header, block_ids.at(loop->getLoopLatch()),
+                                   exiting ? block_ids.at(exiting) : UINT32_MAX,
+                                   se.getSmallConstantMaxTripCount(loop), g.blocks[header].loop});
+                for (auto* block : loop->blocks())
+                    g.blocks[block_ids.at(block)].loop = index;
+            }
         }
     }
     incoming.resize(blocks.size());
@@ -204,7 +208,7 @@ Trace::Args Trace::propagate(const Args& initial, llvm::function_ref<bool(uint32
         bool header = block.loop != UINT32_MAX && g.loops[block.loop].header == i;
         if (header && incoming[i].size() == 2 && !modified(block.loop)) {
             for (auto e : incoming[i])
-                if (auto from = g.edges[e].from; g.blocks[from].loop != block.loop)
+                if (auto from = g.edges[e].from; !g.in_loop(from, block.loop))
                     state = last[from];
         } else if (block.cycle != Block::Cycle::none && (block.loop == UINT32_MAX || header)) {
             for (auto id : initial)
@@ -266,8 +270,7 @@ void Trace::outputs() {
         if (matches.empty() || exits.empty())
             return initial;
         auto modified = [&](uint32_t loop) {
-            return std::ranges::any_of(matches,
-                                       [&](auto* w) { return g.blocks[w->block].loop == loop; });
+            return std::ranges::any_of(matches, [&](auto* w) { return g.in_loop(w->block, loop); });
         };
         auto transfer = [&](uint32_t i, Args& state) {
             for (auto* write : matches) {

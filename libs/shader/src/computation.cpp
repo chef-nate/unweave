@@ -12,6 +12,13 @@ const Output* Graph::output(Component c) const {
     return it == outputs.end() ? nullptr : &*it;
 }
 
+bool Graph::in_loop(uint32_t block, uint32_t loop) const {
+    for (auto i = blocks.at(block).loop; i != UINT32_MAX; i = loops.at(i).parent)
+        if (i == loop)
+            return true;
+    return false;
+}
+
 std::vector<Event> Graph::events() const {
     std::vector<Event> result;
     using Type = Event::Type;
