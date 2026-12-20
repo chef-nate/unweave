@@ -34,8 +34,10 @@ enum class Kind : uint8_t {
     store, // Observable DXIL resource write. Operands omit the opcode.
     projection,
     vector,
-    table,  // Private scalar array in element order.
-    lookup, // Dynamic: table and i32 index. Fixed: only the selected value.
+    table,      // Private scalar array in element order.
+    lookup,     // Dynamic: table and i32 index. Fixed: only the selected value.
+    definition, // Private store payload and i32 subscript.
+    update,     // Indexed definition and previous value of this lane.
     select,
     phi,
     edge,
@@ -94,7 +96,8 @@ struct Node {
     // Instruction, handle, sample, read or edge table index. For a projection,
     // the field/lane number. For an input, the signature element ID.
     // Store: execution guard NodeId, including earlier kills.
-    // Table: first definition site. Lookup: table NodeId, including on fixed loads.
+    // Table: first definition site, or UINT32_MAX for mutable state.
+    // Lookup or definition: object NodeId (the initial table for mutable storage).
     uint32_t index{};
     uint32_t lane = UINT32_MAX; // Scalarised vector operation or fixed table lane.
     uint64_t bits{};            // Exact scalar constant representation.
@@ -124,7 +127,7 @@ struct Loop {
 struct Event {
     Site site;
     uint32_t block;
-    enum class Type { sample, read, store, write, discard, unknown } type;
+    enum class Type { sample, read, store, lookup, definition, write, discard, unknown } type;
     uint32_t index; // Graph::writes or discards for those events, otherwise a NodeId.
 };
 struct Edge {

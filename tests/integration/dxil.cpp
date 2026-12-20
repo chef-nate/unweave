@@ -12,7 +12,7 @@ void check(bool ok, const char* message) {
 }
 
 Analysis control(asset::Session& session, const asset::ShaderCatalog& catalog,
-                 std::string_view hash, Stage stage, size_t size = 0, bool partial = false) {
+                 std::string_view hash, Stage stage, size_t size = 0) {
     for (auto& archive : catalog.archives) {
         if (!archive.path.contains("SM6"))
             continue;
@@ -40,8 +40,7 @@ Analysis control(asset::Session& session, const asset::ShaderCatalog& catalog,
             std::cerr << d << "\n";
         check(result->reflection.has_value() && result->diagnostics.empty(), "Expected clean STAT");
         auto& p = *result->program;
-        check(!p.entry.empty() && p.issues.empty() != partial,
-              "Unexpected control dependency status");
+        check(!p.entry.empty() && p.issues.empty(), "Unexpected control dependency status");
         if (size)
             check(p.entry == "Main" && p.validator &&
                       std::ranges::all_of(
@@ -235,14 +234,76 @@ void recurrences(asset::Session& session, const asset::ShaderCatalog& catalog) {
         auto a = control(session, catalog,
                          msaa ? "23B6CBE8A19BD88A30A6776DF51938A24952AA19"
                               : "B22A410D19CE14E951649CCD9A63B3BF22F6532E",
-                         stage, 0, true);
+                         stage);
         auto& g = a.program->graph;
         auto* independent = g.output(msaa ? Component{0, 0, 3} : Component{2, 0, 0});
         auto* dependent = g.output({0, 0, 0});
         check(independent && dependent && g.slice(*independent).complete() &&
-                  !g.slice(*dependent).complete() && !g.loops.empty() &&
+                  g.slice(*dependent).complete() && !g.loops.empty() &&
                   std::ranges::contains(g.slice(independent->written).nodes, g.returned),
-              "Loop-only recovery swallowed a mutable dependency");
+              "Missing normal return through mutable loop");
+        auto uses_store = [&](const Output& o) {
+            return std::ranges::any_of(g.slice(o).nodes,
+                                       [&](auto id) { return g[id].kind == Kind::definition; });
+        };
+        check(uses_store(*dependent) && !uses_store(*independent),
+              "Private state leaked between outputs");
+        auto header = g.loops.front().header;
+        check(g.blocks[header].trip_count == 4, "Unexpected table loop visits");
+        if (msaa) {
+            size_t reads = 0;
+            for (auto id : g.slice(*dependent).nodes) {
+                if (g[id].kind != Kind::lookup)
+                    continue;
+                auto lanes = g.operands(g.operands(id)[0]);
+                check(lanes.size() == 5, "Missing MSAA lanes");
+                for (unsigned k = 0; k < lanes.size(); ++k) {
+                    auto& def = g[lanes[k]];
+                    check(def.kind == Kind::definition && def.block == header && def.lane == k &&
+                              def.index == g[id].index,
+                          "Stale MSAA table definition");
+                }
+                ++reads;
+            }
+            check(reads > 0, "Missing MSAA table read");
+        } else {
+            unsigned mask = 0;
+            for (auto& e : g.events()) {
+                if (e.type != Event::Type::lookup || g.blocks[e.block].loop != UINT32_MAX)
+                    continue;
+                auto id = NodeId(e.index);
+                if (g[NodeId(g[id].index)].index != UINT32_MAX)
+                    continue;
+                auto update = g.operands(id)[0];
+                check(g[update].kind == Kind::update, "Expected neighbour update");
+                auto def = g.operands(update)[0], carry = g.operands(update)[1];
+                auto index = g.operands(def)[1];
+                auto step = g.operands(index)[3];
+                check(g[update].lane == g[id].lane && g[update].lane < 4 &&
+                          g[def].block == header && g[carry].kind == Kind::phi &&
+                          g.operands(carry)[3] == update && g[index].kind == Kind::phi &&
+                          g[g.operands(index)[1]].bits == 0 &&
+                          g.instructions.at(g[step].index).opcode == "add" &&
+                          g.operands(step)[0] == index && g[g.operands(step)[1]].bits == 1,
+                      "Landscape update must reach all four neighbours in order");
+                mask |= 1u << g[id].lane;
+            }
+            check(mask == 15, "Lost landscape neighbour");
+        }
+    }
+    for (auto hash :
+         {"9094D09F72FB06D9A075EB8DCB29AAB50D03294D", "CCCC7B9E6D7BDEACB277DE51882F6599ED4F2C48",
+          "959B4F5627676328CDFA29893FF2211468F858DC"}) {
+        auto a = control(session, catalog, hash, Stage::pixel);
+        auto& g = a.program->graph;
+        check(std::ranges::any_of(g.outputs,
+                                  [&](auto& o) {
+                                      return std::ranges::any_of(g.slice(o).nodes, [&](auto id) {
+                                          return g[id].kind == Kind::definition &&
+                                                 g.blocks[g[id].block].loop != UINT32_MAX;
+                                      });
+                                  }),
+              "Missing per-visit pixel definitions");
     }
     auto late = control(session, catalog, "089A6038635969C5EEC513A04E9A6EEC7E5E1D8D", Stage::pixel);
     auto& table = late.program->graph;

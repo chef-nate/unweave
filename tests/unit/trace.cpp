@@ -428,7 +428,7 @@ void tables() {
               g.operands(lanes[1])[0] == lanes[0] && !reaches(g, out(g, 1).value, lanes[1]) &&
               g.instructions.at(g[g.operands(v)[1]].index).opcode == "zext",
           "Private lookup, derivative or fixed slice");
-    auto unsafe = trace(shader(R"(
+    auto before = trace(shader(R"(
  %a = alloca [2 x float]
  %b = getelementptr [2 x float], ptr %a, i32 0, i32 1
  store float 0.0, ptr %a
@@ -438,7 +438,11 @@ void tables() {
  call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %v)
  ret void
 )"));
-    check(!unsafe->graph.slice(out(unsafe->graph, 0).value).complete(), "Forwarded a later write");
+    auto& h = before->graph;
+    auto load = out(h, 0).value, store = h.operands(load)[0];
+    check(h.slice(load).complete() && h[store].kind == Kind::definition &&
+              h[store].site < h[load].site && h[h.operands(store)[0]].kind == Kind::input,
+          "Forwarded a later write");
 }
 void snapshots() {
     auto p = trace(shader(R"(
@@ -513,9 +517,96 @@ read:
  ret void
 )"));
         auto& h = bad->graph;
-        check(!h.slice(out(h, 0)).complete() && h.slice(out(h, 1)).complete(),
-              "Skipped, conflicting or escaping initialization");
+        auto load = out(h, 0).value;
+        auto s = h.slice(load);
+        check(h.slice(out(h, 1)).complete(), "Unrelated memory issue");
+        if (extra.starts_with("%alias")) {
+            check(!s.complete(), "Forwarded through an escaping alias");
+            continue;
+        }
+        auto join = h.operands(load)[0];
+        auto args = h.operands(join);
+        check(s.complete() && h[join].kind == Kind::phi && args.size() == 4 &&
+                  h.edges.at(h[args[0]].index).test == Edge::Test::when_false &&
+                  h[args[3]].kind == Kind::definition && h[h.operands(args[3])[0]].bits == 0 &&
+                  (extra.empty() ? h[args[1]].kind == Kind::undefined &&
+                                       s.requirements.conditions == Requirements::undefined
+                                 : h[h.operands(args[1])[0]].bits == 0x3f800000 &&
+                                       !s.requirements.conditions),
+              "Lost skipped or conditional initialization");
     }
+}
+void mutable_arrays() {
+    for (std::string index : {"%i", "2"}) {
+        auto p = trace(shader(R"(
+ %a = alloca [2 x float]
+ %b = getelementptr [2 x float], ptr %a, i32 0, i32 1
+ store float 1.0, ptr %a
+ store float 2.0, ptr %b
+ %i = bitcast float %u to i32
+ %ptr = getelementptr inbounds [2 x float], ptr %a, i32 0, i32 )" +
+                              index + R"(
+ store float %u, ptr %ptr
+ %first = load float, ptr %a
+ store float 3.0, ptr %a
+ %second = load float, ptr %a
+ %other = load float, ptr %b
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %first)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %second)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 2,float %other)
+ ret void
+)"));
+        auto& g = p->graph;
+        auto arg = [&](NodeId id, unsigned i) { return g.operands(id)[i]; };
+        auto first = out(g, 0).value, second = out(g, 1).value, other = out(g, 2).value;
+        auto x = arg(first, 0), y = arg(other, 0), write = arg(x, 0);
+        auto s = g.slice(first);
+        check(
+            s.complete() == (index == "%i") && (s.requirements.conditions & Requirements::bounds) &&
+                bool(s.requirements.conditions & Requirements::invalid_access) == (index == "2") &&
+                g[x].kind == Kind::update && g[x].lane == 0 && g[y].kind == Kind::update &&
+                g[y].lane == 1 && arg(y, 0) == write && g[write].kind == Kind::definition &&
+                g[write].inbounds && g[write].index == g[first].index &&
+                g[arg(write, 0)].kind == Kind::input && g[arg(arg(x, 1), 0)].bits == 0x3f800000 &&
+                g[arg(arg(y, 1), 0)].bits == 0x40000000 && !reaches(g, second, write) &&
+                g[arg(arg(second, 0), 0)].bits == 0x40400000,
+            "Lost indexed update, bounds or overwritten lane");
+    }
+    auto p = trace(shader(R"(
+ %a = alloca [2 x float]
+ %b = getelementptr [2 x float], ptr %a, i32 0, i32 1
+ store float 1.0, ptr %a
+ br label %loop
+loop:
+ %i = phi i32 [0, %entry], [%next, %loop]
+ %prior = load float, ptr %a
+ %sum = fadd float %prior, %u
+ store float %sum, ptr %a
+ store float %prior, ptr %b
+ %ptr = getelementptr [2 x float], ptr %a, i32 0, i32 %i
+ %chosen = load float, ptr %ptr
+ %next = add i32 %i, 1
+ %again = icmp ult i32 %next, 2
+ br i1 %again, label %loop, label %done
+done:
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %chosen)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto root = out(g, 0).value;
+    auto state = g.operands(g.operands(root)[0]);
+    auto prior = g.operands(state[1])[0], sum = g.operands(state[0])[0];
+    auto carry = g.operands(prior)[0];
+    auto events = g.events();
+    check(g.slice(root).complete() &&
+              !(g.slice(root).requirements.conditions & Requirements::undefined) &&
+              g.blocks.at(1).trip_count == 2 && g[prior].kind == Kind::lookup &&
+              g[carry].kind == Kind::phi && g.operands(carry)[3] == state[0] &&
+              g[g.operands(g.operands(carry)[1])[0]].bits == 0x3f800000 &&
+              g.operands(sum)[0] == prior && events.at(1).type == Event::Type::lookup &&
+              events.at(2).index == uint32_t(state[0]) &&
+              events.at(3).index == uint32_t(state[1]) && events.at(4).index == uint32_t(root),
+          "Second visit must read the first sum, then rebuild the selected table");
 }
 void depth() {
     std::string body = "%v0 = fmul float %u, %u\n";
@@ -891,6 +982,7 @@ void fixture::trace_tests() {
     effects();
     tables();
     snapshots();
+    mutable_arrays();
     depth();
     vectors();
     numerical_flags();

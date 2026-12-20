@@ -125,7 +125,9 @@ timeless boolean or combine different visits when choosing a phi.
   as well as instruction results. Follow operations in site order.
 - `graph.events()` builds an ordered index on demand. Filter by block
   and revisit the same static sites on each execution. Read and sample
-  events identify the original node. Signature writes and discards index
+  events identify the original node. Private `lookup` and `definition`
+  events also identify nodes. One indexed store has one event regardless
+  of the number of candidate elements. Signature writes and discards index
   `graph.writes` and `graph.discards`. A resource write uses
   `graph.guard(id)`, including applicable prior kills. `Kind::occurred`
   accumulates the guarded discard predicate over visits up to the use.
@@ -189,21 +191,33 @@ the access and its alternatives in the graph with a local issue.
 A trace preserves numerical operations without evaluating them.
 Iteration, opaque call effects, UAV dependencies and uncertain memory
 accesses can leave reachable issues. The tracer recognizes proven same-block native scalar
-stack stores and fully initialized private i32 or float arrays of up to
-4,096 elements. A `table` holds element values in subscript order.
-`graph.definitions[table.index + lane]` gives the last store site or
-`UINT32_MAX` for a constant initializer. The proof requires nonescaping
-storage and a common snapshot. All stores must be fixed, outside cycles
-and dominate every read. Branch-local definitions without that proof
-remain partial.
+stack stores and nonescaping private i32 or float arrays of up to 4,096
+elements. A `table` holds element values in subscript order. For a single
+immutable snapshot, `graph.definitions[table.index + lane]` gives the last
+store site or `UINT32_MAX` for a constant initializer. All stores in this
+fast path are fixed, outside cycles and dominate every read.
 
-A dynamic `lookup` takes the table and i32 index. Preserve GEP sign
+A mutable stack table has `table.index == UINT32_MAX`. The initial table
+contains undefined elements. A load or store's `NodeId(node.index)`
+identifies this object across versions. A private `definition` takes the
+payload, followed by the i32 subscript for a dynamic store. A fixed store
+replaces just its `lane`. An `update` takes the indexed definition and
+the prior lane value. Resolve the address once on that visit, check its
+validity and choose the payload only for the addressed lane. Join lane
+values by the same predecessor and simultaneous phi rules as registers.
+A later fixed store can sever the earlier value dependency. Check address
+validity on executed store events even if the payload is overwritten.
+The builder limits mutable state to 65,536 element times edge or access
+pairs per object. Unsupported aliases, mutable global state without a
+snapshot and larger problems retain a memory issue.
+
+A dynamic `lookup` takes the reaching table and i32 index. Preserve GEP sign
 extension, address-space-zero index width (`graph.index_bits`), scaling
 by four and `inbounds`, `nusw` and `nuw` promises before checking the
 element extent. A possible invalid access carries a bounds requirement.
 An out-of-extent constant subscript remains partial. A fixed lookup has
 just the selected value as child, keeps its lane and refers back to the
-table by `NodeId(node.index)` without pulling in unrelated elements. Derivatives retain the DXIL opcode and source. Neighbouring pixel
+original object by `NodeId(node.index)` without pulling in unrelated elements. Derivatives retain the DXIL opcode and source. Neighbouring pixel
 values, sample indices, resource dimensions and texture gathers remain
 runtime inputs or operations.
 

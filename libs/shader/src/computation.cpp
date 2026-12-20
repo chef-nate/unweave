@@ -28,6 +28,12 @@ std::vector<Event> Graph::events() const {
         case Kind::store:
             type = Type::store;
             break;
+        case Kind::lookup:
+            type = Type::lookup;
+            break;
+        case Kind::definition:
+            type = Type::definition;
+            break;
         case Kind::occurred:
             type = Type::discard;
             break;

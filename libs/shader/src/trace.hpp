@@ -25,6 +25,9 @@ class Trace {
     Args effects, kills, positions;
     llvm::SmallVector<std::pair<llvm::Instruction*, NodeId>, 2> interruptions;
     llvm::DenseMap<llvm::Value*, NodeId> tables;
+    llvm::DenseMap<llvm::LoadInst*, NodeId> reaching;
+    NodeId table(llvm::Value*, llvm::ArrayType*, llvm::LoadInst&);
+    void address(llvm::Instruction&, llvm::Value*, Node&, Args&);
     bool lookup(llvm::LoadInst&, Node&, Args&);
     llvm::DenseMap<Key, NodeId> ids;
     struct Request {
@@ -51,6 +54,8 @@ class Trace {
     void operations();
     void control();
     void outputs();
+    Args propagate(const Args& initial, llvm::function_ref<bool(uint32_t)> modified,
+                   llvm::function_ref<void(uint32_t, Args&)> transfer, bool merge_returns);
     void read(llvm::CallBase&, uint32_t opcode);
     void bindings();
     llvm::Type* signature_type(const SignatureElement&) const;

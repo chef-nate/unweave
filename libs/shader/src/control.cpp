@@ -163,6 +163,69 @@ void Trace::control() {
     }
 }
 
+// The same predecessor rule applies to output registers and private array
+// elements. Allocate header phis before visiting their bodies, and fill all
+// back edges from the predecessor's final state, never a partially updated one.
+Trace::Args Trace::propagate(const Args& initial, llvm::function_ref<bool(uint32_t)> modified,
+                             llvm::function_ref<void(uint32_t, Args&)> transfer,
+                             bool merge_returns) {
+    std::vector<Args> last(blocks.size());
+    llvm::SmallVector<std::pair<uint32_t, Args>, 2> deferred;
+    auto merge = [&](uint32_t block, Args& state, bool patch = false) {
+        Args args;
+        for (size_t j = 0; j < initial.size(); ++j) {
+            args.clear();
+            if (block == UINT32_MAX) {
+                for (auto i : exits)
+                    args.append({g.blocks[i].guard, last[i][j]});
+            } else {
+                for (auto e : incoming[block]) {
+                    auto& edge = g.edges[e];
+                    args.append({edge.guard, last[edge.from][j]});
+                }
+            }
+            if (patch) {
+                assign(state[j], g[state[j]], args);
+                continue;
+            }
+            auto common = args[1];
+            for (size_t i = 3; i < args.size(); i += 2)
+                if (args[i] != common) {
+                    common =
+                        add({.kind = Kind::phi, .type = g[initial[j]].type, .block = block}, args);
+                    break;
+                }
+            state.push_back(common);
+        }
+    };
+    for (auto i : order) {
+        auto& state = last[i];
+        auto& block = g.blocks[i];
+        bool header = block.loop != UINT32_MAX && g.loops[block.loop].header == i;
+        if (header && incoming[i].size() == 2 && !modified(block.loop)) {
+            for (auto e : incoming[i])
+                if (auto from = g.edges[e].from; g.blocks[from].loop != block.loop)
+                    state = last[from];
+        } else if (block.cycle != Block::Cycle::none && (block.loop == UINT32_MAX || header)) {
+            for (auto id : initial)
+                state.push_back(add({.kind = Kind::phi, .type = g[id].type, .block = i}));
+            deferred.emplace_back(i, state);
+        } else if (incoming[i].empty())
+            state = initial;
+        else if (incoming[i].size() == 1)
+            state = last[g.edges[incoming[i][0]].from];
+        else
+            merge(i, state);
+        transfer(i, state);
+    }
+    for (auto& [i, start] : deferred)
+        merge(i, start, true);
+    Args result;
+    if (merge_returns)
+        merge(UINT32_MAX, result);
+    return result;
+}
+
 void Trace::outputs() {
     auto& ctx = entry.getContext();
     for (auto& d : g.discards)
@@ -182,15 +245,7 @@ void Trace::outputs() {
     struct State {
         NodeId value, written;
     };
-    auto merge = [&](uint32_t ty, const Args& args, uint32_t block = UINT32_MAX) {
-        auto common = args[1];
-        for (size_t i = 3; i < args.size(); i += 2)
-            if (args[i] != common)
-                return add({.kind = Kind::phi, .type = ty, .block = block}, args);
-        return common;
-    };
     llvm::DenseMap<uint32_t, NodeId> unwritten;
-    std::vector<State> last;
     auto resolve = [&](Component component, uint32_t ty) -> State {
         auto& candidates = writes[{component.element, component.column}];
         llvm::SmallVector<const Write*, 2> matches;
@@ -210,40 +265,11 @@ void Trace::outputs() {
         State initial{it->second, no};
         if (matches.empty() || exits.empty())
             return initial;
-        last.resize(blocks.size());
-        struct Deferred {
-            uint32_t block;
-            State start;
+        auto modified = [&](uint32_t loop) {
+            return std::ranges::any_of(matches,
+                                       [&](auto* w) { return g.blocks[w->block].loop == loop; });
         };
-        std::vector<Deferred> deferred;
-        auto alternatives = [&](uint32_t block, Args& values, Args& coverage) {
-            for (auto index : incoming[block]) {
-                auto& e = g.edges[index];
-                values.append({e.guard, last[e.from].value});
-                coverage.append({e.guard, last[e.from].written});
-            }
-        };
-        for (auto i : order) {
-            auto state = initial;
-            auto& block = g.blocks[i];
-            bool header = block.loop != UINT32_MAX && g.loops[block.loop].header == i;
-            if (header && incoming[i].size() == 2 && std::ranges::none_of(matches, [&](auto* w) {
-                    return g.blocks[w->block].loop == block.loop;
-                })) {
-                // An unmodified definition crosses the loop unchanged. Avoid
-                // a self-referential output phi that obscures its real origin.
-                for (auto edge : incoming[i])
-                    if (auto from = g.edges[edge].from; g.blocks[from].loop != block.loop)
-                        state = last[from];
-            } else if (block.cycle != Block::Cycle::none && (block.loop == UINT32_MAX || header)) {
-                state = {add({.kind = Kind::phi, .type = ty, .block = i}),
-                         add({.kind = Kind::phi, .type = boolean, .block = i})};
-                deferred.push_back({i, state});
-            } else if (!incoming[i].empty()) {
-                Args values, coverage;
-                alternatives(i, values, coverage);
-                state = {merge(ty, values, i), merge(boolean, coverage, i)};
-            }
+        auto transfer = [&](uint32_t i, Args& state) {
             for (auto* write : matches) {
                 const auto& w = *write;
                 if (w.block != i)
@@ -257,27 +283,14 @@ void Trace::outputs() {
                                       .requirements = {.conditions = Requirements::bounds},
                                       .type = boolean},
                                      {w.row, expected});
-                    state.value =
-                        add({.kind = Kind::select, .type = ty}, {match, w.value, state.value});
-                    if (state.written != yes)
-                        state.written =
-                            add({.kind = Kind::any, .type = boolean}, {match, state.written});
+                    state[0] = add({.kind = Kind::select, .type = ty}, {match, w.value, state[0]});
+                    if (state[1] != yes)
+                        state[1] = add({.kind = Kind::any, .type = boolean}, {match, state[1]});
                 }
             }
-            last[i] = state;
-        }
-        for (auto [i, start] : deferred) {
-            Args values, coverage;
-            alternatives(i, values, coverage);
-            assign(start.value, g[start.value], values);
-            assign(start.written, g[start.written], coverage);
-        }
-        Args values, coverage;
-        for (auto i : exits) {
-            values.append({g.blocks[i].guard, last[i].value});
-            coverage.append({g.blocks[i].guard, last[i].written});
-        }
-        return {merge(ty, values), merge(boolean, coverage)};
+        };
+        auto result = propagate({initial.value, initial.written}, modified, transfer, true);
+        return {result[0], result[1]};
     };
     auto trace = [&](Component component, uint32_t ty) {
         auto [raw, written] = resolve(component, ty);

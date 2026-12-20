@@ -146,8 +146,8 @@ int main() try {
     auto one = run(request);
     auto& p = one.progress.analysis;
     check(!one.error && p.memberships == 50913 && p.selected == 4972 && p.processed == p.selected &&
-              p.groups == 913 && p.unique == 2818 && p.decoded == p.unique && p.complete == 21684 &&
-              p.partial == 495 && p.affected == 33 && p.traces.bounds && p.traces.runtime &&
+              p.groups == 913 && p.unique == 2818 && p.decoded == p.unique && p.complete == 22179 &&
+              !p.partial && !p.affected && p.traces.bounds && p.traces.runtime &&
               p.discards == 1282 && !p.partial_discards && !p.unresolved_discard &&
               !p.entry_warnings && p.retained_bytes == p.graph_bytes && p.reflected == p.selected &&
               p.unchecked_stat == 0 && p.reused == 2150 &&
@@ -160,29 +160,28 @@ int main() try {
     using dashboard::Page;
     auto report = dashboard::report(one.progress, request.world, &one);
     auto& stage = report[Page::shaders];
-    check(stage.result == dashboard::Result::partial && stage.elapsed == p.elapsed &&
+    check(stage.result == dashboard::Result::complete && stage.elapsed == p.elapsed &&
               report.shaders.done == int(p.decoded) && report.shaders.total == int(p.unique) &&
-              stage.counts.at(5).second == "21684 / 495" && !report[Page::materials].available(),
+              stage.counts.at(5).second == "22179 / 0" && !report[Page::materials].available(),
           "Dashboard and runner disagree");
     dashboard::Dashboard app({std::move(report), {}});
     app.state.set_results(dashboard::results(one), dashboard::shader_results(one));
     app.state.show(Page::shaders);
     auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(120), ftxui::Dimension::Fixed(40));
     ftxui::Render(screen, app.render({120, 40}));
-    check(screen.ToString().contains("21684 / 495"), "Hidden trace totals");
+    check(screen.ToString().contains("22179 / 0"), "Hidden trace totals");
     app.handle(ftxui::Event::Character("i"));
     auto& x = app.state.issues;
     check(app.state.browsing && x.shaders && size_t(x.count()) == p.selected,
           "Dashboard shader entry count");
-    x.search = "Unresolved memory layout or reaching store";
+    x.search = "5F8171CF97122638";
     x.refresh();
     app.state.sort_table(dashboard::Field::subject);
     std::ostringstream csv;
     x.write_csv(csv);
-    check(x.count() >= int(p.affected) &&
-              csv.str().contains("5F8171CF971226385FB3507BF4B2F5B868F30243") &&
+    check(x.count() > 0 && csv.str().contains("5F8171CF971226385FB3507BF4B2F5B868F30243") &&
               csv.str().contains("conditional"),
-          "Missing affected shader identity");
+          "Missing landscape shader identity");
     app.state.show(Page::assets, true);
     check(x.extraction && x.search.empty(), "Shader filter leaked into assets");
     app.state.show(Page::shaders, true);
