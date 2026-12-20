@@ -20,6 +20,8 @@ Trace::Trace(llvm::Function& function, Program& program, std::span<const Compone
     no = value(llvm::ConstantInt::getFalse(context));
     control();
     operations();
+    if (p.compute)
+        shared_memory();
     outputs();
     while (!pending.empty())
         lower(pending.pop_back_val());
@@ -87,11 +89,11 @@ NodeId Trace::add(Node node, ArrayRef<NodeId> args) {
     return id;
 }
 
-void Trace::issue(Node& n, std::string reason) {
+void Trace::issue(Node& n, std::string reason, bool cross_invocation) {
     if (n.issue != UINT32_MAX)
         return;
     n.issue = uint32_t(p.issues.size());
-    p.issues.push_back({n.site, std::move(reason)});
+    p.issues.push_back({n.site, std::move(reason), cross_invocation});
 }
 
 namespace {
@@ -227,6 +229,8 @@ NodeId Trace::value(Value* v, ArrayRef<unsigned> projection) {
 void Trace::lower(Request job) {
     auto [v, path, id] = std::move(job);
     auto n = g[id];
+    if (n.kind == Kind::shared_load || (n.kind == Kind::previous && n.count))
+        return; // Shared-memory sites were linked during the object walk.
     Args args;
     auto* inst = llvm::dyn_cast<llvm::Instruction>(v);
     if (!path.empty() && inst && inst->getType()->isVectorTy())

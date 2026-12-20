@@ -247,9 +247,67 @@ bool check_math(CallBase& c, Op op) {
     return true;
 }
 
+// Keep the active set implicit in the invocation and visit. DXC uses
+// unsuffixed waveAllOp and wavePrefixOp for the two predicate counts.
+bool wave(CallBase& call, Op op) {
+    auto* result = call.getType();
+    auto check = [&](llvm::StringRef name, unsigned width, std::initializer_list<unsigned> params) {
+        if (call.getCalledFunction()->getName() != ("dx.op." + name).str() ||
+            (width && !result->isIntegerTy(width)) || call.arg_size() != params.size() + 1)
+            return false;
+        unsigned i = 1;
+        for (auto bits : params) {
+            auto* ty = call.getArgOperand(i++)->getType();
+            if (bits ? !ty->isIntegerTy(bits) : !ty->isFloatTy())
+                return false;
+        }
+        return true;
+    };
+    switch (op) {
+    case Op::WaveIsFirstLane:
+        return check("waveIsFirstLane", 1, {});
+    case Op::WaveGetLaneIndex:
+        return check("waveGetLaneIndex", 32, {});
+    case Op::WaveGetLaneCount:
+        return check("waveGetLaneCount", 32, {});
+    case Op::WaveAnyTrue:
+        return check("waveAnyTrue", 1, {1});
+    case Op::WaveAllTrue:
+        return check("waveAllTrue", 1, {1});
+    case Op::WaveAllBitCount:
+        return check("waveAllOp", 32, {1});
+    case Op::WavePrefixBitCount:
+        return check("wavePrefixOp", 32, {1});
+    case Op::WaveActiveBallot:
+        return check("waveActiveBallot", 0, {1}) &&
+               llvm::all_of(structure(result, "dx.types.fouri32", 4)->elements(),
+                            [](auto* t) { return t->isIntegerTy(32); });
+    case Op::WaveReadLaneAt:
+        return check("waveReadLaneAt.i32", 32, {32, 32});
+    case Op::WaveReadLaneFirst:
+        return check("waveReadLaneFirst.i32", 32, {32}) ||
+               (result->isFloatTy() && check("waveReadLaneFirst.f32", 0, {0}));
+    case Op::WaveActiveBit:
+        return check("waveActiveBit.i32", 32, {32, 8}) &&
+               constant(call.getArgOperand(2), 8) <= uint32_t(dx::WaveBitOpKind::Xor);
+    case Op::WaveActiveOp:
+    case Op::WavePrefixOp:
+        return check(op == Op::WaveActiveOp ? "waveActiveOp.i32" : "wavePrefixOp.i32", 32,
+                     {32, 8, 8}) &&
+               constant(call.getArgOperand(2), 8) <= uint32_t(op == Op::WaveActiveOp
+                                                                  ? dx::WaveOpKind::Max
+                                                                  : dx::WaveOpKind::Product) &&
+               constant(call.getArgOperand(3), 8) <= uint32_t(dx::SignedOpKind::Unsigned);
+    default:
+        return false;
+    }
+}
+
 bool optional_slot(const Node& n, unsigned i, unsigned count) {
     if (n.kind == Kind::dxil && Op(n.dxil) == Op::GetDimensions)
         return i == 2;
+    if (n.kind == Kind::atomic)
+        return Op(n.dxil) == Op::AtomicBinOp ? i == 4 || i == 5 : i == 3 || i == 4;
     if (n.kind == Kind::store) {
         if (Op(n.dxil) == Op::TextureStore)
             return i == operand::kTextureStoreCoord2OpIdx;
@@ -407,8 +465,8 @@ void Trace::read(CallBase& c, uint32_t opcode) {
 }
 
 void Trace::operations() {
-    auto unknown = [&](CallBase& call) {
-        if (!call.onlyReadsMemory() || !call.doesNotThrow() || !call.willReturn()) {
+    auto unknown = [&](CallBase& call, bool effectful = false) {
+        if (effectful || !call.onlyReadsMemory() || !call.doesNotThrow() || !call.willReturn()) {
             auto id = value(&call);
             Node effect{.kind = Kind::unknown_effect,
                         .type = boolean,
@@ -471,6 +529,75 @@ void Trace::operations() {
             positions.push_back(id);
             continue;
         }
+        if (p.compute &&
+            (name.starts_with("wave") || (op >= Op::WaveIsFirstLane && op <= Op::WavePrefixOp) ||
+             op == Op::WaveAllBitCount || op == Op::WavePrefixBitCount)) {
+            auto id = value(call);
+            auto& n = g.nodes[uint32_t(id)];
+            if (!wave(*call, op)) {
+                issue(n, "Unsupported wave operation or overload");
+                unknown(*call);
+                continue;
+            }
+            n.kind = Kind::wave;
+            n.requirements.inputs = Requirements::wave;
+            if (op == Op::WaveReadLaneAt)
+                n.requirements.conditions |= Requirements::convergence;
+            continue;
+        }
+        if (p.compute && (op == Op::Barrier || name == "barrier")) {
+            require(op == Op::Barrier && fn->getName() == "dx.op.barrier" &&
+                        call->arg_size() == 2 && call->getType()->isVoidTy(),
+                    "Invalid barrier");
+            auto mode = constant(call->getArgOperand(1), 32);
+            auto fence = uint32_t(dx::BarrierMode::TGSMFence);
+            if (mode != fence && mode != (fence | uint32_t(dx::BarrierMode::SyncThreadGroup))) {
+                unknown(*call, true);
+                continue;
+            }
+            auto id = value(call);
+            auto& n = g.nodes[uint32_t(id)];
+            n.kind = Kind::barrier;
+            n.type = boolean; // Completion of prior visits, vacuous when bypassed.
+            if (mode != fence) {
+                n.requirements.inputs = Requirements::group;
+                n.requirements.conditions |= Requirements::convergence;
+                interruptions.emplace_back(call, id);
+                effects.push_back(id);
+            }
+            continue;
+        }
+        if (p.compute && (op == Op::AtomicBinOp || op == Op::AtomicCompareExchange ||
+                          name == "atomicBinOp" || name == "atomicCompareExchange")) {
+            bool bin = op == Op::AtomicBinOp;
+            if ((bin ? name != "atomicBinOp"
+                     : op != Op::AtomicCompareExchange || name != "atomicCompareExchange") ||
+                overload != "i32" || call->arg_size() != 7 || !call->getType()->isIntegerTy(32)) {
+                unknown(*call, true);
+                continue;
+            }
+            handle_type(call->getArgOperand(1)->getType());
+            for (unsigned i = 2; i < 7; ++i)
+                require(call->getArgOperand(i)->getType()->isIntegerTy(32),
+                        "Invalid atomic operand");
+            if (bin)
+                require(constant(call->getArgOperand(2), 32) <
+                            uint32_t(dx::AtomicBinOpCode::Invalid),
+                        "Invalid atomic operation");
+            auto id = value(call);
+            auto event = id;
+            if (!call->use_empty()) {
+                event = add(g[id]);
+                g.nodes[uint32_t(id)].kind = Kind::previous;
+                g.nodes[uint32_t(id)].index = uint32_t(event);
+            } else
+                g.nodes[uint32_t(id)].kind = Kind::atomic;
+            Access access{event, site, Address::unresolved, NodeId::none};
+            access.width = access.lane_stride = access.alignment = 4;
+            access.mask = 1;
+            g.stores.push_back(access);
+            continue;
+        }
         if (op == Op::EmitStream || op == Op::CutStream) {
             bool emit = op == Op::EmitStream;
             require(p.geometry &&
@@ -525,7 +652,7 @@ void Trace::operations() {
             if (overload != suffix(ty) ||
                 !(ty->isIntegerTy(32) || ty->isFloatTy() || (texture && ty->isHalfTy())) ||
                 !(p.compute || (p.stage == Stage::pixel && texture && ty->isIntegerTy(32)))) {
-                unknown(*call);
+                unknown(*call, true);
                 continue;
             }
             handle_type(call->getArgOperand(1)->getType());
@@ -538,7 +665,7 @@ void Trace::operations() {
                     "Invalid resource store mask");
             auto id = value(call);
             g.nodes[uint32_t(id)].kind = Kind::store;
-            Access access{id, site, Address::unresolved, value(call->getArgOperand(2))};
+            Access access{id, site, Address::unresolved, NodeId::none};
             access.width = access.lane_stride = ty->getScalarSizeInBits() / 8;
             access.mask = mask;
             if (raw) {
@@ -668,7 +795,13 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
             args.append({o.value, o.written});
         return;
     }
-    if (n.kind == Kind::store)
+    auto previous = n.kind == Kind::previous;
+    auto event = NodeId(n.index);
+    if (previous)
+        n.kind = Kind::atomic;
+    if (n.kind == Kind::atomic)
+        n.requirements.inputs = Requirements::resource;
+    if (n.kind == Kind::store || n.kind == Kind::atomic)
         n.index = uint32_t(effect_guard(c));
     if (n.kind == Kind::input) {
         n.requirements.inputs = Requirements::signature;
@@ -710,7 +843,16 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
         } else
             args.push_back(value(arg));
     }
-    if (n.kind == Kind::dxil || n.kind == Kind::input || n.kind == Kind::sample ||
+    if (previous) {
+        assign(event, n, args);
+        n.kind = Kind::previous;
+        n.index = uint32_t(event);
+        issue(n, "Unresolved resource atomic order for previous value", true);
+        args = {event, writers()};
+        return;
+    }
+    if (n.kind == Kind::atomic || n.kind == Kind::wave || n.kind == Kind::barrier ||
+        n.kind == Kind::dxil || n.kind == Kind::input || n.kind == Kind::sample ||
         n.kind == Kind::read || n.kind == Kind::store || n.kind == Kind::invocation)
         return;
     if (dxil && check_math(c, Op(n.dxil))) {

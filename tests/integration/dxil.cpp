@@ -12,7 +12,7 @@ void check(bool ok, const char* message) {
 }
 
 Analysis control(asset::Session& session, const asset::ShaderCatalog& catalog,
-                 std::string_view hash, Stage stage, size_t size = 0) {
+                 std::string_view hash, Stage stage, size_t size = 0, bool cross = false) {
     for (auto& archive : catalog.archives) {
         if (!archive.path.contains("SM6"))
             continue;
@@ -40,7 +40,9 @@ Analysis control(asset::Session& session, const asset::ShaderCatalog& catalog,
             std::cerr << d << "\n";
         check(result->reflection.has_value() && result->diagnostics.empty(), "Expected clean STAT");
         auto& p = *result->program;
-        check(!p.entry.empty() && p.issues.empty(), "Unexpected control dependency status");
+        check(!p.entry.empty() && p.issues.empty() != cross &&
+                  std::ranges::all_of(p.issues, &Issue::cross_invocation),
+              "Unexpected control dependency status");
         if (size)
             check(p.entry == "Main" && p.validator &&
                       std::ranges::all_of(
@@ -275,6 +277,34 @@ void stages(asset::Session& session, const asset::ShaderCatalog& catalog) {
                                                  r.address != Access::Address::unresolved;
                                       }),
               "Missing compute destinations");
+    }
+    struct ComputeCase {
+        const char* hash;
+        size_t writes, partial;
+    };
+    for (auto c : {ComputeCase{"15998A74AE27E60FB65DAE34E3667F44846483B4", 3, 0},
+                   ComputeCase{"09A527DF587D00C59824C99F7CC6528490FFC96E", 4, 0},
+                   ComputeCase{"7F36020B7C49EC295B1179EF9E284EC7FF96346F", 2, 1},
+                   ComputeCase{"4C53A11123BF3963D0008E948418E904F9F5FBAF", 5, 1},
+                   ComputeCase{"0A96919E4CED961D62105BBA5E0F2062A97FC875", 2, 1},
+                   ComputeCase{"A80633A288AE078CC432146D03CD64A0782E4A2D", 8, 3},
+                   ComputeCase{"9679F17106A3CF24C8FBC8BB2FBAB9756E2DCF90", 2, 2}}) {
+        auto a = control(session, catalog, c.hash, Stage::compute, 0, c.partial != 0);
+        auto& g = a.program->graph;
+        size_t partial = 0;
+        bool wave = false;
+        for (auto& r : g.stores) {
+            auto s = g.slice(r.node);
+            partial += !s.complete();
+            wave |= bool(s.requirements.inputs & Requirements::wave);
+            if (!s.complete())
+                check(std::ranges::any_of(s.nodes,
+                                          [&](auto i) { return g[i].kind == Kind::sources; }),
+                      "Missing possible writers");
+        }
+        check(c.partial || wave, "Missing wave participation");
+        check(g.stores.size() == c.writes && partial == c.partial,
+              "Cross-invocation gaps escaped their slices");
     }
 }
 void complex_loops(asset::Session& session, const asset::ShaderCatalog& catalog) {

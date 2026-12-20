@@ -44,7 +44,7 @@ class Trace {
     uint32_t type(llvm::Type*);
     NodeId add(Node, llvm::ArrayRef<NodeId> args = {});
     void assign(NodeId, Node, llvm::ArrayRef<NodeId>);
-    void issue(Node&, std::string);
+    void issue(Node&, std::string, bool cross_invocation = false);
     NodeId unused_slot(llvm::Type*);
     NodeId value(llvm::Value*, llvm::ArrayRef<unsigned> path = {});
     void lower(Request);
@@ -53,6 +53,9 @@ class Trace {
     void call(llvm::CallBase&, Node&, Args&);
     NodeId effect_guard(llvm::Instruction&);
     void operations();
+    void shared_memory();
+    NodeId uav_sources = NodeId::none;
+    NodeId writers();
     void control();
     void outputs();
     Args propagate(const Args& initial, llvm::function_ref<bool(uint32_t)> modified,

@@ -17,6 +17,7 @@ struct Component {
 struct Issue {
     Site site;
     std::string message;
+    bool cross_invocation{}; // Unknown writer, visibility or atomic order.
 };
 
 enum class Kind : uint8_t {
@@ -52,14 +53,14 @@ enum class Kind : uint8_t {
     emit,
     cut,
     invocation,
-    wave,
-    atomic,
-    previous,
-    barrier,
-    shared_load,
-    shared_store,
-    shared_atomic,
-    sources
+    wave,          // Apply the original opcode over active lanes at this dynamic visit.
+    atomic,        // Indivisible resource update. Operands omit the opcode.
+    previous,      // Atomic event and candidate sources of the returned value.
+    barrier,       // Mode operand. A group rendezvous also guards continuation.
+    shared_load,   // Subscript and proven store or candidate sources.
+    shared_store,  // Subscript and payload.
+    shared_atomic, // LLVM atomicrmw add i32, seq_cst, system scope. Subscript and addend.
+    sources        // Possible writes and fences, unordered. Initial state is implicit.
 };
 
 struct ValueType {
@@ -110,7 +111,9 @@ struct Node {
     uint32_t dxil{};             // DXIL opcode for a dx.op call.
     // Instruction, handle, sample, read or edge table index. For a projection,
     // the field/lane number. For an input, the signature element ID.
-    // Store: execution guard NodeId, including earlier kills.
+    // Store, atomic, emit or cut: execution guard NodeId, including earlier kills.
+    // Shared access: sources NodeId. bits is the alignment in bytes.
+    // Sources: bits is the TGSM element count (zero denotes UAV views).
     // Table: first definition site, or UINT32_MAX for mutable state.
     // Lookup or definition: object NodeId (the initial table for mutable storage).
     uint32_t index{};
@@ -203,7 +206,7 @@ struct StreamEvent {
     bool operator==(const StreamEvent&) const = default;
 };
 struct Access {
-    enum class Address {
+    enum class Address : uint8_t {
         legacy_row,
         linear_bytes,
         typed_element,
@@ -217,7 +220,7 @@ struct Access {
     Address address;
     NodeId index, offset = NodeId::none;
     uint32_t width{}, stride{}, lane_stride{}, alignment{}; // Bytes, zero if unknown.
-    uint32_t mask{}; // Enabled result lanes, excluding status.
+    uint32_t mask{};                                        // Enabled lanes, excluding status.
     std::optional<uint64_t> byte_offset(const struct Graph&, uint32_t lane) const;
     bool operator==(const Access&) const = default;
 };

@@ -932,8 +932,9 @@ exit:
           "Wrong UAV class escaped or tainted independent roots");
 }
 Bytes compute(std::string body, std::string declarations = {}) {
-    return container({{"DXIL", program(assemble(declarations + R"(
+    return container({{"DXIL", program(assemble(R"(
 %dx.types.Handle = type { ptr }
+)" + declarations + R"(
 declare %dx.types.Handle @dx.op.createHandle(i32,i8,i32,i32,i1)
 declare i32 @dx.op.threadId.i32(i32,i32)
 declare void @dx.op.rawBufferStore.i32(i32,%dx.types.Handle,i32,i32,i32,i32,i32,i32,i8,i32)
@@ -1033,6 +1034,100 @@ done:
               !b.byte_offset(h, 1) && h.guard(a.node) != h.guard(b.node) &&
               h.operands(b.node)[3] == a.index,
           "Conditional repeated store, address, mask or invocation lost");
+}
+void cross_invocation() {
+    auto atomic = trace(compute(R"(
+ %old = call i32 @dx.op.atomicBinOp.i32(i32 78,%dx.types.Handle %dst,i32 0,i32 %x,i32 4,i32 undef,i32 7)
+ call i32 @dx.op.atomicCompareExchange.i32(i32 79,%dx.types.Handle %dst,i32 2,i32 8,i32 undef,i32 5,i32 9)
+ call void @dx.op.rawBufferStore.i32(i32 140,%dx.types.Handle %dst,i32 %x,i32 0,i32 %old,i32 undef,i32 undef,i32 undef,i8 1,i32 4)
+)",
+                                R"(
+declare i32 @dx.op.atomicBinOp.i32(i32,%dx.types.Handle,i32,i32,i32,i32,i32)
+declare i32 @dx.op.atomicCompareExchange.i32(i32,%dx.types.Handle,i32,i32,i32,i32,i32)
+)"));
+    auto& g = atomic->graph;
+    auto add = g.stores.at(0).node, cas = g.stores.at(1).node, store = g.stores.at(2).node;
+    auto old = g.operands(store)[3];
+    auto args = g.operands(cas);
+    check(g.outputs.empty() && g.events().size() == 3 && g[cas].kind == Kind::atomic &&
+              g[cas].dxil == 79 && g[args[4]].bits == 5 && g[args[5]].bits == 9 &&
+              g.stores[1].byte_offset(g, 0) == 40 && g[add].dxil == 78 &&
+              g[old].kind == Kind::previous && g.operands(old)[0] == add &&
+              g.slice(add).complete() && g.slice(cas).complete() && !g.slice(store).complete() &&
+              reaches(g, old, cas) && atomic->issues.at(g[old].issue).cross_invocation,
+          "Atomic previous value must not suppress or taint the update itself");
+
+    auto read = trace(compute(R"(
+ %loaded = call %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32 139,%dx.types.Handle %dst,i32 2,i32 0,i8 1,i32 4)
+ %data = extractvalue %dx.types.ResRet.i32 %loaded,0
+ call void @dx.op.rawBufferStore.i32(i32 140,%dx.types.Handle %dst,i32 2,i32 4,i32 %data,i32 undef,i32 undef,i32 undef,i8 1,i32 4)
+)",
+                              R"(
+%dx.types.ResRet.i32 = type { i32,i32,i32,i32,i32 }
+declare %dx.types.ResRet.i32 @dx.op.rawBufferLoad.i32(i32,%dx.types.Handle,i32,i32,i8,i32)
+)"));
+    auto& h = read->graph;
+    auto load = h.reads.at(0).node;
+    check(h.reads[0].byte_offset(h, 0) == 32 && h.stores[0].byte_offset(h, 0) == 36 &&
+              h[h.operands(load).back()].kind == Kind::sources &&
+              !h.slice(h.stores[0].node).complete(),
+          "UAV state or distinct addresses lost");
+
+    std::string shared = R"(
+@mem = internal addrspace(3) global [64 x i32] undef, align 4
+declare i32 @dx.op.flattenedThreadIdInGroup.i32(i32)
+declare void @dx.op.barrier(i32,i32)
+declare i32 @dx.op.waveReadLaneAt.i32(i32,i32,i32)
+)";
+    auto local = trace(compute(R"(
+ %i = call i32 @dx.op.flattenedThreadIdInGroup.i32(i32 96)
+ %ptr = getelementptr [64 x i32], ptr addrspace(3) @mem, i32 0, i32 %i
+ store i32 %x, ptr addrspace(3) %ptr
+ %v = load i32, ptr addrspace(3) %ptr
+ %w = call i32 @dx.op.waveReadLaneAt.i32(i32 117,i32 %v,i32 3)
+ call void @dx.op.rawBufferStore.i32(i32 140,%dx.types.Handle %dst,i32 %i,i32 4,i32 %w,i32 undef,i32 undef,i32 undef,i8 1,i32 4)
+)",
+                               shared));
+    auto& l = local->graph;
+    auto w = l.operands(l.stores.at(0).node)[3], v = l.operands(w)[0];
+    check(l[w].kind == Kind::wave && l[l.operands(w)[1]].bits == 3 &&
+              l[v].kind == Kind::shared_load && l[l.operands(v)[1]].kind == Kind::shared_store &&
+              l.slice(w).complete() && (l.slice(w).requirements.inputs & Requirements::wave) &&
+              (l[w].requirements.conditions & Requirements::convergence),
+          "Lost thread-local writer or active source lane requirement");
+
+    auto mixed = trace(compute(R"(
+ %ptr = getelementptr [64 x i32], ptr addrspace(3) @mem, i32 0, i32 0
+ store i32 %x, ptr addrspace(3) %ptr
+ call void @dx.op.barrier(i32 80,i32 8)
+ %v = load i32, ptr addrspace(3) %ptr
+ %a = atomicrmw add ptr addrspace(3) %ptr, i32 1 seq_cst
+ %flag = icmp eq i32 %x, 0
+ br i1 %flag,label %sync,label %end
+sync:
+ call void @dx.op.barrier(i32 80,i32 9)
+ br label %end
+end:
+ call void @dx.op.rawBufferStore.i32(i32 140,%dx.types.Handle %dst,i32 %x,i32 4,i32 %v,i32 %a,i32 undef,i32 undef,i8 3,i32 4)
+)",
+                               shared));
+    auto& m = mixed->graph;
+    auto events = m.events();
+    auto fence = NodeId(events.at(1).index), sync = NodeId(events.at(4).index);
+    auto target = m.stores.at(0).node;
+    auto operands = m.operands(target);
+    auto object = m.operands(operands[3])[1];
+    check(events.size() == 6 && m[object].bits == 64 && m.operands(object).size() == 4 &&
+              m[operands[4]].kind == Kind::previous && m.operands(operands[4])[1] == object &&
+              m[m.operands(operands[4])[0]].kind == Kind::shared_atomic &&
+              m[fence].kind == Kind::barrier && !m[fence].requirements.conditions &&
+              m[sync].kind == Kind::barrier && m.guard(sync) != m.guard(fence) &&
+              reaches(m, m.guard(target), sync) && !reaches(m, m.guard(target), fence) &&
+              (m.slice(target).requirements.conditions & Requirements::convergence) &&
+              !m.slice(target).complete(),
+          "Fence, rendezvous or interfering group writes lost");
+    auto bad = trace(compute(" call void @dx.op.barrier(i32 80,i32 2)", shared));
+    check(!bad->graph.slice(bad->graph.returned).complete(), "Unknown barrier disappeared");
 }
 void queries() {
     auto p = trace(shader(R"(
@@ -1193,6 +1288,7 @@ void fixture::trace_tests() {
     texture_effects();
     queries();
     stage_effects();
+    cross_invocation();
     accesses();
     packing();
 }

@@ -114,7 +114,11 @@ bool resolve_address(const Program& p, Access& r) {
     auto args = g.operands(r.node);
     auto op = Op(g[r.node].dxil);
     bool uav = false;
-    bool store = g[r.node].kind == Kind::store;
+    bool atomic = g[r.node].kind == Kind::atomic;
+    bool store = g[r.node].kind == Kind::store || atomic;
+    unsigned coord = op == Op::AtomicBinOp ? dx::OperandIndex::kAtomicBinOpCoord0OpIdx - 1 : 1;
+    if (store)
+        r.index = args[coord];
     auto missing = [&](unsigned i) { return g[args[i]].kind == Kind::unused; };
     alternatives(p, args[0], [&](const Handle& h) {
         require(g[h.node].issue == UINT32_MAX, "Invalid read handle");
@@ -127,7 +131,8 @@ bool resolve_address(const Program& p, Access& r) {
         uav |= writable;
         if (store && dx::IsTyped(kind)) {
             auto component = props ? props->component : resource->component;
-            auto& t = g.types[g[args[op == Op::TextureStore ? 4 : 3]].type];
+            auto& t =
+                g.types[atomic ? g[r.node].type : g[args[op == Op::TextureStore ? 4 : 3]].type];
             bool integer = component == uint32_t(dx::ComponentType::I32) ||
                            component == uint32_t(dx::ComponentType::U32);
             require(component && (t.scalar == ValueType::Scalar::integer) == integer,
@@ -139,19 +144,20 @@ bool resolve_address(const Program& p, Access& r) {
             require(kind == ResourceKind::CBuffer, "Expected cbuffer handle");
             mode = op == Op::CBufferLoadLegacy ? Address::legacy_row : Address::linear_bytes;
             stride = mode == Address::legacy_row ? 16 : 1;
-        } else if (op == Op::TextureLoad || op == Op::TextureStore) {
+        } else if (op == Op::TextureLoad || op == Op::TextureStore ||
+                   (atomic && dx::IsAnyTexture(kind))) {
             require(dx::IsAnyTexture(kind), "Expected texture handle");
             if (store) {
                 bool two = kind == ResourceKind::Texture2D;
                 require((two || kind == ResourceKind::Texture2DArray ||
                          kind == ResourceKind::Texture3D) &&
-                            missing(3) == two && g[args[1]].kind != Kind::undefined &&
-                            g[args[2]].kind != Kind::undefined,
+                            missing(coord + 2) == two && g[args[coord]].kind != Kind::undefined &&
+                            !missing(coord + 1) && g[args[coord + 1]].kind != Kind::undefined,
                         "Texture coordinates disagree with view");
             }
             mode = Address::texel;
         } else if (kind == ResourceKind::TypedBuffer &&
-                   (op == Op::BufferLoad || op == Op::BufferStore))
+                   (atomic || op == Op::BufferLoad || op == Op::BufferStore))
             mode = Address::typed_element;
         else if (kind == ResourceKind::RawBuffer) {
             mode = Address::raw_bytes;
@@ -160,9 +166,8 @@ bool resolve_address(const Program& p, Access& r) {
             require(kind == ResourceKind::StructuredBuffer, "Unknown buffer addressing");
             mode = Address::structured;
             stride = props ? props->stride.value_or(0) : resource->stride.value_or(0);
-            require(stride && g[args[2]].kind != Kind::unused,
-                    "Missing structure stride or offset");
-            r.offset = args[2];
+            require(stride && !missing(coord + 1), "Missing structure stride or offset");
+            r.offset = args[coord + 1];
         }
         require(r.address == Address::unresolved || (r.address == mode && r.stride == stride),
                 "Conflicting buffer addressing across handle alternatives");
@@ -230,8 +235,14 @@ void Trace::bindings() {
     }
     auto resolve = [&](Access& r) {
         try {
-            if (resolve_address(p, r) && g[r.node].kind == Kind::read)
-                issue(g.nodes[uint32_t(r.node)], "Unresolved UAV memory effects");
+            if (resolve_address(p, r) && g[r.node].kind == Kind::read) {
+                auto n = g[r.node];
+                auto operands = g.operands(r.node);
+                Args args(operands.begin(), operands.end());
+                args.push_back(writers());
+                issue(n, "Unresolved UAV memory effects", true);
+                assign(r.node, n, args);
+            }
         } catch (const std::runtime_error& e) {
             r.address = Address::unresolved;
             r.offset = NodeId::none;
