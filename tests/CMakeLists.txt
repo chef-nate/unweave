@@ -3,6 +3,11 @@ add_test(NAME toolchain_smoke COMMAND toolchain_smoke)
 set_tests_properties(toolchain_smoke PROPERTIES LABELS unit)
 
 if(TARGET unweave_asset)
+    add_executable(request_checks unit/request.cpp)
+    target_link_libraries(request_checks PRIVATE unweave_run)
+    add_test(NAME workload_resolution COMMAND request_checks)
+    set_tests_properties(workload_resolution PROPERTIES LABELS unit)
+
     add_executable(asset_bounds regression/bounds.cpp)
     target_link_libraries(asset_bounds PRIVATE unweave_asset)
     add_test(NAME asset_bounds COMMAND asset_bounds)

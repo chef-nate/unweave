@@ -141,7 +141,7 @@ int main() try {
         return 77;
     Request request{.inputs = *inputs,
                     .world = world_path("/Game/Maps/Ascent/Ascent"),
-                    .scope = ShaderScope::materials,
+                    .workers = 1,
                     .retain = true};
     auto one = run(request);
     auto& p = one.progress.analysis;
@@ -215,18 +215,14 @@ int main() try {
               std::ranges::none_of(
                   cancelled.analysis.entries, [](auto& e) { return e.analysis || e.wrapper; }),
           "Cancellation or summary retention");
-    auto store = run({.inputs = *inputs,
-                      .scope = ShaderScope::member,
-                      .member = "1E6BF7B93DF10C2BC43B07E8F56ABE36354683F4"});
+    auto store = run({.inputs = *inputs, .member = "1E6BF7B93DF10C2BC43B07E8F56ABE36354683F4"});
     auto& stats = store.progress.analysis;
     check(!store.error && stats.decoded == 1 && stats.no_outputs == 1 && !stats.partial &&
               !stats.discards && !stats.unresolved_discard && !stats.issues &&
               stats.traces.effects.stores == 1 && !stats.traces.effects.partial_stores,
           "Outputless UAV clear lost its write or acquired a discard");
-    Request member{.inputs = *inputs,
-                   .scope = ShaderScope::member,
-                   .member = "04C33692951971815765574DAAE1EEBF7AD64F42",
-                   .retain = true};
+    Request member{
+        .inputs = *inputs, .member = "04C33692951971815765574DAAE1EEBF7AD64F42", .retain = true};
     auto retained = run(member);
     member.retain = false;
     auto summary = run(member);

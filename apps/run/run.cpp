@@ -1,112 +1,8 @@
 #include "analysis.hpp"
 #include <algorithm>
-#include <charconv>
-#include <cstdlib>
 #include <format>
 #include <unweave/run.hpp>
 namespace unweave {
-std::string world_path(std::string map) {
-    constexpr std::string_view prefix = "ShooterGame/Content/";
-    if (map.starts_with(prefix))
-        map.replace(0, prefix.size(), "/Game/");
-    if (map.ends_with(".umap"))
-        map.resize(map.size() - 5);
-    if (!map.empty() && map.find('.') == map.npos)
-        map += "." + map.substr(map.rfind('/') + 1);
-    return map;
-}
-std::expected<Request, std::string> arguments(int argc, char** argv) {
-    Request r;
-    if (argc >= 2 && std::string_view(argv[1]) == "--workers") {
-        if (argc < 3)
-            return std::unexpected("Missing worker count");
-        std::string_view value = argv[2];
-        auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), r.workers);
-        if (ec != std::errc{} || end != value.data() + value.size() || r.workers < 1 ||
-            r.workers > asset::mesh_batch_size)
-            return std::unexpected(std::format("Expected 1 to {} workers", asset::mesh_batch_size));
-        argv += 2;
-        argc -= 2;
-    }
-#ifdef UNWEAVE_WITH_SHADER
-    if (argc >= 2 && std::string_view(argv[1]) == "--retain") {
-        r.retain = true;
-        --argc;
-        ++argv;
-    }
-    if (argc >= 2 && std::string_view(argv[1]) == "--audit-sm6") {
-        r.scope = ShaderScope::audit;
-        --argc;
-        ++argv;
-    } else if (argc >= 3 && std::string_view(argv[1]) == "--shader") {
-        r.scope = ShaderScope::member;
-        r.member = argv[2];
-        if (r.member.size() != 40 ||
-            r.member.find_first_not_of("0123456789abcdefABCDEF") != r.member.npos)
-            return std::unexpected("Expected a 40-digit SM6 shader hash");
-        for (auto& c : r.member)
-            if (c >= 'a' && c <= 'f')
-                c -= 'a' - 'A';
-        argc -= 2;
-        argv += 2;
-    }
-#endif
-    if (r.scope == ShaderScope::none && argc >= 3 && std::string_view(argv[1]) == "--map") {
-        r.world = world_path(argv[2]);
-        if (r.world.empty())
-            return std::unexpected("Empty map");
-        argv += 2;
-        argc -= 2;
-    } else if (r.scope == ShaderScope::none && argc >= 3 &&
-               std::string_view(argv[1]) == "--texture") {
-        r.texture = argv[2];
-        if (r.texture.empty())
-            return std::unexpected("Empty texture path");
-        argc -= 2;
-        argv += 2;
-        if (argc >= 3 && std::string_view(argv[1]) == "--mip") {
-            std::string_view value = argv[2];
-            size_t mip{};
-            auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), mip);
-            if (ec != std::errc{} || end != value.data() + value.size())
-                return std::unexpected("Invalid mip ordinal");
-            r.mip = mip;
-            argc -= 2;
-            argv += 2;
-        }
-    }
-#ifdef UNWEAVE_WITH_SHADER
-    if (argc >= 2 && std::string_view(argv[1]) == "--shaders" && r.texture.empty() &&
-        r.scope == ShaderScope::none) {
-        r.scope = ShaderScope::materials;
-        --argc;
-        ++argv;
-    }
-    if (r.retain && r.scope == ShaderScope::none)
-        return std::unexpected("Select shader analysis with --retain");
-#endif
-    if (argc > 1 && std::string_view(argv[1]).starts_with("--"))
-        return std::unexpected("Invalid or unavailable option: " + std::string(argv[1]));
-    auto env = [](const char* name) {
-        auto s = std::getenv(name);
-        return s ? s : "";
-    };
-    if (argc == 1)
-        r.inputs = {env("UNWEAVE_CONTAINERS"), env("UNWEAVE_KEY"), env("UNWEAVE_MAPPINGS"),
-                    env("UNWEAVE_OODLE"), env("UNWEAVE_ZLIB")};
-    else if (argc == 5 || argc == 6)
-        r.inputs = {argv[1], argv[2], argv[3], argv[4], argc == 6 ? argv[5] : ""};
-    else
-        return std::unexpected(
-            "Expected [--workers N] [--retain] [--map WORLD [--shaders] | --shader HASH | "
-            "--audit-sm6 | --texture EXPORT [--mip N]] [CONTAINERS "
-            "KEY_FILE USMAP OODLE [ZLIB]]");
-    if (r.inputs.containers.empty() || r.inputs.key.empty() || r.inputs.mappings.empty() ||
-        r.inputs.oodle.empty())
-        return std::unexpected("Set UNWEAVE_CONTAINERS, UNWEAVE_KEY, UNWEAVE_MAPPINGS and "
-                               "UNWEAVE_OODLE or supply positional paths");
-    return r;
-}
 void Progress::tick(double seconds) {
     elapsed = seconds;
     if (phase == Phase::open)
@@ -134,12 +30,14 @@ void Progress::tick(double seconds) {
         traversal = elapsed - opening;
 }
 static Run execute_request(asset::Session* session, const Request& request, std::stop_token stop,
-                           const std::function<void(const Progress&)>& publish) {
+                           const std::function<void(const Progress&)>& publish, const OnMap& on_map,
+                           size_t item = 0, size_t total = 0) {
     using Clock = std::chrono::steady_clock;
     Run out;
     auto& p = out.progress;
-    p.workers = std::clamp(request.workers, 1, asset::mesh_batch_size);
-    p.scope = request.scope;
+    p.world = request.world;
+    p.item = item;
+    p.total = total;
     auto start = Clock::now();
     auto update = [&] {
         p.tick(std::chrono::duration<double>(Clock::now() - start).count());
@@ -147,13 +45,13 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             publish(p);
     };
     auto execute = [&] {
-#ifndef UNWEAVE_WITH_SHADER
-        if (request.scope != ShaderScope::none) {
-            out.error =
-                asset::Error{asset::Stage::reading, "Shader analysis disabled in this build"};
+        auto plan = resolve(request);
+        if (!plan) {
+            out.error = asset::Error{asset::Stage::reading, plan.error()};
             return;
         }
-#endif
+        p.workers = plan->workers;
+        p.scope = plan->scope;
         update();
         if (stop.stop_requested())
             return;
@@ -216,8 +114,7 @@ static Run execute_request(asset::Session* session, const Request& request, std:
                             }
                             ++p.matched_resources;
 #ifdef UNWEAVE_WITH_SHADER
-                            if (request.scope == ShaderScope::materials &&
-                                r.platform == "SP_PCD3D_SM6")
+                            if (p.scope == ShaderScope::materials && r.platform == "SP_PCD3D_SM6")
                                 for (auto [archive, map] : rows->second)
                                     out.analysis.maps.push_back(
                                         {path, size_t(&resource - m->resources.data()), archive,
@@ -225,7 +122,7 @@ static Run execute_request(asset::Session* session, const Request& request, std:
 #endif
                         }
 #ifdef UNWEAVE_WITH_SHADER
-            if (request.scope != ShaderScope::none && !stop.stop_requested()) {
+            if (p.scope != ShaderScope::none && !stop.stop_requested()) {
                 update();
                 p.phase = Phase::analysis;
                 update();
@@ -233,7 +130,8 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             }
 #endif
         };
-        if (request.scope == ShaderScope::audit || request.scope == ShaderScope::member) {
+        if (!request.all_maps &&
+            (p.scope == ShaderScope::audit || p.scope == ShaderScope::member)) {
             shaders();
             return;
         }
@@ -273,6 +171,30 @@ static Run execute_request(asset::Session* session, const Request& request, std:
             p.containers = out.inventory.containers.size();
             p.packages = out.inventory.package_count;
             p.maps = out.inventory.maps.size();
+            if (request.all_maps) {
+                auto paths = worlds(out.inventory);
+                std::erase_if(paths, [](const auto& path) {
+                    return classify_world(path) != WorldKind::primary;
+                });
+                if (paths.empty()) {
+                    out.error = asset::Error{asset::Stage::discovery, "No primary maps found"};
+                    return;
+                }
+                p.total = paths.size();
+                update();
+                Request next = request;
+                next.all_maps = false;
+                for (auto& path : paths) {
+                    if (stop.stop_requested())
+                        break;
+                    next.world = world_path(path);
+                    auto result = execute_request(session, next, stop, publish, {},
+                                                  out.items.size() + 1, p.total);
+                    out.items.push_back({result.progress, result.error});
+                    if (on_map)
+                        on_map(result);
+                }
+            }
             return;
         }
         p.phase = Phase::levels;
@@ -462,15 +384,30 @@ static Run execute_request(asset::Session* session, const Request& request, std:
     if (p.status == Status::complete && p.analysis.limited())
         p.status = Status::partial;
 #endif
-    update();
+    if (!out.items.empty()) {
+        if (p.status == Status::complete) {
+            if (std::ranges::all_of(out.items,
+                                    [](auto& i) { return i.progress.status == Status::failed; }))
+                p.status = Status::failed;
+            else if (std::ranges::any_of(
+                         out.items, [](auto& i) { return i.progress.status != Status::complete; }))
+                p.status = Status::partial;
+        }
+        p.elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+        if (publish)
+            publish(p);
+    } else
+        update();
     return out;
 }
 Run run(const Request& request, std::stop_token stop,
-        const std::function<void(const Progress&)>& publish) {
-    return execute_request(nullptr, request, stop, publish);
+        const std::function<void(const Progress&)>& publish, const OnMap& on_map) {
+    return execute_request(nullptr, request, stop, publish, on_map);
 }
 Run run_map(asset::Session& session, std::string world, std::stop_token stop, int workers) {
-    return execute_request(&session, Request{.world = std::move(world), .workers = workers}, stop,
-                           {});
+    return execute_request(
+        &session,
+        Request{.world = std::move(world), .workers = workers, .until = Endpoint::extract}, stop,
+        {}, {});
 }
 } // namespace unweave

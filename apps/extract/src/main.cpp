@@ -2,22 +2,13 @@
 #include <iostream>
 #include <unweave/run.hpp>
 
-int main(int argc, char** argv) {
-    auto request = unweave::arguments(argc, argv);
-    if (!request) {
-        std::cerr << request.error() << '\n';
-        return 2;
-    }
-    if (request->scope == unweave::ShaderScope::materials && request->world.empty()) {
-        std::cerr << "Select --map WORLD before --shaders\n";
-        return 2;
-    }
-    auto result = unweave::run(*request);
+static void print(const unweave::Run& result) {
     auto& p = result.progress;
-    if (result.error) {
-        std::cerr << p.phase_name() << " failed: " << result.error->message << '\n';
-        return 1;
-    }
+    if (!p.world.empty())
+        std::cout << "Map " << p.world << "\n";
+    if (result.error)
+        std::cerr << p.world << " " << p.phase_name() << " failed: " << result.error->message
+                  << '\n';
     if (result.texture) {
         auto& t = *result.texture;
         std::cout << std::format("{} ({}) {} {}x{} {} slices, {} mips, sRGB {}\n", t.identity.path,
@@ -34,7 +25,7 @@ int main(int argc, char** argv) {
             "Read {:.6f}s, decode {:.6f}s, payload {} bytes, decoded slice 0 {} bytes\n",
             p.texture_read, p.decoding, t.payload.size(),
             result.image ? result.image->pixels.size() : 0);
-    } else if (request->world.empty() && request->scope == unweave::ShaderScope::none) {
+    } else if (p.phase == unweave::Phase::discover && !result.error) {
         for (auto& c : result.inventory.containers)
             std::cout << c.name << " " << c.packages.size() << " packages\n";
         for (auto& m : result.inventory.maps)
@@ -44,7 +35,7 @@ int main(int argc, char** argv) {
         const auto& t = result.inventory.elapsed;
         std::cout << std::format("Host {}, initialize {}, mount {}, discover {}\n", t.hosting,
                                  t.initialization, t.mounting, t.discovery);
-    } else if (!request->world.empty()) {
+    } else if (!p.world.empty()) {
         for (auto& issue : result.diagnostics)
             std::cerr << issue.message << '\n';
         std::cout << std::format("{} materials, {} parameters, {} resources ({:.3f}s), {} "
@@ -140,11 +131,45 @@ int main(int argc, char** argv) {
         std::cout << std::format("Wall catalog {:.4f}s, analysis {:.4f}s ({:.1f} programs/s) "
                                  "including selection {:.4f}s and group reads {:.4f}s. Worker sums "
                                  "import {:.4f}s, trace {:.4f}s, reflection {:.4f}s\n",
-                                 p.shader_read, a.elapsed, a.finished / a.elapsed, a.selection,
-                                 a.reading, a.imports, a.tracing, a.reflection);
+                                 p.shader_read, a.elapsed, a.elapsed ? a.finished / a.elapsed : 0,
+                                 a.selection, a.reading, a.imports, a.tracing, a.reflection);
     }
 #endif
     std::cout << std::format(
         "Open {:.3f}s, discover {:.3f}s, levels {:.3f}s, meshes {:.3f}s, total {:.3f}s\n",
         p.opening, p.discovery, p.traversal, p.geometry, p.elapsed);
+    constexpr std::array labels{"running", "complete", "partial", "cancelled", "failed"};
+    std::cout << std::format("Status {} · {} workers · {} warnings, {} errors\n",
+                             labels[int(p.status)], p.workers, p.warnings, p.errors())
+              << std::flush;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--help") {
+        std::cout << "unweave-extract " << unweave::usage;
+        return 0;
+    }
+    auto request = unweave::arguments(argc, argv);
+    if (!request) {
+        std::cerr << request.error() << '\n';
+        return 2;
+    }
+    auto result = unweave::run(*request, {}, {}, print);
+    if (result.items.empty())
+        print(result);
+    else {
+        size_t failed = 0, partial = 0;
+        for (auto& item : result.items) {
+            failed += item.progress.status == unweave::Status::failed;
+            partial += item.progress.status == unweave::Status::partial;
+        }
+        auto& p = result.progress;
+        std::cout << std::format("{} of {} primary maps, {} partial, {} failed. Open {:.3f}s, "
+                                 "discover {:.3f}s, total {:.3f}s\n",
+                                 result.items.size(), p.total, partial, failed, p.opening,
+                                 p.discovery, p.elapsed);
+        if (failed)
+            return 1;
+    }
+    return result.error ? 1 : 0;
 }

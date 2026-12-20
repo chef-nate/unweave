@@ -293,12 +293,28 @@ With [local inputs](#local-discovery) configured and both libraries built,
 use the same request options in `unweave-extract` and `unweave-dashboard`.
 
 ```sh
-build/clang-release/apps/extract/unweave-extract --workers 8 --map /Game/Maps/Ascent/Ascent --shaders
+build/clang-release/apps/extract/unweave-extract --workers 8 --map /Game/Maps/Ascent/Ascent
+build/clang-release/apps/extract/unweave-extract --all-maps --until extract
 build/clang-release/apps/extract/unweave-extract --shader 1615ACEF7A76E5A6E8A9C903DFBF26FA84FC4C0D
 build/clang-release/apps/extract/unweave-extract --workers 8 --audit-sm6
 ```
 
-A map without `--shaders` ends at extraction. With it, the runner analyses
+Keep using `unweave-extract`. Remove the old `--shaders` flag. A map now
+defaults to analysis in an integrated build and extraction in an asset-only
+build. Use `--until extract` to preserve extraction alone or `--until shader`
+to require analysis. The automatic budget is eight participants for analysis
+and one for extraction. Override with `--workers 1` through `--workers 32`.
+Texture inspection always ends at extraction. Options precede any cook paths.
+Without a workload the CLI only discovers packages.
+
+`--all-maps` runs each primary map in order on one mount. Each map has
+independent results, including repeated placements and its own executable
+deduplication. Failures are reported and subsequent maps still run.
+The CLI exits 2 on invalid arguments, 1 on a failed workload or map,
+and 0 for completed runs including partial results. Check status and
+diagnostics for gaps.
+
+For a map ending at analysis, the runner analyses
 all matching SM6 archive memberships from the extracted material hierarchy.
 The member request selects every SM6 archive row matching a UE shader hash.
 The explicit audit reads the entire mounted SM6 collection, including entries
@@ -328,9 +344,11 @@ Worker times overlap. Group time
 includes provider access, decompression and copying into native memory.
 
 For downstream callers, link `unweave_run`, include `<unweave/run.hpp>` and
-pass a `Request` with `scope = ShaderScope::materials`, a world and
-`retain = true` to `unweave::run`. Use `ShaderScope::member` and an uppercase
-`member` hash to analyse one shader without a map. All outputs are traced.
+pass a `Request` with a world, `until = Endpoint::shader` and
+`retain = true` to `unweave::run`. Supply a `member` hash or set `audit`
+without a map to analyse independent shaders. All outputs are traced.
+For `all_maps`, use the fourth argument to inspect each map synchronously.
+The returned `items` keep per-map progress and errors after release.
 
 - `Run::analysis.maps` indexes `Run::materials` by declaring path and resource
   ordinal and `Run::shaders->archives` by archive and map index. Each ordered

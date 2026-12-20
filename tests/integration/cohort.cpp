@@ -41,21 +41,9 @@ bool cohort(const Inputs& inputs, int workers, int passes) {
     if (!inventory)
         throw std::runtime_error(inventory.error().message);
     auto elapsed = inventory->elapsed;
-    std::vector<std::string> maps;
-    for (const auto& container : inventory->containers)
-        for (const auto& package : container.packages) {
-            if (!package.path.ends_with(".umap"))
-                continue;
-            std::string map = package.path;
-            if (map.starts_with("ShooterGame/Content/"))
-                map.replace(0, std::string_view("ShooterGame/Content/").size(), "/Game/");
-            else if (map.starts_with("Engine/Content/"))
-                map.replace(0, std::string_view("Engine/Content/").size(), "/Engine/");
-            else
-                throw std::runtime_error("Unknown map mount " + map);
-            map.resize(map.size() - 5);
-            maps.push_back(map + "." + map.substr(map.rfind('/') + 1));
-        }
+    auto maps = unweave::worlds(*inventory);
+    for (auto& path : maps)
+        path = unweave::world_path(path);
     inventory->containers.clear();
     std::ranges::sort(maps);
     auto start = Clock::now();
@@ -348,15 +336,10 @@ bool cohort(const Inputs& inputs, int workers, int passes) {
                       << std::endl;
         };
         // Start with entry worlds, then exercise every uncovered file independently.
-        for (auto& map : maps) {
-            auto stem = map.substr(map.rfind('.') + 1);
-            auto parent = std::filesystem::path(map).parent_path().filename().string();
-            if ((folded(stem) == folded(parent) && stem != "AuxiliaryZones") ||
-                (stem.starts_with("Skirmish_") && stem.size() == 10) || stem == "Range" ||
-                stem == "RangeV2" || stem == "MainMenuV2" ||
-                stem == "CharacterSelectPersistentLevel")
+        for (auto& map : maps)
+            if (unweave::classify_world(std::string_view(map).substr(0, map.rfind('.'))) ==
+                unweave::WorldKind::primary)
                 run(map);
-        }
         for (auto& map : maps)
             if (!seen.contains(folded(map)))
                 run(map);

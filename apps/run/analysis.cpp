@@ -98,7 +98,11 @@ void select(Run& run, const Request& request, std::stop_token stop) {
         for (size_t i = 0; i < md->meshes.size(); ++i)
             slots(md->meshes[i], i);
     }
-    if (request.scope != ShaderScope::materials) {
+    if (run.progress.scope != ShaderScope::materials) {
+        auto hash = request.member;
+        for (auto& c : hash)
+            if (c >= 'a' && c <= 'f')
+                c -= 'a' - 'A';
         for (size_t a = 0; a < catalog.archives.size(); ++a) {
             if (stop.stop_requested())
                 return;
@@ -106,8 +110,7 @@ void select(Run& run, const Request& request, std::stop_token stop) {
             if (!archive.path.contains("PCD3D_SM6"))
                 continue;
             for (size_t i = 0; i < archive.shaders.size(); ++i)
-                if (request.scope == ShaderScope::audit ||
-                    archive.shaders[i].hash == request.member)
+                if (run.progress.scope == ShaderScope::audit || archive.shaders[i].hash == hash)
                     out.entries.push_back({a, i});
         }
         if (out.entries.empty())
@@ -384,7 +387,7 @@ void analyse_entries(Run& run, asset::Session& session, const Request& request,
                      std::stop_token stop, const std::function<void()>& update) {
     auto& out = run.analysis;
     auto& p = run.progress.analysis;
-    bool audit = request.scope == ShaderScope::audit;
+    bool audit = run.progress.scope == ShaderScope::audit;
     auto start = Clock::now();
     select(run, request, stop);
     if (stop.stop_requested() || run.error)

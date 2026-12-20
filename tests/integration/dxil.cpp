@@ -546,7 +546,6 @@ int main() try {
                          Stage::pixel, 7612);
     auto integrated = run({.inputs = *inputs,
                            .workers = 8,
-                           .scope = ShaderScope::member,
                            .member = "1615ACEF7A76E5A6E8A9C903DFBF26FA84FC4C0D",
                            .retain = true});
     check(!integrated.error && integrated.materials.empty() &&
