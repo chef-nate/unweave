@@ -8,22 +8,31 @@
 int main(int argc, char** argv) {
     using namespace unweave::shader;
     std::vector<Component> selected;
+    std::optional<Site> site;
     auto usage = [] {
-        std::cerr << "Usage: unweave-shader FILE [--output ELEMENT ROW COLUMN]...\n";
+        std::cerr << "Usage: unweave-shader FILE [--output ELEMENT ROW COLUMN]... [--site N]\n";
         return 1;
     };
     if (argc < 2)
         return usage();
     for (int i = 2; i < argc;) {
-        if (argc - i < 4 || std::string_view(argv[i++]) != "--output")
-            return usage();
-        auto& c = selected.emplace_back();
-        for (auto* part : {&c.element, &c.row, &c.column}) {
+        auto option = std::string_view(argv[i++]);
+        auto parse = [&](uint32_t& part) {
+            if (i == argc)
+                return false;
             std::string_view arg = argv[i++];
-            auto [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), *part);
-            if (error != std::errc{} || end != arg.data() + arg.size())
+            auto [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), part);
+            return error == std::errc{} && end == arg.data() + arg.size();
+        };
+        if (option == "--site" && !site) {
+            if (!parse(site.emplace()))
                 return usage();
-        }
+        } else if (option == "--output") {
+            auto& c = selected.emplace_back();
+            if (!parse(c.element) || !parse(c.row) || !parse(c.column))
+                return usage();
+        } else
+            return usage();
     }
     std::ifstream input(argv[1], std::ios::binary | std::ios::ate);
     auto size = input.tellg();
@@ -61,7 +70,8 @@ int main(int argc, char** argv) {
                                   {Requirements::poison, "poison"},
                                   {Requirements::unwritten, "unwritten"},
                                   {Requirements::arithmetic, "arithmetic"},
-                                  {Requirements::invalid_access, "invalid-access"}})
+                                  {Requirements::invalid_access, "invalid-access"},
+                                  {Requirements::convergence, "convergence"}})
             if (req.conditions & flag)
                 result += std::string(" ") + name;
         return result;
@@ -77,9 +87,18 @@ int main(int argc, char** argv) {
         std::cout << std::format("Group {}x{}x{} wave size {}\n", x, y, z, p.compute->wave_size);
     }
     if ((p.geometry || p.compute) && g.streams.empty() && g.stores.empty())
-        std::cout << "No observable effects\n";
+        std::cout << "Partial · no observable effects\n";
+    bool matched = false;
+    auto include = [&](Site ordinal) {
+        if (site && *site != ordinal)
+            return false;
+        matched = true;
+        return true;
+    };
     for (auto& e : g.streams) {
         auto id = e.node;
+        if (!include(g[id].site))
+            continue;
         std::cout << std::format("{} #{} stream {} guard %{} {}\n",
                                  g[id].kind == Kind::emit ? "Emit" : "Cut", g[id].site, e.stream,
                                  uint32_t(g.guard(id)), status(g.slice(id)));
@@ -90,8 +109,59 @@ int main(int argc, char** argv) {
     }
     for (auto& access : g.stores) {
         auto id = access.node;
-        std::cout << std::format("Resource write #{} opcode {} guard %{} {}\n", g[id].site,
-                                 g[id].dxil, uint32_t(g.guard(id)), status(g.slice(id)));
+        if (!include(access.site))
+            continue;
+        auto slice = g.slice(id);
+        std::cout << std::format("{} #{} opcode {} guard %{} mask {} alignment {} {} operands",
+                                 g[id].kind == Kind::atomic ? "Atomic" : "Store", access.site,
+                                 g[id].dxil, uint32_t(g.guard(id)), access.mask, access.alignment,
+                                 status(slice));
+        for (auto child : g.operands(id))
+            std::cout << " %" << uint32_t(child);
+        for (auto i : slice.issues)
+            std::cout << " gap #" << p.issues[i].site;
+        std::cout << "\n";
+    }
+    if (p.compute) {
+        for (auto& event : g.events()) {
+            using Type = Event::Type;
+            std::string_view name;
+            switch (event.type) {
+            case Type::wave:
+                name = "Wave";
+                break;
+            case Type::shared_atomic:
+                name = "Shared atomic add";
+                break;
+            case Type::shared_load:
+                name = "Shared load";
+                break;
+            case Type::shared_store:
+                name = "Shared store";
+                break;
+            case Type::barrier:
+                name = "Barrier";
+                break;
+            default:
+                continue;
+            }
+            if (!include(event.site))
+                continue;
+            auto id = NodeId(event.index);
+            std::cout << std::format("{} #{} guard %{}", name, event.site, uint32_t(g.guard(id)));
+            if (event.type == Type::barrier)
+                std::cout << " mode " << g[g.operands(id).front()].bits;
+            else if (event.type == Type::wave)
+                std::cout << " opcode " << g[id].dxil;
+            else
+                std::cout << " object %" << g[id].index << " index %"
+                          << uint32_t(g.operands(id).front());
+            std::cout << " " << status(g.slice(id)) << "\n";
+        }
+    }
+    if (site && !matched) {
+        std::cerr << "No such effect or group operation site\n";
+        return 1;
     }
     for (auto& d : g.discards)
         std::cout << std::format("Discard #{} predicate %{} guard %{} effective %{} {}\n", d.site,
@@ -119,5 +189,6 @@ int main(int argc, char** argv) {
         std::cerr << "Instruction " << issue.site << " " << issue.message << '\n';
     for (auto& message : result->diagnostics)
         std::cerr << message << '\n';
-    return result->diagnostics.empty() && p.issues.empty() ? 0 : 2;
+    bool empty = (p.geometry || p.compute) && g.streams.empty() && g.stores.empty();
+    return result->diagnostics.empty() && p.issues.empty() && !empty ? 0 : 2;
 }

@@ -16,6 +16,14 @@ std::string profile(uint32_t stage, uint32_t model) {
 EffectCounts& EffectCounts::operator+=(const EffectCounts& other) {
     stores += other.stores;
     partial_stores += other.partial_stores;
+    atomics += other.atomics;
+    partial_atomics += other.partial_atomics;
+    waves += other.waves;
+    barriers += other.barriers;
+    shared_loads += other.shared_loads;
+    shared_stores += other.shared_stores;
+    shared_atomics += other.shared_atomics;
+    cross_invocation += other.cross_invocation;
     emits += other.emits;
     cuts += other.cuts;
     partial_streams += other.partial_streams;
@@ -160,19 +168,42 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
     if (result.unresolved_discard)
         for (auto& d : g.discards)
             result.partial_discards += !g.slice(d.effective).complete();
-    auto effect = [&](shader::NodeId id, bool stream) {
+    using shader::Kind;
+    if (p.compute)
+        for (auto& n : g.nodes) {
+            effects.waves += n.kind == Kind::wave;
+            effects.barriers += n.kind == Kind::barrier;
+            effects.shared_loads += n.kind == Kind::shared_load;
+            effects.shared_stores += n.kind == Kind::shared_store;
+            effects.shared_atomics += n.kind == Kind::shared_atomic;
+        }
+    std::vector<ShaderResults::Program::Gap*> affected;
+    auto effect = [&](shader::NodeId id) {
         auto slice = g.slice(id);
         effects.runtime += slice.requirements.inputs != 0;
         effects.conditional += slice.requirements.conditions != 0;
+        affected.clear();
+        bool cross = false;
         for (auto i : slice.issues) {
-            auto& gap = result.gaps.at(p.issues[i].message);
-            (stream ? gap.stream : gap.store) = true;
+            auto& issue = p.issues[i];
+            cross |= issue.cross_invocation;
+            auto* gap = &result.gaps.at(issue.message);
+            if (!std::ranges::contains(affected, gap)) {
+                ++gap->effects;
+                affected.push_back(gap);
+            }
         }
+        effects.cross_invocation += cross;
         return !slice.complete();
     };
     for (auto& access : g.stores) {
-        ++effects.stores;
-        effects.partial_stores += effect(access.node, false);
+        if (g[access.node].kind == Kind::atomic) {
+            ++effects.atomics;
+            effects.partial_atomics += effect(access.node);
+        } else {
+            ++effects.stores;
+            effects.partial_stores += effect(access.node);
+        }
     }
     for (auto& event : g.streams) {
         result.bytes += bytes(event.components);
@@ -180,7 +211,7 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
             ++effects.emits;
         else
             ++effects.cuts;
-        effects.partial_streams += effect(event.node, true);
+        effects.partial_streams += effect(event.node);
         for (auto& o : event.components) {
             ++effects.emitted;
             effects.partial_emitted += !g.slice(o).complete();
@@ -343,6 +374,7 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     p.affected += program.partial != 0;
     for (auto& [message, gap] : program.gaps) {
         count(message, gap.sites, gap.components.size());
+        out.causes.at(message).effects += gap.effects;
         p.issues += gap.sites;
     }
 }

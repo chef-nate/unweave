@@ -8,11 +8,13 @@ namespace unweave {
 struct EffectCounts {
     uint32_t stores{}, partial_stores{}, emits{}, cuts{}, partial_streams{}, emitted{},
         partial_emitted{};
-    uint32_t runtime{}, conditional{}, empty{}, incomplete{};
+    uint32_t atomics{}, partial_atomics{}, waves{}, barriers{}, shared_loads{}, shared_stores{},
+        shared_atomics{};
+    uint32_t runtime{}, conditional{}, empty{}, incomplete{}, cross_invocation{};
     EffectCounts& operator+=(const EffectCounts&);
     bool operator==(const EffectCounts&) const = default;
-    size_t sites() const { return stores + emits + cuts; }
-    size_t partial() const { return partial_stores + partial_streams; }
+    size_t sites() const { return stores + atomics + emits + cuts; }
+    size_t partial() const { return partial_stores + partial_atomics + partial_streams; }
 };
 struct TraceCounts {
     EffectCounts effects;
@@ -79,13 +81,14 @@ struct ShaderResults {
         bool unresolved_discard{};
         struct Gap {
             size_t sites{};
-            bool discard{}, store{}, stream{};
+            bool discard{};
+            size_t effects{};
             std::vector<shader::Component> components;
         };
         std::map<std::string, Gap> gaps;
     };
     struct Count {
-        size_t occurrences{}, programs{}, entries{}, outputs{}, example{};
+        size_t occurrences{}, programs{}, entries{}, outputs{}, effects{}, example{};
     };
     std::vector<Map> maps;
     std::vector<Entry> entries;

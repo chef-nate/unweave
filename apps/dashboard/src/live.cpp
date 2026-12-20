@@ -138,6 +138,14 @@ Explorer shader_results(const unweave::Run& run) {
                             *e.program, effects.sites(), effects.partial(), effects.runtime,
                             effects.conditional, effects.stores, effects.emits, effects.cuts,
                             effects.emitted, effects.partial_emitted);
+                    if (program->stage == uint32_t(unweave::shader::Stage::compute))
+                        detail += std::format(
+                            " · {} atomics ({} partial), {} wave calls, {} barriers · "
+                            "shared loads / stores / atomics {} / {} / {} · "
+                            "{} effects with cross-invocation gaps",
+                            effects.atomics, effects.partial_atomics, effects.waves,
+                            effects.barriers, effects.shared_loads, effects.shared_stores,
+                            effects.shared_atomics, effects.cross_invocation);
                     if (effects.empty)
                         reason = "No observable effect";
                     for (auto& [message, gap] : program->gaps) {
@@ -145,10 +153,8 @@ Explorer shader_results(const unweave::Run& run) {
                             reason += " · ";
                         reason += std::format("{} ({} sites, {} components)", message, gap.sites,
                                               gap.components.size());
-                        if (gap.stream)
-                            reason += " · affects geometry stream";
-                        if (gap.store)
-                            reason += " · affects resource write";
+                        if (gap.effects)
+                            reason += std::format(" · affects {} effects", gap.effects);
                         if (gap.discard)
                             reason += " · affects discard";
                         for (auto c : gap.components)
@@ -347,6 +353,12 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
             {"STAT read / missing / failed",
              std::format("{} / {} / {}", m.reflected, m.missing, m.invalid_stat)}};
         auto& effects = m.traces.effects;
+        if (effects.atomics || effects.cross_invocation) {
+            s.counts.emplace_back("Atomics / partial",
+                                  std::format("{} / {}", effects.atomics, effects.partial_atomics));
+            s.counts.emplace_back("Cross-invocation gaps",
+                                  style::grouped(effects.cross_invocation));
+        }
         if (effects.emits || effects.cuts)
             s.counts.emplace_back(
                 "Emits / cuts / partial",
@@ -367,10 +379,11 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
             for (auto& [message, count] : run->analysis.causes) {
                 auto& e = run->analysis.entries[count.example];
                 auto& row = run->shaders->archives[e.archive].shaders[e.index];
-                s.events.push_back({time,
-                                    std::format("{} × {} · {} components · {}", count.occurrences,
-                                                message, count.outputs, row.hash),
-                                    true});
+                s.events.push_back(
+                    {time,
+                     std::format("{} × {} · {} components · {} effects · {}", count.occurrences,
+                                 message, count.outputs, count.effects, row.hash),
+                     true});
             }
             if (run->error)
                 s.events.push_back({time, run->error->message, true, 0, true});

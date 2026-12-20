@@ -99,13 +99,13 @@ int main(int argc, char** argv) {
         auto& t = a.traces;
         std::cout << std::format(
             "Components with runtime inputs {}, validity conditions {}, bounds {}, termination {}\n"
-            "{} resource writes, {} partial\n",
+            "{} resource stores, {} partial\n",
             t.runtime, t.conditional, t.bounds, t.termination, t.effects.stores,
             t.effects.partial_stores);
         for (auto& [name, n] : out.profiles) {
             std::cout << std::format(
                 "Profile {} {} programs, {} entries, {} decoded, {} unsupported, {} malformed, {} "
-                "complete, {} partial in {} programs\n",
+                "complete components, {} partial in {} programs\n",
                 name, n.programs, n.entries, n.decoded, n.unsupported, n.malformed, n.complete,
                 n.partial, n.affected);
             auto& e = n.effects;
@@ -117,6 +117,12 @@ int main(int argc, char** argv) {
                     e.sites() - e.partial(), e.partial(), e.runtime, e.conditional, e.incomplete,
                     e.empty, e.stores, e.partial_stores, e.emits, e.cuts, e.emitted,
                     e.partial_emitted);
+            if (name.starts_with("cs_"))
+                std::cout << std::format(
+                    "  Resource atomics {} ({} partial), {} effects with cross-invocation gaps\n"
+                    "  Wave calls {}, barriers {}, shared loads {}, stores {}, atomics {}\n",
+                    e.atomics, e.partial_atomics, e.cross_invocation, e.waves, e.barriers,
+                    e.shared_loads, e.shared_stores, e.shared_atomics);
         }
         for (auto& [name, n] : out.layouts)
             std::cout << "Layout " << name << " " << n << "\n";
@@ -126,9 +132,9 @@ int main(int argc, char** argv) {
             auto& e = out.entries[count.example];
             auto& archive = result.shaders->archives[e.archive];
             std::cout << std::format("{} occurrences, {} program cases, {} entry cases, {} "
-                                     "affected components · {} [{}:{} {}]\n",
+                                     "affected components, {} effects · {} [{}:{} {}]\n",
                                      count.occurrences, count.programs, count.entries,
-                                     count.outputs, message, e.archive, e.index,
+                                     count.outputs, count.effects, message, e.archive, e.index,
                                      archive.shaders[e.index].hash);
         }
         std::cout << std::format("Wall catalog {:.4f}s, analysis {:.4f}s ({:.1f} programs/s) "

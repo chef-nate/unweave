@@ -223,7 +223,32 @@ int main() try {
               !stats.discards && !stats.unresolved_discard && !stats.issues &&
               stats.traces.effects.stores == 1 && !stats.traces.effects.partial_stores,
           "Outputless UAV clear lost its write or acquired a discard");
+    Request member{.inputs = *inputs,
+                   .scope = ShaderScope::member,
+                   .member = "04C33692951971815765574DAAE1EEBF7AD64F42",
+                   .retain = true};
+    auto retained = run(member);
+    member.retain = false;
+    auto summary = run(member);
+    auto& effects = summary.progress.analysis.traces.effects;
+    check(!retained.error && !summary.error &&
+              effects == retained.progress.analysis.traces.effects && effects.atomics == 1 &&
+              effects.sites() == 1 && effects.partial_atomics == 1 &&
+              effects.cross_invocation == 1 && effects.incomplete && !effects.empty &&
+              !summary.progress.analysis.unresolved_discard &&
+              !summary.progress.analysis.retained_bytes &&
+              retained.analysis.entries.at(0).analysis->program->graph.stores.size() == 1 &&
+              summary.analysis.profiles.at("cs_6_6").effects == effects,
+          "Atomic-only shader lost its observable effect or dependency gap");
 #ifdef CHECK_DASHBOARD
+    auto view = dashboard::shader_results(summary);
+    view.search = "cross-invocation";
+    view.refresh();
+    std::ostringstream exported;
+    view.write_csv(exported);
+    check(view.count() == 1 && view.records.at(0).cause == "Partial" &&
+              exported.str().contains("1 atomics") && exported.str().contains("Unresolved UAV"),
+          "Compute gaps missing from filtered dashboard export");
     auto rows = dashboard::shader_results(store);
     check(rows.records.at(0).cause == "Complete", "Known write shown as a possible discard");
 #endif
