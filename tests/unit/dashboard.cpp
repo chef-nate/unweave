@@ -318,7 +318,7 @@ void check_export() {
     table.refresh();
     ftxui::Screen screen(155, 48);
     ftxui::Render(screen, app.render({155, 48}));
-    check(screen.ToString().contains("0123456789") && screen.ToString().contains("cs_6_6"),
+    check(screen.ToString().contains("0123456789…") && screen.ToString().contains("cs_6_6"),
           "Long shader context obscured identity columns");
 }
 

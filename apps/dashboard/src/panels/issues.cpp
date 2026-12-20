@@ -112,13 +112,13 @@ Element issues(View d) {
             Element value;
             switch (field) {
             case Field::subject:
-                value = marker(issue->subject, selected);
+                value = marker(clipped(issue->subject, width - 3), selected);
                 break;
             case Field::origin:
-                value = label(issue->origin);
+                value = label(clipped(issue->origin, width - 1));
                 break;
             case Field::cause:
-                value = label(issue->cause, selected ? warning : fg);
+                value = label(clipped(issue->cause, width - 1), selected ? warning : fg);
                 break;
             case Field::context:
                 // Let long shader descriptions shrink before the identity columns.
