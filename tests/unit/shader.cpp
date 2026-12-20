@@ -55,7 +55,7 @@ void import() {
         bytes.insert(bytes.begin(), 0);
         check(analyse(std::span(bytes).subspan(i)).has_value(), "Unaligned import");
     }
-    reject(container({{"DXIL", program(bitcode, 0x50066)}}), Failure::unsupported);
+    reject(container({{"DXIL", program(bitcode, 0x30066)}}), Failure::unsupported);
     reject(container({{"DXIL", program(assemble(pixel, "e-p:32:32"))}}), Failure::unsupported);
     reject(container({{"DXIL", program(Bytes{0x42, 0x43, 0xc0, 0xde, 0, 0, 0, 0})}}));
     Bytes sig(44);

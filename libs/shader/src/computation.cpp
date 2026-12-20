@@ -32,6 +32,30 @@ std::vector<Event> Graph::events() const {
         case Kind::read:
             type = Type::read;
             break;
+        case Kind::wave:
+            type = Type::wave;
+            break;
+        case Kind::barrier:
+            type = Type::barrier;
+            break;
+        case Kind::atomic:
+            type = Type::atomic;
+            break;
+        case Kind::shared_load:
+            type = Type::shared_load;
+            break;
+        case Kind::shared_store:
+            type = Type::shared_store;
+            break;
+        case Kind::shared_atomic:
+            type = Type::shared_atomic;
+            break;
+        case Kind::emit:
+            type = Type::emit;
+            break;
+        case Kind::cut:
+            type = Type::cut;
+            break;
         case Kind::store:
             type = Type::store;
             break;
@@ -161,7 +185,7 @@ std::vector<std::vector<Use>> Graph::uses() const {
     return result;
 }
 
-std::optional<uint64_t> Read::byte_offset(const Graph& graph, uint32_t lane) const {
+std::optional<uint64_t> Access::byte_offset(const Graph& graph, uint32_t lane) const {
     if (!width || lane >= 32 || !(mask & (1u << lane)) || !stride ||
         graph[index].kind != Kind::constant)
         return {};

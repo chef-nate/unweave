@@ -51,6 +51,7 @@ class Trace {
     void instruction(llvm::Instruction*, Node&, llvm::ArrayRef<unsigned> path, Args&);
     NodeId vector_operand(llvm::Value*, llvm::ExtractElementInst*);
     void call(llvm::CallBase&, Node&, Args&);
+    NodeId effect_guard(llvm::Instruction&);
     void operations();
     void control();
     void outputs();

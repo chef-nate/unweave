@@ -166,7 +166,7 @@ void decode(const dxbc::Program& header, Program& p, std::vector<std::string>& d
         stats->verified = true;
     if (audit)
         inventory(**module, stats->storage);
-    if (header.stage > 1)
+    if (stage_name(p.stage).empty())
         throw dxbc::Unsupported("Unsupported shader stage");
     if (auto* entry = metadata(**module, pointees, p, options)) {
         auto start = Clock::now();
@@ -190,13 +190,13 @@ std::expected<Executable, Error> import_program(const dxbc::Program& code, Optio
     auto& p = *program;
     p.model = {code.model >> 4, code.model & 15};
     p.dxil = {dx::GetDxilVersionMajor(code.version), dx::GetDxilVersionMinor(code.version)};
-    if ((code.stage > 1 && !audit) || p.model.major != 6 ||
+    p.stage = Stage(code.stage);
+    if ((stage_name(p.stage).empty() && !audit) || p.model.major != 6 ||
         p.model.minor > dx::kDxilReleasedMinor || p.dxil.major != 1 ||
         p.dxil.minor > dx::kDxilReleasedMinor)
-        throw dxbc::Unsupported("Expected a DXIL 1.x SM6 vertex or pixel shader");
+        throw dxbc::Unsupported("Expected a supported DXIL 1.x SM6 shader");
     if (code.version != dx::MakeDxilVersion(1, p.model.minor))
         throw std::runtime_error("DXIL version disagrees with shader model");
-    p.stage = code.stage == 1 ? Stage::vertex : Stage::pixel;
     if ((options.stage && *options.stage != p.stage) ||
         (options.model && *options.model != p.model))
         return std::unexpected(Error{Failure::mismatch, "Unexpected shader stage or model"});

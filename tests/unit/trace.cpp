@@ -891,7 +891,7 @@ exit:
                   (Requirements::resource | Requirements::sample_pattern) &&
               !g.slice(f).requirements.conditions,
           "Lost sample position, projection or legacy conversion");
-    auto id = g.stores.at(0);
+    auto id = g.stores.at(0).node;
     auto args = g.operands(id);
     auto effect = g.slice(id);
     check(g[id].kind == Kind::store && g[id].dxil == 67 && args.size() == 9 &&
@@ -916,20 +916,123 @@ exit:
     };
     auto killed = interrupted(" call void @dx.op.discard(i32 82,i1 true)");
     auto& k = killed->graph;
-    check(reaches(k, k.guard(k.stores.at(0)), k.discards.at(0).effective) &&
+    check(reaches(k, k.guard(k.stores.at(0).node), k.discards.at(0).effective) &&
               k.events().at(0).type == Event::Type::write &&
               k.events().at(1).type == Event::Type::discard &&
               k.events().at(2).type == Event::Type::store,
           "Missing preceding kill in write guard");
     auto unknown = interrupted(" call void @effect()");
-    check(!unknown->graph.slice(unknown->graph.stores.at(0)).complete(),
+    check(!unknown->graph.slice(unknown->graph.stores.at(0).node).complete(),
           "Unknown continuation lost from resource write");
     body.replace(body.find("67,%dx.types.Handle %dst"), 24, "67,%dx.types.Handle %src");
     auto wrong = trace(shader(body, declarations));
     auto& h = wrong->graph;
-    check(!h.slice(h.stores.at(0)).complete() && h.slice(out(h, 0)).complete() &&
+    check(!h.slice(h.stores.at(0).node).complete() && h.slice(out(h, 0)).complete() &&
               h.slice(h.discarded).complete(),
           "Wrong UAV class escaped or tainted independent roots");
+}
+Bytes compute(std::string body, std::string declarations = {}) {
+    return container({{"DXIL", program(assemble(declarations + R"(
+%dx.types.Handle = type { ptr }
+declare %dx.types.Handle @dx.op.createHandle(i32,i8,i32,i32,i1)
+declare i32 @dx.op.threadId.i32(i32,i32)
+declare void @dx.op.rawBufferStore.i32(i32,%dx.types.Handle,i32,i32,i32,i32,i32,i32,i8,i32)
+define void @Main() {
+entry:
+ %dst = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 1,i32 0,i32 0,i1 false)
+ %x = call i32 @dx.op.threadId.i32(i32 93,i32 0)
+)" + body + R"(
+ ret void
+}
+!dx.version = !{!0}
+!dx.shaderModel = !{!1}
+!dx.entryPoints = !{!2}
+!dx.resources = !{!3}
+!0 = !{i32 1,i32 6}
+!1 = !{!"cs",i32 6,i32 6}
+!2 = !{ptr @Main,!"Main",null,!3,!7}
+!3 = !{null,!4,null,null}
+!4 = !{!5}
+!5 = !{i32 0,ptr undef,!"buf",i32 0,i32 0,i32 1,i32 12,i1 false,i1 false,i1 false,!6}
+!6 = !{i32 1,i32 16}
+!7 = !{i32 4,!8,i32 11,!9}
+!8 = !{i32 8,i32 8,i32 1}
+!9 = !{i32 32}
+)"),
+                                       0x50066)}});
+}
+void stage_effects() {
+    auto gs = [](unsigned index) {
+        return container({{"DXIL", program(assemble(R"(
+declare float @dx.op.loadInput.f32(i32,i32,i32,i8,i32)
+declare void @dx.op.storeOutput.f32(i32,i32,i32,i8,float)
+declare void @dx.op.emitStream(i32,i8)
+declare void @dx.op.cutStream(i32,i8)
+define void @Main() {
+entry:
+ %x = call float @dx.op.loadInput.f32(i32 4,i32 0,i32 0,i8 0,i32 )" +
+                                                    std::to_string(index) + R"()
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %x)
+ %test = fcmp ult float %x, 0.0
+ br i1 %test, label %emit, label %join
+emit:
+ call void @dx.op.emitStream(i32 97,i8 0)
+ br label %join
+join:
+ call void @dx.op.emitStream(i32 97,i8 0)
+ call void @dx.op.cutStream(i32 98,i8 0)
+ ret void
+}
+!dx.version = !{!0}
+!dx.shaderModel = !{!1}
+!dx.entryPoints = !{!2}
+!0 = !{i32 1,i32 6}
+!1 = !{!"gs",i32 6,i32 6}
+!2 = !{ptr @Main,!"Main",!3,null,!7}
+!3 = !{!4,!4,null}
+!4 = !{!5}
+!5 = !{i32 0,!"TEXCOORD",i8 9,i8 0,!6,i8 2,i32 1,i8 1,i32 0,i8 0,null}
+!6 = !{i32 0}
+!7 = !{i32 1,!8}
+!8 = !{i32 3,i32 2,i32 1,i32 5,i32 1}
+)"),
+                                           0x20066)}});
+    };
+    auto p = trace(gs(2));
+    auto& g = p->graph;
+    auto& first = g.streams.at(0);
+    auto& second = g.streams.at(1);
+    auto x = first.components.at(0).value;
+    auto phi = second.components.at(0).value;
+    check(p->geometry->max_vertices == 2 && g.outputs.empty() && g[x].kind == Kind::input &&
+              g[g.operands(x)[3]].bits == 2 && g.guard(first.node) != g.guard(second.node) &&
+              incoming(g, phi, 0) == x && g[incoming(g, phi, 1)].kind == Kind::unwritten &&
+              (g.slice(second.node).requirements.conditions & Requirements::unwritten) &&
+              g[g.streams.at(2).node].kind == Kind::cut && !analyse(gs(3)),
+          "Geometry emission must invalidate register only on executed path");
+    auto c = trace(compute(R"(
+ %go = icmp ult i32 %x, 4
+ br i1 %go,label %body,label %done
+body:
+ %i = phi i32 [0,%entry],[%next,%body]
+ call void @dx.op.rawBufferStore.i32(i32 140,%dx.types.Handle %dst,i32 %x,i32 4,i32 %i,i32 7,i32 undef,i32 undef,i8 3,i32 4)
+ %next = add i32 %i,1
+ %more = icmp ult i32 %next,2
+ br i1 %more,label %body,label %done
+done:
+ call void @dx.op.rawBufferStore.i32(i32 140,%dx.types.Handle %dst,i32 2,i32 4,i32 %x,i32 undef,i32 undef,i32 undef,i8 1,i32 4)
+)"));
+    auto& h = c->graph;
+    auto& a = h.stores.at(0);
+    auto& b = h.stores.at(1);
+    check(c->compute->wave_size == 32 && c->compute->threads[1] == 8 && h.outputs.empty() &&
+              h.slice(a.node).complete() && h[a.index].kind == Kind::invocation && a.mask == 3 &&
+              a.address == Access::Address::structured && a.stride == 16 && a.alignment == 4 &&
+              h[h.operands(a.node)[3]].kind == Kind::phi && !a.byte_offset(h, 0) &&
+              h.blocks[h[a.node].block].trip_count == 2 && b.byte_offset(h, 0) == 36 &&
+              !b.byte_offset(h, 1) && h.guard(a.node) != h.guard(b.node) &&
+              h.operands(b.node)[3] == a.index,
+          "Conditional repeated store, address, mask or invocation lost");
 }
 void queries() {
     auto p = trace(shader(R"(
@@ -1089,6 +1192,7 @@ void fixture::trace_tests() {
     repeated_sample();
     texture_effects();
     queries();
+    stage_effects();
     accesses();
     packing();
 }

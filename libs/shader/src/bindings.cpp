@@ -109,28 +109,49 @@ void check_binding(const Program& p, const Handle& h, const Sample& sample, bool
 }
 
 // Keep a known address even when UAV memory effects remain unresolved.
-bool resolve_address(const Program& p, Read& r) {
+bool resolve_address(const Program& p, Access& r) {
     const auto& g = p.graph;
     auto args = g.operands(r.node);
     auto op = Op(g[r.node].dxil);
     bool uav = false;
+    bool store = g[r.node].kind == Kind::store;
+    auto missing = [&](unsigned i) { return g[args[i]].kind == Kind::unused; };
     alternatives(p, args[0], [&](const Handle& h) {
         require(g[h.node].issue == UINT32_MAX, "Invalid read handle");
         auto* resource = h.resource ? &p.resources[*h.resource] : nullptr;
         auto* props = h.properties ? &*h.properties : nullptr;
         auto kind = ResourceKind(resource ? resource->binding.kind : props ? props->kind : 0);
-        uav |=
+        bool writable =
             (resource && resource->binding.category == ResourceClass::uav) || (props && props->uav);
+        require(!store || writable, "Expected UAV destination");
+        uav |= writable;
+        if (store && dx::IsTyped(kind)) {
+            auto component = props ? props->component : resource->component;
+            auto& t = g.types[g[args[op == Op::TextureStore ? 4 : 3]].type];
+            bool integer = component == uint32_t(dx::ComponentType::I32) ||
+                           component == uint32_t(dx::ComponentType::U32);
+            require(component && (t.scalar == ValueType::Scalar::integer) == integer,
+                    "Store type disagrees with view");
+        }
         Address mode;
         uint32_t stride = 0;
         if (op == Op::CBufferLoadLegacy || op == Op::CBufferLoad) {
             require(kind == ResourceKind::CBuffer, "Expected cbuffer handle");
             mode = op == Op::CBufferLoadLegacy ? Address::legacy_row : Address::linear_bytes;
             stride = mode == Address::legacy_row ? 16 : 1;
-        } else if (op == Op::TextureLoad) {
+        } else if (op == Op::TextureLoad || op == Op::TextureStore) {
             require(dx::IsAnyTexture(kind), "Expected texture handle");
+            if (store) {
+                bool two = kind == ResourceKind::Texture2D;
+                require((two || kind == ResourceKind::Texture2DArray ||
+                         kind == ResourceKind::Texture3D) &&
+                            missing(3) == two && g[args[1]].kind != Kind::undefined &&
+                            g[args[2]].kind != Kind::undefined,
+                        "Texture coordinates disagree with view");
+            }
             mode = Address::texel;
-        } else if (kind == ResourceKind::TypedBuffer && op == Op::BufferLoad)
+        } else if (kind == ResourceKind::TypedBuffer &&
+                   (op == Op::BufferLoad || op == Op::BufferStore))
             mode = Address::typed_element;
         else if (kind == ResourceKind::RawBuffer) {
             mode = Address::raw_bytes;
@@ -178,38 +199,21 @@ void Trace::bindings() {
             issue(g.nodes[uint32_t(h.node)], e.what());
         }
     }
-    auto texture = [&](NodeId id, bool store) {
-        auto args = g.operands(id);
+    for (auto id : positions) {
         try {
-            if (store)
-                require(g[args[3]].kind == Kind::unused && g[args[1]].kind != Kind::undefined &&
-                            g[args[2]].kind != Kind::undefined,
-                        "Expected two texture store coordinates");
-            alternatives(p, args[0], [&](const Handle& h) {
+            alternatives(p, g.operands(id)[0], [&](const Handle& h) {
                 auto* r = h.resource ? &p.resources[*h.resource] : nullptr;
                 require(r || h.properties, "Missing texture view");
                 auto kind = ResourceKind(r ? r->binding.kind : h.properties->kind);
-                auto uav = r ? r->binding.category == ResourceClass::uav : h.properties->uav;
-                if (store) {
-                    auto component = r ? r->component : h.properties->component;
-                    require(uav && kind == ResourceKind::Texture2D &&
-                                (component == uint32_t(dx::ComponentType::I32) ||
-                                 component == uint32_t(dx::ComponentType::U32)),
-                            "Expected integer Texture2D UAV");
-                } else
-                    require(!uav && (!r || r->binding.category == ResourceClass::srv) &&
-                                (kind == ResourceKind::Texture2DMS ||
-                                 kind == ResourceKind::Texture2DMSArray),
-                            "Expected multisampled texture SRV");
+                require((r ? r->binding.category == ResourceClass::srv : !h.properties->uav) &&
+                            (kind == ResourceKind::Texture2DMS ||
+                             kind == ResourceKind::Texture2DMSArray),
+                        "Expected multisampled texture SRV");
             });
         } catch (const std::runtime_error& e) {
             issue(g.nodes[uint32_t(id)], e.what());
         }
-    };
-    for (auto id : positions)
-        texture(id, false);
-    for (auto id : g.stores)
-        texture(id, true);
+    }
     for (auto& sample : p.samples) {
         auto& node = g.nodes[uint32_t(sample.node)];
         if (node.issue != UINT32_MAX)
@@ -224,9 +228,9 @@ void Trace::bindings() {
             issue(node, e.what());
         }
     }
-    for (auto& r : g.reads) {
+    auto resolve = [&](Access& r) {
         try {
-            if (resolve_address(p, r))
+            if (resolve_address(p, r) && g[r.node].kind == Kind::read)
                 issue(g.nodes[uint32_t(r.node)], "Unresolved UAV memory effects");
         } catch (const std::runtime_error& e) {
             r.address = Address::unresolved;
@@ -234,6 +238,10 @@ void Trace::bindings() {
             r.stride = 0;
             issue(g.nodes[uint32_t(r.node)], e.what());
         }
-    }
+    };
+    for (auto& r : g.reads)
+        resolve(r);
+    for (auto& r : g.stores)
+        resolve(r);
 }
 } // namespace unweave::shader

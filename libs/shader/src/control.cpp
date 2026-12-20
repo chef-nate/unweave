@@ -258,8 +258,8 @@ void Trace::outputs() {
             if (row.kind != Kind::constant || row.bits == component.row)
                 matches.push_back(w);
         }
-        if (!exits.empty() && matches.size() == 1 && g[matches[0]->row].kind == Kind::constant &&
-            std::ranges::all_of(exits, [&](auto exit) {
+        if (!p.geometry && !exits.empty() && matches.size() == 1 &&
+            g[matches[0]->row].kind == Kind::constant && std::ranges::all_of(exits, [&](auto exit) {
                 return dom.dominates(blocks[matches[0]->block], blocks[exit]);
             }))
             return {matches[0]->value, yes};
@@ -267,36 +267,56 @@ void Trace::outputs() {
         if (fresh)
             it->second = add({.kind = Kind::unwritten, .type = ty});
         State initial{it->second, no};
-        if (matches.empty() || exits.empty())
+        if (!p.geometry && (matches.empty() || exits.empty()))
             return initial;
         auto modified = [&](uint32_t loop) {
-            return std::ranges::any_of(matches, [&](auto* w) { return g.in_loop(w->block, loop); });
+            return p.geometry ||
+                   std::ranges::any_of(matches, [&](auto* w) { return g.in_loop(w->block, loop); });
         };
         auto transfer = [&](uint32_t i, Args& state) {
-            for (auto* write : matches) {
-                const auto& w = *write;
-                if (w.block != i)
-                    continue;
-                if (g[w.row].kind == Kind::constant) {
-                    state = {w.value, yes};
-                } else {
-                    auto expected =
-                        value(llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx), component.row));
-                    auto match = add({.kind = Kind::equal,
-                                      .requirements = {.conditions = Requirements::bounds},
-                                      .type = boolean},
-                                     {w.row, expected});
-                    state[0] = add({.kind = Kind::select, .type = ty}, {match, w.value, state[0]});
-                    if (state[1] != yes)
-                        state[1] = add({.kind = Kind::any, .type = boolean}, {match, state[1]});
+            auto write = matches.begin();
+            auto apply = [&](Site until) {
+                while (write != matches.end() && (*write)->site < until) {
+                    const auto& w = **write++;
+                    if (w.block != i)
+                        continue;
+                    if (g[w.row].kind == Kind::constant) {
+                        state = {w.value, yes};
+                    } else {
+                        auto expected = value(
+                            llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx), component.row));
+                        auto match = add({.kind = Kind::equal,
+                                          .requirements = {.conditions = Requirements::bounds},
+                                          .type = boolean},
+                                         {w.row, expected});
+                        state[0] =
+                            add({.kind = Kind::select, .type = ty}, {match, w.value, state[0]});
+                        if (state[1] != yes)
+                            state[1] = add({.kind = Kind::any, .type = boolean}, {match, state[1]});
+                    }
                 }
+            };
+            for (auto& event : g.streams) {
+                auto n = g[event.node];
+                if (n.block != i || n.kind != Kind::emit)
+                    continue;
+                apply(n.site);
+                auto written =
+                    add({.kind = Kind::all, .type = boolean}, {state[1], g.blocks[i].guard});
+                event.components.push_back({component, state[0], written, written});
+                state = {initial.value, initial.written};
             }
+            apply(UINT32_MAX);
         };
-        auto result = propagate({initial.value, initial.written}, modified, transfer, true);
+        auto result = propagate({initial.value, initial.written}, modified, transfer, !p.geometry);
+        if (p.geometry)
+            return initial;
         return {result[0], result[1]};
     };
     auto trace = [&](Component component, uint32_t ty) {
         auto [raw, written] = resolve(component, ty);
+        if (p.geometry)
+            return;
         if (normal != yes)
             written = add({.kind = Kind::all, .type = boolean}, {written, normal});
         auto visible = survives == yes
@@ -314,7 +334,9 @@ void Trace::outputs() {
             }
     }
     for (auto c : selected)
-        if (!g.output(c))
+        if (!g.output(c) && !std::ranges::any_of(g.streams, [&](auto& e) {
+                return std::ranges::contains(e.components, c, &Output::component);
+            }))
             throw SelectionError("No such output signature component");
 }
 } // namespace unweave::shader

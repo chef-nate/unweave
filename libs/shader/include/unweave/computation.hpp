@@ -48,7 +48,18 @@ enum class Kind : uint8_t {
     any,
     negate,
     equal,
-    unsupported
+    unsupported,
+    emit,
+    cut,
+    invocation,
+    wave,
+    atomic,
+    previous,
+    barrier,
+    shared_load,
+    shared_store,
+    shared_atomic,
+    sources
 };
 
 struct ValueType {
@@ -67,7 +78,10 @@ struct Requirements {
         resource = 2,
         sample_pattern = 4,
         sample_index = 8,
-        neighbours = 16
+        neighbours = 16,
+        invocation = 32,
+        wave = 64,
+        group = 128
     };
     enum Condition : uint8_t {
         undefined = 1,
@@ -76,7 +90,8 @@ struct Requirements {
         bounds = 8,
         termination = 16,
         arithmetic = 32,
-        invalid_access = 64
+        invalid_access = 64,
+        convergence = 128
     };
     uint8_t inputs{}, conditions{};
     bool operator==(const Requirements&) const = default;
@@ -128,7 +143,24 @@ struct Loop {
 struct Event {
     Site site;
     uint32_t block;
-    enum class Type { sample, read, store, lookup, definition, write, discard, unknown } type;
+    enum class Type {
+        sample,
+        read,
+        store,
+        lookup,
+        definition,
+        write,
+        discard,
+        unknown,
+        emit,
+        cut,
+        wave,
+        atomic,
+        barrier,
+        shared_load,
+        shared_store,
+        shared_atomic
+    } type;
     uint32_t index; // Graph::writes or discards for those events, otherwise a NodeId.
 };
 struct Edge {
@@ -164,7 +196,13 @@ struct Output {
     NodeId value, written, visible;
     bool operator==(const Output&) const = default;
 };
-struct Read {
+struct StreamEvent {
+    NodeId node;
+    uint32_t stream;
+    std::vector<Output> components; // Register snapshot just before emission.
+    bool operator==(const StreamEvent&) const = default;
+};
+struct Access {
     enum class Address {
         legacy_row,
         linear_bytes,
@@ -181,8 +219,9 @@ struct Read {
     uint32_t width{}, stride{}, lane_stride{}, alignment{}; // Bytes, zero if unknown.
     uint32_t mask{}; // Enabled result lanes, excluding status.
     std::optional<uint64_t> byte_offset(const struct Graph&, uint32_t lane) const;
-    bool operator==(const Read&) const = default;
+    bool operator==(const Access&) const = default;
 };
+using Read = Access;
 struct Graph {
     std::vector<Node> nodes;
     std::vector<NodeId> children;
@@ -194,7 +233,8 @@ struct Graph {
     std::vector<Read> reads;
     uint32_t index_bits{};         // Address-space-zero GEP index width.
     std::vector<Site> definitions; // Per table element. UINT32_MAX for a constant initializer.
-    std::vector<NodeId> stores;    // In static site order.
+    std::vector<StreamEvent> streams;
+    std::vector<Access> stores; // In static site order.
     std::vector<Write> writes;
     std::vector<Discard> discards;
     std::vector<Output> outputs;
@@ -205,7 +245,8 @@ struct Graph {
     std::span<const NodeId> operands(NodeId) const;
     NodeId guard(NodeId id) const {
         auto& n = (*this)[id];
-        if (n.kind == Kind::store)
+        if (n.kind == Kind::store || n.kind == Kind::atomic || n.kind == Kind::emit ||
+            n.kind == Kind::cut)
             return NodeId(n.index);
         return n.block == UINT32_MAX ? NodeId::none : blocks.at(n.block).guard;
     }

@@ -227,6 +227,56 @@ void bindings(const Analysis& result) {
               material->fields.at(0).type == "[17 x <4 x float>]",
           "Missing SmRocks buffer layout");
 }
+void stages(asset::Session& session, const asset::ShaderCatalog& catalog) {
+    struct Case {
+        const char* hash;
+        unsigned limit, emits, cuts;
+        bool repeated;
+    };
+    for (auto c : {Case{"2BB7AD1BD541499FB68FDC5CE8406BA0B8F8F5B8", 3, 3, 0, false},
+                   Case{"43FF4602CCFF50556E0049DBE82D565FAEBFF5E9", 18, 18, 6, false},
+                   Case{"1D19C22270370237804ED763217667E2928D3266", 24, 3, 1, true},
+                   Case{"86639B9E52E74F131A415C26A52F0D9507C873B4", 24, 3, 1, true}}) {
+        auto a = control(session, catalog, c.hash, Stage::geometry);
+        auto& g = a.program->graph;
+        auto gs = a.program->geometry.value();
+        check(gs.max_vertices == c.limit && gs.instances == 1 && gs.streams == 1 &&
+                  gs.primitive == 3 && gs.topology == 5 && g.outputs.empty() &&
+                  g.streams.size() == c.emits + c.cuts,
+              "Geometry properties");
+        unsigned emits = 0, vertices = 0;
+        for (auto& e : g.streams) {
+            auto s = g.slice(e.node);
+            check(s.complete() && !e.stream, "Partial geometry stream");
+            if (g[e.node].kind == Kind::cut)
+                continue;
+            ++emits;
+            check(e.components.size() == (c.limit == 3    ? 7
+                                          : c.limit == 18 ? 8
+                                                          : 13) &&
+                      (g.blocks[g[e.node].block].loop != UINT32_MAX) == c.repeated &&
+                      !(s.requirements.conditions & Requirements::unwritten),
+                  "Missing per-visit geometry snapshot");
+            for (auto id : s.nodes)
+                if (g[id].kind == Kind::input)
+                    vertices |= 1u << g[g.operands(id)[3]].bits;
+        }
+        check(emits == c.emits && vertices == 7, "Missing emitted vertex dependencies");
+    }
+    for (auto hash :
+         {"003B23B98C6B0CEAEF94001DDD7CBBF864EB042B", "00AB59138BE8B059A817B4AFA2A3A5A3681D4CD2",
+          "07487D6BB766F4E1C68827E3A9766706E7D6CBEC", "4323804EDAAF7E2A7582678920A009813E2EFB46"}) {
+        auto a = control(session, catalog, hash, Stage::compute);
+        auto& g = a.program->graph;
+        check(a.program->compute && !g.stores.empty() &&
+                  std::ranges::all_of(g.stores,
+                                      [&](auto& r) {
+                                          return g.slice(r.node).complete() &&
+                                                 r.address != Access::Address::unresolved;
+                                      }),
+              "Missing compute destinations");
+    }
+}
 void complex_loops(asset::Session& session, const asset::ShaderCatalog& catalog) {
     enum Case { runtime, exact, early, voxel };
     for (auto [hash, kind] : {std::pair{"03DC12B0A2814285F10A184BF7A7EF33017D6909", runtime},
@@ -457,6 +507,7 @@ int main() try {
     auto catalog = (*session)->shader_catalog().value();
     recurrences(**session, *catalog);
     complex_loops(**session, *catalog);
+    stages(**session, *catalog);
     auto vs = control(**session, *catalog, "2353E9A0D9B4BA9C497F3E98DB28AF998983AE11",
                       Stage::vertex, 5980);
     auto ps = control(**session, *catalog, "FDF9BECEB83DE98A70B0BC685F41ED55F143630A", Stage::pixel,

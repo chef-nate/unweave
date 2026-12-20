@@ -221,7 +221,7 @@ int main() try {
     auto& stats = store.progress.analysis;
     check(!store.error && stats.decoded == 1 && stats.no_outputs == 1 && !stats.partial &&
               !stats.discards && !stats.unresolved_discard && !stats.issues &&
-              stats.traces.stores == 1 && !stats.traces.partial_stores,
+              stats.traces.effects.stores == 1 && !stats.traces.effects.partial_stores,
           "Outputless UAV clear lost its write or acquired a discard");
 #ifdef CHECK_DASHBOARD
     auto rows = dashboard::shader_results(store);

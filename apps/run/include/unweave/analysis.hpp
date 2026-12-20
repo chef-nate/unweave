@@ -4,9 +4,20 @@
 #include <unweave/shader_resources.hpp>
 
 namespace unweave {
+// Counts of static effects, independent of VS/PS signature components.
+struct EffectCounts {
+    uint32_t stores{}, partial_stores{}, emits{}, cuts{}, partial_streams{}, emitted{},
+        partial_emitted{};
+    uint32_t runtime{}, conditional{}, empty{}, incomplete{};
+    EffectCounts& operator+=(const EffectCounts&);
+    bool operator==(const EffectCounts&) const = default;
+    size_t sites() const { return stores + emits + cuts; }
+    size_t partial() const { return partial_stores + partial_streams; }
+};
 struct TraceCounts {
+    EffectCounts effects;
     // Component requirements overlap both each other and dependency gaps.
-    size_t runtime{}, conditional{}, bounds{}, termination{}, stores{}, partial_stores{};
+    size_t runtime{}, conditional{}, bounds{}, termination{};
 };
 struct ShaderProgress {
     TraceCounts traces;
@@ -16,7 +27,8 @@ struct ShaderProgress {
         graph_bytes{}, retained_bytes{}, reused{}, unchecked_stat{}, verification_failures{};
     size_t no_outputs{}, partial_discards{}, unresolved_discard{}, entry_warnings{};
     bool limited() const {
-        return unsupported || malformed || partial || failed_entries || entry_warnings || issues;
+        return unsupported || malformed || partial || traces.effects.incomplete || failed_entries ||
+               entry_warnings || issues;
     }
     double selection{}, reading{}, imports{}, tracing{}, reflection{}, elapsed{};
 };
@@ -67,7 +79,7 @@ struct ShaderResults {
         bool unresolved_discard{};
         struct Gap {
             size_t sites{};
-            bool discard{}, store{};
+            bool discard{}, store{}, stream{};
             std::vector<shader::Component> components;
         };
         std::map<std::string, Gap> gaps;
@@ -82,6 +94,7 @@ struct ShaderResults {
     struct Profile {
         size_t entries{}, programs{}, decoded{}, unsupported{}, malformed{}, complete{}, partial{},
             affected{};
+        EffectCounts effects;
         bool operator==(const Profile&) const = default;
     };
     std::map<std::string, Profile> profiles;

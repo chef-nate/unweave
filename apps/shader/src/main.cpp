@@ -42,9 +42,9 @@ int main(int argc, char** argv) {
         return 1;
     }
     auto& p = *result->program;
-    std::cout << (p.stage == Stage::vertex ? "vs" : "ps") << '_' << p.model.major << '_'
-              << p.model.minor << " DXIL " << p.dxil.major << '.' << p.dxil.minor << ' ' << p.entry
-              << " inputs " << p.inputs.size() << " outputs " << p.outputs.size() << " resources "
+    std::cout << stage_name(p.stage) << '_' << p.model.major << '_' << p.model.minor << " DXIL "
+              << p.dxil.major << '.' << p.dxil.minor << ' ' << p.entry << " inputs "
+              << p.inputs.size() << " outputs " << p.outputs.size() << " resources "
               << p.resources.size() << " samples " << p.samples.size() << '\n';
     auto& g = p.graph;
     for (auto& input : p.inputs)
@@ -66,9 +66,33 @@ int main(int argc, char** argv) {
                 result += std::string(" ") + name;
         return result;
     };
-    for (auto id : g.stores)
+    if (p.geometry) {
+        auto& gs = *p.geometry;
+        std::cout << std::format(
+            "Primitive {} topology {} streams {} max vertices {} instances {}\n", gs.primitive,
+            gs.topology, gs.streams, gs.max_vertices, gs.instances);
+    }
+    if (p.compute) {
+        auto [x, y, z] = p.compute->threads;
+        std::cout << std::format("Group {}x{}x{} wave size {}\n", x, y, z, p.compute->wave_size);
+    }
+    if ((p.geometry || p.compute) && g.streams.empty() && g.stores.empty())
+        std::cout << "No observable effects\n";
+    for (auto& e : g.streams) {
+        auto id = e.node;
+        std::cout << std::format("{} #{} stream {} guard %{} {}\n",
+                                 g[id].kind == Kind::emit ? "Emit" : "Cut", g[id].site, e.stream,
+                                 uint32_t(g.guard(id)), status(g.slice(id)));
+        for (auto& o : e.components)
+            std::cout << std::format("  {}[{}].{} value %{} written %{} {}\n", o.component.element,
+                                     o.component.row, o.component.column, uint32_t(o.value),
+                                     uint32_t(o.written), status(g.slice(o)));
+    }
+    for (auto& access : g.stores) {
+        auto id = access.node;
         std::cout << std::format("Resource write #{} opcode {} guard %{} {}\n", g[id].site,
                                  g[id].dxil, uint32_t(g.guard(id)), status(g.slice(id)));
+    }
     for (auto& d : g.discards)
         std::cout << std::format("Discard #{} predicate %{} guard %{} effective %{} {}\n", d.site,
                                  uint32_t(d.predicate), uint32_t(d.guard), uint32_t(d.effective),

@@ -1,6 +1,8 @@
 #include "DxilConstants.h"
 #include "decode.hpp"
+#include "dxbc.hpp"
 #include <algorithm>
+#include <bit>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/Metadata.h>
 
@@ -237,7 +239,7 @@ llvm::Function* metadata(llvm::Module& module, const Pointees& pointees, Program
                          const Options* options) {
     auto model = tuple(named(module, "dx.shaderModel"), 3);
     require(version(named(module, "dx.version")) == p.dxil &&
-                text(model[0]) == (p.stage == Stage::vertex ? "vs" : "ps") &&
+                text(model[0]) == stage_name(p.stage) &&
                 Version{number(model[1]), number(model[2])} == p.model,
             "DXIL metadata disagrees with program header");
     if (auto* validator = named(module, "dx.valver", true))
@@ -251,7 +253,7 @@ llvm::Function* metadata(llvm::Module& module, const Pointees& pointees, Program
         require(function && !function->isDeclaration() && !p.entry.empty() &&
                     function->getReturnType()->isVoidTy() && function->arg_empty() &&
                     !function->isVarArg(),
-                "Invalid vertex or pixel shader entry");
+                "Invalid shader entry");
         for (auto attr : function->getAttributes().getFnAttrs())
             p.attributes.push_back(attr.getAsString());
         if (entry[2]) {
@@ -261,12 +263,44 @@ llvm::Function* metadata(llvm::Module& module, const Pointees& pointees, Program
             elements(signatures[1], p.outputs);
         }
         require(list == entry[3].get(), "Module and entry resources disagree");
+        uint32_t wave = 0;
         properties(entry[4], [&](uint32_t tag, MD* v) {
             if (!tag)
                 p.flags = integer(v, 64);
-            else
+            else if (tag == 1 && p.stage == Stage::geometry) {
+                auto fields = tuple(v, 5);
+                auto& gs =
+                    p.geometry.emplace(number(fields[0]), number(fields[1]), number(fields[2]),
+                                       number(fields[3]), number(fields[4]));
+                if (gs.primitive != uint32_t(dx::InputPrimitive::Triangle) ||
+                    gs.topology != uint32_t(dx::PrimitiveTopology::TriangleStrip) ||
+                    gs.streams != 1)
+                    throw dxbc::Unsupported(
+                        "Expected triangle input and one triangle strip stream");
+                require(gs.max_vertices && gs.max_vertices <= dx::kMaxGSOutputVertexCount &&
+                            gs.instances && gs.instances <= dx::kMaxGSInstanceCount,
+                        "Invalid geometry limits");
+            } else if (tag == 4 && p.stage == Stage::compute) {
+                auto fields = tuple(v, 3);
+                auto x = number(fields[0]), y = number(fields[1]), z = number(fields[2]);
+                require(x && y && z && x <= dx::kMaxCSThreadGroupX && y <= dx::kMaxCSThreadGroupY &&
+                            z <= dx::kMaxCSThreadGroupZ && x * y * z <= dx::kMaxCSThreadsPerGroup,
+                        "Invalid compute group size");
+                p.compute = Compute{{x, y, z}};
+            } else if (tag == 11 && p.stage == Stage::compute) {
+                wave = number(tuple(v, 1)[0]);
+                require(p.model.minor >= 6 && std::has_single_bit(wave) &&
+                            wave >= dx::kMinWaveSize && wave <= dx::kMaxWaveSize,
+                        "Invalid wave size");
+            } else
                 p.other_properties.push_back(tag);
         });
+        if (p.stage == Stage::compute) {
+            require(p.compute && p.inputs.empty() && p.outputs.empty(), "Invalid compute entry");
+            p.compute->wave_size = wave;
+        }
+        if (p.stage == Stage::geometry)
+            require(p.geometry.has_value(), "Missing geometry properties");
     }
     resources(list, pointees, p);
     annotations(module, p);

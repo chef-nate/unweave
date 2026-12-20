@@ -13,6 +13,20 @@ std::string profile(uint32_t stage, uint32_t model) {
                                "callable", "ms",     "as",           "node"};
     return std::format("{}_{}_{}", names.at(stage), model >> 4, model & 15);
 }
+EffectCounts& EffectCounts::operator+=(const EffectCounts& other) {
+    stores += other.stores;
+    partial_stores += other.partial_stores;
+    emits += other.emits;
+    cuts += other.cuts;
+    partial_streams += other.partial_streams;
+    emitted += other.emitted;
+    partial_emitted += other.partial_emitted;
+    runtime += other.runtime;
+    conditional += other.conditional;
+    empty += other.empty;
+    incomplete += other.incomplete;
+    return *this;
+}
 namespace {
 using Clock = std::chrono::steady_clock;
 double elapsed(Clock::time_point start) {
@@ -129,12 +143,12 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
     auto bytes = [](auto& v) { return sizeof(v.front()) * v.capacity(); };
     result.bytes = sizeof(g) + bytes(g.nodes) + bytes(g.children) + bytes(g.types) +
                    bytes(g.instructions) + bytes(g.blocks) + bytes(g.edges) + bytes(g.loops) +
-                   bytes(g.reads) + bytes(g.definitions) + bytes(g.stores) + bytes(g.writes) +
-                   bytes(g.discards) + bytes(g.outputs);
+                   bytes(g.reads) + bytes(g.definitions) + bytes(g.stores) + bytes(g.streams) +
+                   bytes(g.writes) + bytes(g.discards) + bytes(g.outputs);
     result.discards = g.discards.size();
     result.complete = g.outputs.size();
     auto& counts = result.traces;
-    counts.stores = g.stores.size();
+    auto& effects = counts.effects;
     for (auto& issue : p.issues)
         ++result.gaps[issue.message].sites;
     // An unknown effect can influence discard without an explicit discard
@@ -146,12 +160,37 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
     if (result.unresolved_discard)
         for (auto& d : g.discards)
             result.partial_discards += !g.slice(d.effective).complete();
-    for (auto id : g.stores) {
-        auto store = g.slice(id);
-        counts.partial_stores += !store.complete();
-        for (auto i : store.issues)
-            result.gaps.at(p.issues[i].message).store = true;
+    auto effect = [&](shader::NodeId id, bool stream) {
+        auto slice = g.slice(id);
+        effects.runtime += slice.requirements.inputs != 0;
+        effects.conditional += slice.requirements.conditions != 0;
+        for (auto i : slice.issues) {
+            auto& gap = result.gaps.at(p.issues[i].message);
+            (stream ? gap.stream : gap.store) = true;
+        }
+        return !slice.complete();
+    };
+    for (auto& access : g.stores) {
+        ++effects.stores;
+        effects.partial_stores += effect(access.node, false);
     }
+    for (auto& event : g.streams) {
+        result.bytes += bytes(event.components);
+        if (g[event.node].kind == shader::Kind::emit)
+            ++effects.emits;
+        else
+            ++effects.cuts;
+        effects.partial_streams += effect(event.node, true);
+        for (auto& o : event.components) {
+            ++effects.emitted;
+            effects.partial_emitted += !g.slice(o).complete();
+        }
+    }
+    if (p.compute || p.geometry) {
+        effects.empty = !effects.sites();
+        effects.incomplete = effects.empty || effects.partial() || !g.slice(g.returned).complete();
+    } else
+        effects.incomplete = effects.partial() != 0;
     auto record = [&](shader::Requirements req) {
         counts.runtime += req.inputs != 0;
         counts.conditional += req.conditions != 0;
@@ -293,11 +332,11 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     p.traces.conditional += t.conditional;
     p.traces.bounds += t.bounds;
     p.traces.termination += t.termination;
-    p.traces.stores += t.stores;
-    p.traces.partial_stores += t.partial_stores;
+    p.traces.effects += t.effects;
+    distribution.effects += t.effects;
     p.complete += program.complete;
     p.partial += program.partial;
-    p.no_outputs += !program.complete && !program.partial;
+    p.no_outputs += program.stage <= 1 && !program.complete && !program.partial;
     p.discards += program.discards;
     p.partial_discards += program.partial_discards;
     p.unresolved_discard += program.unresolved_discard;
@@ -454,8 +493,9 @@ void analyse_entries(Run& run, asset::Session& session, const Request& request,
                 e.stat = ShaderResults::Entry::Stat::unchecked;
             auto& h = code.executable;
             auto freq = archive.shaders[e.index].frequency;
-            if ((freq == 0 || freq == 3 || h.stage <= 1) &&
-                !((freq == 0 && h.stage == 1) || (freq == 3 && h.stage == 0))) {
+            constexpr uint32_t frequency[]{3, 0, 4, 1, 2, 5};
+            if ((h.stage < std::size(frequency) || freq < std::size(frequency)) &&
+                (h.stage >= std::size(frequency) || frequency[h.stage] != freq)) {
                 e.error = "Archive frequency disagrees with DXIL stage";
                 continue;
             }

@@ -6,11 +6,32 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unweave/computation.hpp>
 #include <vector>
 
 namespace unweave::shader {
-enum class Stage { pixel, vertex };
+enum class Stage { pixel = 0, vertex = 1, geometry = 2, compute = 5 };
+constexpr std::string_view stage_name(Stage stage) {
+    switch (stage) {
+    case Stage::vertex:
+        return "vs";
+    case Stage::pixel:
+        return "ps";
+    case Stage::geometry:
+        return "gs";
+    case Stage::compute:
+        return "cs";
+    }
+    return {};
+}
+struct Geometry {
+    uint32_t primitive, max_vertices, streams, topology, instances;
+};
+struct Compute {
+    std::array<uint32_t, 3> threads;
+    uint32_t wave_size{}; // Zero when unconstrained.
+};
 struct Version {
     uint32_t major, minor;
     bool operator==(const Version&) const = default;
@@ -125,6 +146,8 @@ struct Program {
     std::vector<Handle> handles;
     std::vector<Sample> samples;
     std::vector<Issue> issues;
+    std::optional<Geometry> geometry;
+    std::optional<Compute> compute;
     Graph graph;
 };
 struct Analysis {

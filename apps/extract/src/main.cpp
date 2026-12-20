@@ -91,21 +91,33 @@ int main(int argc, char** argv) {
         std::cout << std::format(
             "{} exact container reuses, {} unchecked STAT, {} verification failures\n", a.reused,
             a.unchecked_stat, a.verification_failures);
-        std::cout << std::format(
-            "{} programs without output components, {} partial discard sites, {} programs with "
-            "unresolved combined discard, {} entries with diagnostics\n",
-            a.no_outputs, a.partial_discards, a.unresolved_discard, a.entry_warnings);
+        std::cout << std::format("{} VS/PS programs without output components, {} partial discard "
+                                 "sites, {} programs with "
+                                 "unresolved combined discard, {} entries with diagnostics\n",
+                                 a.no_outputs, a.partial_discards, a.unresolved_discard,
+                                 a.entry_warnings);
         auto& t = a.traces;
         std::cout << std::format(
             "Components with runtime inputs {}, validity conditions {}, bounds {}, termination {}\n"
             "{} resource writes, {} partial\n",
-            t.runtime, t.conditional, t.bounds, t.termination, t.stores, t.partial_stores);
-        for (auto& [name, n] : out.profiles)
+            t.runtime, t.conditional, t.bounds, t.termination, t.effects.stores,
+            t.effects.partial_stores);
+        for (auto& [name, n] : out.profiles) {
             std::cout << std::format(
                 "Profile {} {} programs, {} entries, {} decoded, {} unsupported, {} malformed, {} "
                 "complete, {} partial in {} programs\n",
                 name, n.programs, n.entries, n.decoded, n.unsupported, n.malformed, n.complete,
                 n.partial, n.affected);
+            auto& e = n.effects;
+            if (e.sites() || e.empty)
+                std::cout << std::format(
+                    "  Static effects {} complete, {} partial, {} runtime, {} conditional, {} "
+                    "incomplete programs ({} empty) · stores {} ({} partial), emits {}, cuts {}, "
+                    "emitted components {} ({} partial)\n",
+                    e.sites() - e.partial(), e.partial(), e.runtime, e.conditional, e.incomplete,
+                    e.empty, e.stores, e.partial_stores, e.emits, e.cuts, e.emitted,
+                    e.partial_emitted);
+        }
         for (auto& [name, n] : out.layouts)
             std::cout << "Layout " << name << " " << n << "\n";
         for (auto& [name, n] : out.storage)

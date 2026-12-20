@@ -117,7 +117,7 @@ Explorer shader_results(const unweave::Run& run) {
                     status = "Unsupported";
                 else if (reason.empty()) {
                     status = program->partial || program->unresolved_discard ||
-                                     program->traces.partial_stores
+                                     program->traces.effects.incomplete
                                  ? "Partial"
                              : !program->gaps.empty() ? "Issues"
                              : !e.diagnostics.empty() ? "Metadata"
@@ -129,12 +129,24 @@ Explorer shader_results(const unweave::Run& run) {
                     detail += std::format(" · {} runtime, {} conditional ({} bounds, {} "
                                           "termination) · {} resource writes ({} partial)",
                                           t.runtime, t.conditional, t.bounds, t.termination,
-                                          t.stores, t.partial_stores);
+                                          t.effects.stores, t.effects.partial_stores);
+                    auto& effects = t.effects;
+                    if (program->stage > 1)
+                        detail = std::format(
+                            "P{} · {} static effects, {} partial · {} runtime, {} conditional · {} "
+                            "stores, {} emits, {} cuts, {} emitted components ({} partial)",
+                            *e.program, effects.sites(), effects.partial(), effects.runtime,
+                            effects.conditional, effects.stores, effects.emits, effects.cuts,
+                            effects.emitted, effects.partial_emitted);
+                    if (effects.empty)
+                        reason = "No observable effect";
                     for (auto& [message, gap] : program->gaps) {
                         if (!reason.empty())
                             reason += " · ";
                         reason += std::format("{} ({} sites, {} components)", message, gap.sites,
                                               gap.components.size());
+                        if (gap.stream)
+                            reason += " · affects geometry stream";
                         if (gap.store)
                             reason += " · affects resource write";
                         if (gap.discard)
@@ -330,10 +342,15 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
             {"Runtime / conditional",
              std::format("{} / {}", m.traces.runtime, m.traces.conditional)},
             {"Resource writes / partial",
-             std::format("{} / {}", m.traces.stores, m.traces.partial_stores)},
+             std::format("{} / {}", m.traces.effects.stores, m.traces.effects.partial_stores)},
             {"Discard sites / partial", std::format("{} / {}", m.discards, m.partial_discards)},
             {"STAT read / missing / failed",
              std::format("{} / {} / {}", m.reflected, m.missing, m.invalid_stat)}};
+        auto& effects = m.traces.effects;
+        if (effects.emits || effects.cuts)
+            s.counts.emplace_back(
+                "Emits / cuts / partial",
+                std::format("{} / {} / {}", effects.emits, effects.cuts, effects.partial_streams));
         r.shaders = {"Decoded programs", int(m.decoded), int(m.unique)};
         s.events.push_back(
             {time, std::format("Worker sums · import {:.3f}s, trace {:.3f}s, reflection {:.3f}s",
@@ -343,9 +360,10 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
                                m.unresolved_discard, m.entry_warnings)});
         if (run) {
             for (auto& [name, n] : run->analysis.profiles)
-                s.events.push_back(
-                    {time, std::format("{} · {} programs, {} decoded, {} partial components", name,
-                                       n.programs, n.decoded, n.partial)});
+                s.events.push_back({time, std::format("{} · {} programs, {} decoded, {} partial "
+                                                      "components · {} effects, {} partial",
+                                                      name, n.programs, n.decoded, n.partial,
+                                                      n.effects.sites(), n.effects.partial())});
             for (auto& [message, count] : run->analysis.causes) {
                 auto& e = run->analysis.entries[count.example];
                 auto& row = run->shaders->archives[e.archive].shaders[e.index];

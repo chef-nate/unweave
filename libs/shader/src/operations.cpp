@@ -1,6 +1,7 @@
 #include "DxilConstants.h"
 #include "trace.hpp"
 #include <algorithm>
+#include <bit>
 #include <llvm/Analysis/CFG.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/InstIterator.h>
@@ -249,8 +250,11 @@ bool check_math(CallBase& c, Op op) {
 bool optional_slot(const Node& n, unsigned i, unsigned count) {
     if (n.kind == Kind::dxil && Op(n.dxil) == Op::GetDimensions)
         return i == 2;
-    if (n.kind == Kind::store)
-        return i == operand::kTextureStoreCoord2OpIdx;
+    if (n.kind == Kind::store) {
+        if (Op(n.dxil) == Op::TextureStore)
+            return i == operand::kTextureStoreCoord2OpIdx;
+        return i == operand::kBufferStoreCoord1OpIdx;
+    }
     if (n.kind == Kind::input)
         return i == 4; // Vertex axis.
     if (n.kind == Kind::read) {
@@ -324,6 +328,13 @@ void Trace::signature(CallBase& c, uint32_t opcode) {
         auto node = value(&c);
         g.nodes[uint32_t(node)].kind = Kind::input;
         g.nodes[uint32_t(node)].index = id;
+        if (p.geometry) {
+            require(!llvm::isa<llvm::UndefValue>(last), "Missing input vertex");
+            if (auto* v = llvm::dyn_cast<llvm::ConstantInt>(last))
+                require(v->getZExtValue() < 3, "Invalid triangle vertex");
+            else
+                g.nodes[uint32_t(node)].requirements.conditions |= Requirements::bounds;
+        }
     } else {
         auto* fixed = llvm::dyn_cast<llvm::ConstantInt>(row);
         if (!selected.empty() && !std::ranges::any_of(selected, [&](Component part) {
@@ -460,23 +471,81 @@ void Trace::operations() {
             positions.push_back(id);
             continue;
         }
-        if (op == Op::TextureStore || name == "textureStore") {
-            require(op == Op::TextureStore && name == "textureStore" && call->arg_size() == 10 &&
+        if (op == Op::EmitStream || op == Op::CutStream) {
+            bool emit = op == Op::EmitStream;
+            require(p.geometry &&
+                        fn->getName() == (emit ? "dx.op.emitStream" : "dx.op.cutStream") &&
+                        call->arg_size() == 2 && call->getType()->isVoidTy(),
+                    "Invalid geometry event");
+            auto stream = constant(call->getArgOperand(1), 8);
+            require(stream < 4 && (p.geometry->streams & (1u << stream)),
+                    "Inactive geometry stream");
+            auto id = value(call);
+            auto& n = g.nodes[uint32_t(id)];
+            n.kind = emit ? Kind::emit : Kind::cut;
+            n.index = uint32_t(g.streams.size());
+            if (emit)
+                n.requirements.conditions |= Requirements::bounds;
+            g.streams.push_back({id, stream});
+            continue;
+        }
+        if ((op >= Op::ThreadId && op <= Op::FlattenedThreadIdInGroup) || op == Op::GSInstanceID ||
+            op == Op::PrimitiveID) {
+            bool axis = op >= Op::ThreadId && op <= Op::ThreadIdInGroup;
+            auto expected = op == Op::ThreadId                   ? "threadId"
+                            : op == Op::GroupId                  ? "groupId"
+                            : op == Op::ThreadIdInGroup          ? "threadIdInGroup"
+                            : op == Op::FlattenedThreadIdInGroup ? "flattenedThreadIdInGroup"
+                            : op == Op::PrimitiveID              ? "primitiveID"
+                                                                 : "gsInstanceID";
+            require((op == Op::GSInstanceID || op == Op::PrimitiveID ? bool(p.geometry)
+                                                                     : bool(p.compute)) &&
+                        name == expected && overload == "i32" && call->getType()->isIntegerTy(32) &&
+                        call->arg_size() == 1 + axis &&
+                        (!axis || constant(call->getArgOperand(1), 32) < 3),
+                    "Invalid invocation identity");
+            auto id = value(call);
+            auto& n = g.nodes[uint32_t(id)];
+            n.kind = Kind::invocation;
+            n.requirements.inputs = Requirements::invocation;
+            continue;
+        }
+        if (op == Op::TextureStore || op == Op::BufferStore || op == Op::RawBufferStore ||
+            name == "textureStore" || name == "bufferStore" || name == "rawBufferStore") {
+            bool texture = op == Op::TextureStore, raw = op == Op::RawBufferStore;
+            require((texture ? name == "textureStore"
+                     : raw   ? name == "rawBufferStore"
+                             : op == Op::BufferStore && name == "bufferStore") &&
+                        call->arg_size() == (texture || raw ? 10 : 9) &&
                         call->getType()->isVoidTy(),
-                    "Invalid texture store");
-            if (fn->getName() != "dx.op.textureStore.i32" || p.stage != Stage::pixel) {
+                    "Invalid resource store");
+            unsigned first =
+                texture ? operand::kTextureStoreVal0OpIdx : operand::kBufferStoreVal0OpIdx;
+            auto* ty = call->getArgOperand(first)->getType();
+            if (overload != suffix(ty) ||
+                !(ty->isIntegerTy(32) || ty->isFloatTy() || (texture && ty->isHalfTy())) ||
+                !(p.compute || (p.stage == Stage::pixel && texture && ty->isIntegerTy(32)))) {
                 unknown(*call);
                 continue;
             }
             handle_type(call->getArgOperand(1)->getType());
-            for (unsigned i = 2; i < 9; ++i)
-                require(call->getArgOperand(i)->getType()->isIntegerTy(32),
-                        "Invalid texture store operand");
-            require(constant(call->getArgOperand(operand::kTextureStoreMaskOpIdx), 8) == 15,
-                    "Invalid texture store mask");
+            for (unsigned i = 2; i < first + 4; ++i)
+                require(i < first ? call->getArgOperand(i)->getType()->isIntegerTy(32)
+                                  : call->getArgOperand(i)->getType() == ty,
+                        "Invalid resource store operand");
+            auto mask = constant(call->getArgOperand(first + 4), 8);
+            require(mask == 15 || (raw && (mask == 1 || mask == 3 || mask == 7)),
+                    "Invalid resource store mask");
             auto id = value(call);
             g.nodes[uint32_t(id)].kind = Kind::store;
-            g.stores.push_back(id);
+            Access access{id, site, Address::unresolved, value(call->getArgOperand(2))};
+            access.width = access.lane_stride = ty->getScalarSizeInBits() / 8;
+            access.mask = mask;
+            if (raw) {
+                access.alignment = constant(call->getArgOperand(9), 32);
+                require(std::has_single_bit(access.alignment), "Invalid raw store alignment");
+            }
+            g.stores.push_back(access);
             continue;
         }
         auto sample = std::ranges::find(sample_ops, name, &SampleOp::name);
@@ -575,25 +644,32 @@ void Trace::operations() {
     }
 }
 
+NodeId Trace::effect_guard(llvm::Instruction& c) {
+    Args active{guard(c)};
+    for (auto [site, id] : interruptions) {
+        if (!llvm::isPotentiallyReachable(site, &c, nullptr, &dom))
+            continue;
+        active.push_back(
+            g[id].kind == Kind::occurred ? add({.kind = Kind::negate, .type = boolean}, {id}) : id);
+    }
+    return active.size() == 1 ? active.front() : add({.kind = Kind::all, .type = boolean}, active);
+}
+
 void Trace::call(CallBase& c, Node& n, Args& args) {
     auto* fn = c.getCalledFunction();
     bool dxil = fn && fn->getName().starts_with("dx.op.");
     if (dxil)
         n.dxil = constant(c.getArgOperand(0), 32);
-    if (n.kind == Kind::store) {
-        // Discard suppresses later side effects, never an earlier write.
-        // An occurrence here is evaluated up to this dynamic event.
-        Args active{guard(c)};
-        for (auto [site, id] : interruptions) {
-            if (!llvm::isPotentiallyReachable(site, &c, nullptr, &dom))
-                continue;
-            active.push_back(g[id].kind == Kind::occurred
-                                 ? add({.kind = Kind::negate, .type = boolean}, {id})
-                                 : id);
-        }
-        n.index = uint32_t(active.size() == 1 ? active.front()
-                                              : add({.kind = Kind::all, .type = boolean}, active));
+    if (n.kind == Kind::emit || n.kind == Kind::cut) {
+        auto& event = g.streams.at(n.index);
+        n.index = uint32_t(effect_guard(c));
+        args.push_back(value(c.getArgOperand(1)));
+        for (auto& o : event.components)
+            args.append({o.value, o.written});
+        return;
     }
+    if (n.kind == Kind::store)
+        n.index = uint32_t(effect_guard(c));
     if (n.kind == Kind::input) {
         n.requirements.inputs = Requirements::signature;
         if (!llvm::isa<llvm::ConstantInt>(c.getArgOperand(2)))
@@ -625,14 +701,17 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
     }
     for (unsigned i = dxil ? 1 : 0; i < c.arg_size(); ++i) {
         auto* arg = c.getArgOperand(i);
-        if (llvm::isa<llvm::UndefValue>(arg) && !llvm::isa<llvm::PoisonValue>(arg) &&
-            optional_slot(n, i, c.arg_size())) {
+        if (n.kind == Kind::store && Op(n.dxil) == Op::RawBufferStore && i >= 4 && i < 8 &&
+            !(constant(c.getArgOperand(8), 8) & (1u << (i - 4))))
+            args.push_back(unused_slot(arg->getType()));
+        else if (llvm::isa<llvm::UndefValue>(arg) && !llvm::isa<llvm::PoisonValue>(arg) &&
+                 optional_slot(n, i, c.arg_size())) {
             args.push_back(unused_slot(arg->getType()));
         } else
             args.push_back(value(arg));
     }
     if (n.kind == Kind::dxil || n.kind == Kind::input || n.kind == Kind::sample ||
-        n.kind == Kind::read || n.kind == Kind::store)
+        n.kind == Kind::read || n.kind == Kind::store || n.kind == Kind::invocation)
         return;
     if (dxil && check_math(c, Op(n.dxil))) {
         if (Op(n.dxil) >= Op::DerivCoarseX && Op(n.dxil) <= Op::DerivFineY)
