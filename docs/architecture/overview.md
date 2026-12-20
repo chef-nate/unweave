@@ -78,6 +78,13 @@ can change on each visit even though the node ID stays the same.
 
 **Shader computations.** The entry function supplies SSA values, predecessor edges and stable instruction ordinals. Dominator, post-dominator and loop analyses are transient. The builder assigns an ID before following each demanded value and component, so it retains sharing and back edges without recursive expansion. A [program-local graph](../development/setup.md#querying-shader-computations) stores ordered operands, typed constants, guarded alternatives and indexed accesses. Sample occurrences remain distinct even with identical operands. Output values, write coverage and visibility have separate roots. Material can inspect a sample lane or replace a particular use in its own evaluation context while sharing the immutable program.
 
+The retained [control flow](../development/setup.md#following-control-flow)
+shares one body per loop. A consumer supplies its own visit state, actual
+incoming edges and per-use bindings. Event order comes from the taken
+blocks and instruction sites. Structural completeness, runtime inputs and
+validity conditions are independent. A complete recurrence can still need
+a bound check or fail to terminate on particular inputs.
+
 ## Production data flow
 
 The arrows show execution order. The application keeps earlier results available throughout the run. Material reads both assets and shader analyses. Package reads the original assets alongside resolved uses. Neither requires a copy passed through intervening libraries.

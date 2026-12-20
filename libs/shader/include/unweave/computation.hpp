@@ -39,6 +39,9 @@ enum class Kind : uint8_t {
     select,
     phi,
     edge,
+    visit, // One arrival on an incoming edge, identified by block index.
+    unknown_effect,
+    occurred, // Any visit with both guard and predicate true.
     all,
     any,
     negate,
@@ -90,6 +93,7 @@ struct Node {
     uint32_t dxil{};             // DXIL opcode for a dx.op call.
     // Instruction, handle, sample, read or edge table index. For a projection,
     // the field/lane number. For an input, the signature element ID.
+    // Store: execution guard NodeId, including earlier kills.
     // Table: first definition site. Lookup: table NodeId, including on fixed loads.
     uint32_t index{};
     uint32_t lane = UINT32_MAX; // Scalarised vector operation or fixed table lane.
@@ -104,11 +108,24 @@ struct Instruction {
 struct Block {
     Site first;
     NodeId guard;
-    enum class Cycle { none, natural, irreducible } cycle{};
-    // Exact header visits per entry for a proven single-block recurrence.
-    // Take external phi operands first, then update simultaneously on the self edge.
+    enum class Cycle : uint8_t { none, natural, irreducible } cycle{};
+    bool returns{};
+    uint32_t loop = UINT32_MAX; // Graph::loops for supported cycles.
+    // Exact header visits per entry if proved. Only set on a loop header.
     uint32_t trip_count{};
     bool operator==(const Block&) const = default;
+};
+struct Loop {
+    // Entry, back and exit edges retain their original successor numbers in Graph::edges.
+    uint32_t header, latch, exiting;
+    uint32_t max_visits{}; // Zero if unknown, never a substitute for the actual exit test.
+    bool operator==(const Loop&) const = default;
+};
+struct Event {
+    Site site;
+    uint32_t block;
+    enum class Type { sample, read, store, write, discard, unknown } type;
+    uint32_t index; // Graph::writes or discards for those events, otherwise a NodeId.
 };
 struct Edge {
     enum class Test { jump, when_true, when_false, case_value, otherwise };
@@ -169,18 +186,28 @@ struct Graph {
     std::vector<Instruction> instructions;
     std::vector<Block> blocks;
     std::vector<Edge> edges;
+    std::vector<Loop> loops;
     std::vector<Read> reads;
     uint32_t index_bits{};         // Address-space-zero GEP index width.
     std::vector<Site> definitions; // Per table element. UINT32_MAX for a constant initializer.
-    std::vector<NodeId> stores;    // In static site order. Use the node's block guard.
+    std::vector<NodeId> stores;    // In static site order.
     std::vector<Write> writes;
     std::vector<Discard> discards;
     std::vector<Output> outputs;
-    NodeId discarded = NodeId::none;
+    NodeId discarded = NodeId::none, returned = NodeId::none;
+    static constexpr uint32_t entry = 0;
 
     const Node& operator[](NodeId id) const { return nodes.at(uint32_t(id)); }
     std::span<const NodeId> operands(NodeId) const;
+    NodeId guard(NodeId id) const {
+        auto& n = (*this)[id];
+        if (n.kind == Kind::store)
+            return NodeId(n.index);
+        return n.block == UINT32_MAX ? NodeId::none : blocks.at(n.block).guard;
+    }
     const Output* output(Component) const;
+    // Ordered within each block. Follow edges for dynamic order, including repeated visits.
+    std::vector<Event> events() const;
     // Follow explicit children and, by default, instruction execution guards.
     Slice slice(NodeId root, bool execution = true) const;
     Slice slice(const Output&) const;           // Value, write and visible coverage together.

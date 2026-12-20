@@ -12,7 +12,7 @@ void check(bool ok, const char* message) {
 }
 
 Analysis control(asset::Session& session, const asset::ShaderCatalog& catalog,
-                 std::string_view hash, Stage stage, size_t size) {
+                 std::string_view hash, Stage stage, size_t size = 0, bool partial = false) {
     for (auto& archive : catalog.archives) {
         if (!archive.path.contains("SM6"))
             continue;
@@ -31,7 +31,8 @@ Analysis control(asset::Session& session, const asset::ShaderCatalog& catalog,
             throw std::runtime_error(std::string(hash) + ": " + result.error().message);
         check(std::ranges::equal(bytes, original), "Shader bytes changed");
         check(result->bitcode.offset + wrapper.code_offset == wrapper.dxil_offset &&
-                  result->bitcode.size == size && size == wrapper.dxil_size && result->psv &&
+                  (!size || result->bitcode.size == size) &&
+                  result->bitcode.size == wrapper.dxil_size && result->psv &&
                   result->program->legacy_override && result->program->layout.contains("i8:32") &&
                   result->program->dxil == Version{1, 6},
               "Wrong DXIL range or import profile");
@@ -39,10 +40,13 @@ Analysis control(asset::Session& session, const asset::ShaderCatalog& catalog,
             std::cerr << d << "\n";
         check(result->reflection.has_value() && result->diagnostics.empty(), "Expected clean STAT");
         auto& p = *result->program;
-        check(p.entry == "Main" && p.validator && p.issues.empty() &&
-                  std::ranges::all_of(p.resources,
-                                      [](auto& r) { return r.name.empty() && !r.type.empty(); }),
-              "Expected stripped executable names and typed resources");
+        check(!p.entry.empty() && p.issues.empty() != partial,
+              "Unexpected control dependency status");
+        if (size)
+            check(p.entry == "Main" && p.validator &&
+                      std::ranges::all_of(
+                          p.resources, [](auto& r) { return r.name.empty() && !r.type.empty(); }),
+                  "Expected stripped executable names and typed resources");
         return std::move(*result);
     }
     throw std::runtime_error("Missing SM6 control");
@@ -224,6 +228,100 @@ void bindings(const Analysis& result) {
               material->fields.at(0).type == "[17 x <4 x float>]",
           "Missing SmRocks buffer layout");
 }
+void recurrences(asset::Session& session, const asset::ShaderCatalog& catalog) {
+    // One component can depend on loop exit without reading the mutable object.
+    for (auto stage : {Stage::pixel, Stage::vertex}) {
+        bool msaa = stage == Stage::pixel;
+        auto a = control(session, catalog,
+                         msaa ? "23B6CBE8A19BD88A30A6776DF51938A24952AA19"
+                              : "B22A410D19CE14E951649CCD9A63B3BF22F6532E",
+                         stage, 0, true);
+        auto& g = a.program->graph;
+        auto* independent = g.output(msaa ? Component{0, 0, 3} : Component{2, 0, 0});
+        auto* dependent = g.output({0, 0, 0});
+        check(independent && dependent && g.slice(*independent).complete() &&
+                  !g.slice(*dependent).complete() && !g.loops.empty() &&
+                  std::ranges::contains(g.slice(independent->written).nodes, g.returned),
+              "Loop-only recovery swallowed a mutable dependency");
+    }
+    auto late = control(session, catalog, "089A6038635969C5EEC513A04E9A6EEC7E5E1D8D", Stage::pixel);
+    auto& table = late.program->graph;
+    check(table.loops.empty() && std::ranges::any_of(table.definitions,
+                                                     [&](Site site) {
+                                                         return site != UINT32_MAX &&
+                                                                site >= table.blocks.at(1).first;
+                                                     }),
+          "Lost late table initialization");
+    for (auto [hash, arrays] : {std::pair{"00009DD97201AF5B84BD3FC7BDEB5BA91075FA0D", 13u},
+                                {"002F9BC4A7B4D50BD6096C088A4B694432D683D2", 9u}}) {
+        auto cloth = control(session, catalog, hash, Stage::vertex);
+        auto& p = *cloth.program;
+        auto& g = p.graph;
+        auto pos = std::ranges::find(p.outputs, "SV_Position", &SignatureElement::name);
+        auto five = [](auto& n) { return n.kind == Kind::table && n.count == 5; };
+        check(pos != p.outputs.end() && std::ranges::count_if(g.nodes, five) == arrays,
+              "Missing cloth arrays");
+        auto* x = g.output({pos->id, 0, 0});
+        check(x && g.slice(*x).complete(), "Missing cloth position");
+        auto position = g.slice(*x);
+        check((position.requirements.conditions & Requirements::bounds) &&
+                  (position.requirements.inputs & Requirements::resource),
+              "Unconditional cloth position");
+        size_t reads = 0;
+        for (auto id : position.nodes) {
+            auto& n = g[id];
+            if (n.kind != Kind::lookup || g[NodeId(n.index)].count != 5)
+                continue;
+            auto args = g.operands(id);
+            check(args.size() == 2, "Expected dynamic cloth subscript");
+            auto index = args[1];
+            check(g[args[0]].count == 5 && g[index].kind == Kind::instruction &&
+                      g.instructions.at(g[index].index).opcode == "add" &&
+                      g[g.operands(index)[0]].kind == Kind::phi &&
+                      g[g.operands(index)[1]].bits == 1 && g.blocks.at(n.block).loop != UINT32_MAX,
+                  "Cloth lost incremented subscript");
+            ++reads;
+        }
+        check(reads > 0, "No indexed influences in position");
+    }
+    enum Case { atmosphere, msaa, bones, material };
+    for (auto [hash, kind] : {std::pair{"004E05EC1901A8F8415370BBD4314232253BCE7A", atmosphere},
+                              {"5DC57F47116864026D0E6DE962DA860F27A23B84", msaa},
+                              {"66BE905B17CF2BC9A731A662F28CE9B34A8A2891", bones},
+                              {"0298CED326E7B13B3266C915414B6374672BA76F", material}}) {
+        auto a = control(session, catalog, hash,
+                         kind == bones || kind == material ? Stage::vertex : Stage::pixel);
+        auto& g = a.program->graph;
+        check(!g.loops.empty() && g.slice(g.returned).complete(), "Missing recovered loop");
+        auto& loop = g.loops.front();
+        auto test = std::ranges::find(g.edges, loop.exiting, &Edge::from);
+        check(test != g.edges.end() && g.operands(test->guard).size() > 1, "Missing loop exit");
+        auto condition = g.operands(test->guard)[1];
+        auto in_loop = [&](const Node& n) {
+            return n.block != UINT32_MAX && g.blocks[n.block].loop != UINT32_MAX;
+        };
+        if (kind == atmosphere) {
+            check(g[condition].kind == Kind::instruction &&
+                      g.instructions.at(g[condition].index).opcode == "fcmp" &&
+                      (g.slice(g.returned).requirements.conditions & Requirements::termination) &&
+                      std::ranges::any_of(a.program->samples,
+                                          [&](auto& s) {
+                                              return in_loop(g[s.node]) && s.opcode == 62 &&
+                                                     g[g.operands(s.node)[2]].kind != Kind::unused;
+                                          }),
+                  "Lost atmosphere sampling or floating termination");
+        } else if (kind == msaa)
+            check(std::ranges::any_of(g.nodes, [&](auto& n) { return n.dxil == 75 && in_loop(n); }),
+                  "Missing repeated MSAA position");
+        else if (kind == bones)
+            check(loop.max_visits == 255 && !g.blocks[loop.header].trip_count &&
+                      (g.slice(condition).requirements.inputs & Requirements::resource),
+                  "Bone influence maximum became a fixed count");
+        else
+            check(std::ranges::any_of(g.nodes, [&](auto& n) { return n.dxil == 13 && in_loop(n); }),
+                  "Missing material recurrence");
+    }
+}
 } // namespace
 
 int main() try {
@@ -234,6 +332,7 @@ int main() try {
     if (!session)
         throw std::runtime_error(session.error().message);
     auto catalog = (*session)->shader_catalog().value();
+    recurrences(**session, *catalog);
     auto vs = control(**session, *catalog, "2353E9A0D9B4BA9C497F3E98DB28AF998983AE11",
                       Stage::vertex, 5980);
     auto ps = control(**session, *catalog, "FDF9BECEB83DE98A70B0BC685F41ED55F143630A", Stage::pixel,

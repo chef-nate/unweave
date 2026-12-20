@@ -1,6 +1,7 @@
 #include "DxilConstants.h"
 #include "trace.hpp"
 #include <algorithm>
+#include <llvm/Analysis/CFG.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/Instructions.h>
@@ -398,9 +399,13 @@ void Trace::operations() {
     auto unknown = [&](CallBase& call) {
         if (!call.onlyReadsMemory() || !call.doesNotThrow() || !call.willReturn()) {
             auto id = value(&call);
-            Node effect{.kind = Kind::unsupported, .type = boolean, .site = sites.at(&call)};
+            Node effect{.kind = Kind::unknown_effect,
+                        .type = boolean,
+                        .site = sites.at(&call),
+                        .block = block_ids.at(call.getParent())};
             issue(effect, "Unresolved call effects on writes or continuation");
             effects.push_back(add(effect, {guard(call), id}));
+            interruptions.emplace_back(&call, effects.back());
             if (p.stage == Stage::pixel && !call.onlyReadsMemory()) {
                 Node kill{.kind = Kind::unsupported, .type = boolean, .site = sites.at(&call)};
                 issue(kill, "Unresolved discard effect");
@@ -517,9 +522,14 @@ void Trace::operations() {
                         call->getArgOperand(1)->getType()->isIntegerTy(1),
                     "Invalid discard operation");
             auto predicate = value(call->getArgOperand(1)), reach = guard(*call);
-            g.discards.push_back(
-                {site, predicate, reach,
-                 add({.kind = Kind::all, .type = boolean, .site = site}, {reach, predicate})});
+            g.discards.push_back({site, predicate, reach,
+                                  add({.kind = Kind::occurred,
+                                       .type = boolean,
+                                       .site = site,
+                                       .block = block_ids.at(call->getParent()),
+                                       .index = uint32_t(g.discards.size())},
+                                      {reach, predicate})});
+            interruptions.emplace_back(call, g.discards.back().effective);
             continue;
         }
         if (op == Op::CBufferLoad || op == Op::CBufferLoadLegacy || op == Op::BufferLoad ||
@@ -570,6 +580,20 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
     bool dxil = fn && fn->getName().starts_with("dx.op.");
     if (dxil)
         n.dxil = constant(c.getArgOperand(0), 32);
+    if (n.kind == Kind::store) {
+        // Discard suppresses later side effects, never an earlier write.
+        // An occurrence here is evaluated up to this dynamic event.
+        Args active{guard(c)};
+        for (auto [site, id] : interruptions) {
+            if (!llvm::isPotentiallyReachable(site, &c, nullptr, &dom))
+                continue;
+            active.push_back(g[id].kind == Kind::occurred
+                                 ? add({.kind = Kind::negate, .type = boolean}, {id})
+                                 : id);
+        }
+        n.index = uint32_t(active.size() == 1 ? active.front()
+                                              : add({.kind = Kind::all, .type = boolean}, active));
+    }
     if (n.kind == Kind::input) {
         n.requirements.inputs = Requirements::signature;
         if (!llvm::isa<llvm::ConstantInt>(c.getArgOperand(2)))

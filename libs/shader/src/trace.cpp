@@ -204,6 +204,9 @@ NodeId Trace::value(Value* v, ArrayRef<unsigned> projection) {
     if (auto* inst = llvm::dyn_cast<llvm::Instruction>(v)) {
         n.site = sites.at(v);
         n.block = block_ids.at(inst->getParent());
+        auto flags = inst->getFastMathFlagsOrNone();
+        if (flags.noNaNs() || flags.noInfs())
+            n.requirements.conditions |= Requirements::arithmetic;
     }
     if (auto* c = llvm::dyn_cast<llvm::ConstantInt>(v); c && c->getBitWidth() <= 64)
         n.bits = c->getZExtValue();
@@ -437,8 +440,15 @@ bool Trace::lookup(llvm::LoadInst& load, Node& n, Args& args) {
     args.push_back(value(index));
     auto range = llvm::computeConstantRangeIncludingKnownBits(
         index, false, llvm::SimplifyQuery(entry.getDataLayout(), &load));
-    if (!range.getUnsignedMax().ult(array->getNumElements()))
+    if (!range.getUnsignedMax().ult(array->getNumElements())) {
         n.requirements.conditions |= Requirements::bounds;
+        // A scaled i32 subscript fits in 34 bits for either four-byte type.
+        if (!range.isEmptySet() && range.getUnsignedMin().uge(array->getNumElements()) &&
+            (n.nusw || n.nuw || g.index_bits >= 34)) {
+            n.requirements.conditions |= Requirements::invalid_access;
+            issue(n, "Private table index outside extent");
+        }
+    }
     return true;
 }
 

@@ -1,5 +1,6 @@
 #include "shader_fixture.hpp"
 #include <algorithm>
+#include <bit>
 #include <unweave/shader.hpp>
 
 using namespace fixture;
@@ -196,9 +197,18 @@ end:
           "Lost fixed-trip recurrence");
     auto effect = loop("call void @dx.op.discard(i32 82,i1 %test)");
     auto& h = effect->graph;
-    check(!h.blocks.at(1).trip_count && !h.slice(h.discarded).complete() &&
-              !h.slice(out(h, 0)).complete(),
-          "Repeated discard treated as a pure recurrence");
+    auto events = h.events();
+    check(h.blocks.at(1).trip_count == 3 && h.slice(h.discarded).complete() &&
+              h.slice(out(h, 0)).complete() &&
+              h[h.discards.at(0).effective].kind == Kind::occurred &&
+              events.at(0).type == Event::Type::discard && events[0].block == 1 &&
+              events.at(1).type == Event::Type::write && events[1].block == 2,
+          "Lost per-visit discard or output order");
+    auto unknown = loop("call void @effect()");
+    auto& u = unknown->graph;
+    check(!u.slice(out(u, 0)).complete() && !u.slice(u.discarded).complete() &&
+              u.events().at(0).type == Event::Type::unknown,
+          "Loop hid unknown effects");
 }
 void cycles() {
     auto p = trace(shader(R"(
@@ -222,12 +232,14 @@ end:
     check(g.blocks.at(1).cycle == Block::Cycle::natural && g[acc].kind == Kind::phi &&
               incoming.size() == 4 && incoming[3] == next &&
               g.edges.at(g[incoming[2]].index).test == Edge::Test::when_false &&
-              !g.slice(next).complete() && g.slice(out(g, 1).value).complete() &&
-              !g.slice(out(g, 1).written).complete() && reaches(g, out(g, 1).visible, next),
+              g.slice(next).complete() && g.slice(out(g, 1).value).complete() &&
+              g.slice(out(g, 1).written).complete() &&
+              (g.slice(g.returned).requirements.conditions & Requirements::termination) &&
+              reaches(g, out(g, 1).visible, next),
           "Loop recurrence and normal exit");
-    check(!g.slice(g.discarded).complete() && reaches(g, g.discards.at(0).guard, next),
+    check(g.slice(g.discarded).complete() && reaches(g, g.discards.at(0).guard, next),
           "Post-loop discard lost the exit condition");
-    check(out(g, 2).value == out(g, 1).value && !g.slice(out(g, 2).written).complete() &&
+    check(out(g, 2).value == out(g, 1).value && g.slice(out(g, 2).written).complete() &&
               g[out(g, 3).value].kind == Kind::unwritten,
           "Unmodified output acquired a loop-carried dependency");
     auto bypass = trace(shader(R"(
@@ -239,8 +251,18 @@ done:
  ret void
 )"));
     auto& b = bypass->graph;
-    check(reaches(b, out(b, 0).written, b.edges.at(1).guard),
+    check(reaches(b, out(b, 0).written, b.edges.at(1).guard) &&
+              (b.slice(b.returned).requirements.conditions & Requirements::termination),
           "Normal exit bypassing an infinite loop became unconditional");
+    auto forever = trace(shader(R"(
+ br label %again
+again:
+ br label %again
+)"));
+    auto& f = forever->graph;
+    check(!f.slice(f.returned).complete() &&
+              (f.slice(f.returned).requirements.conditions & Requirements::termination),
+          "Infinite loop acquired a normal return");
     auto irreducible = trace(shader(R"(
  br i1 %test, label %a, label %b
 a:
@@ -257,6 +279,45 @@ end:
           "Unresolved irreducible cycle");
 }
 
+void sequential_loops() {
+    auto p = trace(shader(R"(
+ %n = fptosi float %u to i32
+ br label %first
+first:
+ %i = phi i32 [ 0, %entry ], [ %step, %write ]
+ %more = icmp slt i32 %i, %n
+ br i1 %more, label %write, label %second
+write:
+ %f = sitofp i32 %i to float
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %f)
+ %step = add i32 %i, 1
+ br label %first
+second:
+ %j = phi i32 [ %i, %first ], [ %prev, %second ]
+ %prev = sub i32 %j, 1
+ %again = icmp sgt i32 %prev, 0
+ br i1 %again, label %second, label %done
+done:
+ %result = sitofp i32 %prev to float
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %result)
+ ret void
+)"));
+    auto& g = p->graph;
+    auto& a = out(g, 0);
+    auto& b = out(g, 1);
+    auto choices = g.operands(a.value);
+    auto prev = g.operands(b.value)[0];
+    auto j = g.operands(prev)[0];
+    auto i = g.operands(j)[1];
+    check(g.loops.size() == 2 && g.slice(a).complete() && g.slice(b).complete() &&
+              g[a.value].kind == Kind::phi && choices.size() == 4 &&
+              g[choices[1]].kind == Kind::unwritten && choices[3] == g.writes.at(0).value &&
+              g.operands(choices[3])[0] == i && g[j].block != g[i].block &&
+              g.operands(j)[3] == prev &&
+              g.edges.at(g[g.operands(j)[0]].index).from == g[i].block &&
+              reaches(g, a.written, prev) && reaches(g, b.written, i),
+          "Lost zero-body path, carried write or exit value between loops");
+}
 void effects() {
     auto p = trace(shader(R"(
  %slot = alloca float
@@ -415,12 +476,13 @@ last:
               g[fixed].lane == 1 && NodeId(g[fixed].index) == table &&
               g.operands(fixed)[0] == lanes[1] && !g.slice(fixed).requirements.conditions,
           "Lost reaching definition, guard or array validity");
-    for (std::string index : {"2", "3", "-1"}) {
+    for (std::string index : {"2", "3", "-1", "%bad"}) {
         auto bad = trace(shader(R"(
  %a = alloca [2 x float]
  %b = getelementptr [2 x float], ptr %a, i32 0, i32 1
  store float 0.0, ptr %a
  store float 1.0, ptr %b
+ %bad = select i1 %test, i32 2, i32 3
  %p = getelementptr inbounds [2 x float], ptr %a, i32 0, i32 )" +
                                 index + R"(
  %v = load float, ptr %p
@@ -495,6 +557,106 @@ declare %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32,%dx.types.Handle,i32,i
 !19 = !{i32 2,ptr undef,!"structured",i32 0,i32 7,i32 2,i32 12,i32 0,!20}
 !20 = !{i32 1,i32 32}
 )";
+void repeated_sample() {
+    auto p = trace(shader(R"(
+ %texture = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 0,i32 4,i1 false)
+ %sampler = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 3,i32 0,i32 3,i1 false)
+ %count = fptoui float %u to i32
+ %zero = icmp eq i32 %count, 0
+ br i1 %zero, label %end, label %loop
+loop:
+ %i = phi i32 [ 0, %entry ], [ %step, %latch ]
+ %x = phi float [ 2.0, %entry ], [ %y, %latch ]
+ %y = phi float [ 5.0, %entry ], [ %x, %latch ]
+ %sum = phi float [ 0.0, %entry ], [ %next, %latch ]
+ %coord = uitofp i32 %i to float
+ %sample = call %dx.types.ResRet.f32 @dx.op.sample.f32(i32 60,%dx.types.Handle %texture,%dx.types.Handle %sampler,float %coord,float %x,float undef,float undef,i32 undef,i32 undef,i32 undef,float undef)
+ %red = extractvalue %dx.types.ResRet.f32 %sample,0
+ %update = fadd float %sum, %red
+ %skip = icmp eq i32 %i, 1
+ br i1 %skip, label %latch, label %accept
+accept:
+ br label %latch
+latch:
+ %next = phi float [ %sum, %loop ], [ %update, %accept ]
+ %step = add i32 %i, 1
+ %more = icmp ult i32 %step, %count
+ br i1 %more, label %loop, label %end
+end:
+ %final = phi float [ -1.0, %entry ], [ %next, %latch ]
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %final)
+ ret void
+)",
+                          resources));
+    // Replay just this recurrence with a supplied sample response u+v.
+    auto& g = p->graph;
+    auto& loop = g.loops.at(0);
+    auto root = out(g, 0).value;
+    auto sample = p->samples.at(0).node;
+    auto arg = [&](NodeId id, size_t i) { return g.operands(id)[i]; };
+    auto edge = [&](uint32_t block, bool taken) -> const Edge& {
+        auto test = taken ? Edge::Test::when_true : Edge::Test::when_false;
+        auto e = std::ranges::find_if(g.edges,
+                                      [&](auto& e) { return e.from == block && e.test == test; });
+        check(e != g.edges.end(), "Missing conditional edge");
+        return *e;
+    };
+    auto from = [&](NodeId phi, uint32_t pred) {
+        auto args = g.operands(phi);
+        check(g[phi].kind == Kind::phi, "Lost phi");
+        for (size_t i = 0; i < args.size(); i += 2) {
+            auto& e = g.edges.at(g[args[i]].index);
+            if (e.from == pred && e.to == g[phi].block)
+                return args[i + 1];
+        }
+        throw std::runtime_error("Lost predecessor");
+    };
+    auto number = [&](NodeId id) {
+        check(g[id].kind == Kind::constant, "Expected initial value");
+        return std::bit_cast<float>(uint32_t(g[id].bits));
+    };
+    auto index = arg(arg(sample, 2), 0), x = arg(sample, 3), y = from(x, loop.latch);
+    auto next = from(root, loop.latch), sum = from(next, loop.header);
+    auto& skip = edge(loop.header, true);
+    auto& take = edge(loop.header, false);
+    auto update = from(next, take.to), red = arg(update, 1);
+    auto more = arg(edge(loop.latch, true).guard, 1), step = arg(more, 0);
+    auto zero = arg(edge(g.entry, true).guard, 1);
+    check(g.slice(out(g, 0)).complete() && p->samples.size() == 1 && loop.latch == loop.exiting &&
+              g[g.blocks[loop.header].guard].kind == Kind::visit &&
+              g.blocks[g[root].block].returns && g[sample].block == loop.header &&
+              from(y, loop.latch) == x && from(sum, loop.latch) == next && arg(update, 0) == sum &&
+              g[red].kind == Kind::projection && g[red].index == 0 && arg(red, 0) == sample &&
+              g.instructions.at(g[update].index).opcode == "fadd" &&
+              from(index, loop.latch) == step && arg(step, 0) == index &&
+              g.instructions.at(g[step].index).opcode == "add" &&
+              g.instructions.at(g[more].index).predicate == "ult" && arg(more, 1) == arg(zero, 0) &&
+              arg(arg(skip.guard, 1), 0) == index && skip.to == loop.latch &&
+              edge(loop.latch, true).to == loop.header &&
+              edge(loop.latch, false).to == g[root].block,
+          "Recurrence transition, sample or exit mismatch");
+    auto replay = [&](unsigned count) {
+        auto& first = edge(g.entry, count == g[arg(zero, 1)].bits);
+        if (first.to == g[root].block)
+            return number(from(root, g.entry));
+        check(first.to == loop.header, "Lost bypass");
+        auto i = g[from(index, g.entry)].bits;
+        auto u = number(from(x, g.entry)), v = number(from(y, g.entry)),
+             acc = number(from(sum, g.entry));
+        for (unsigned visit = 0; visit < 4; ++visit) {
+            auto payload = float(i) + u;
+            if (i != g[arg(arg(skip.guard, 1), 1)].bits)
+                acc += payload;
+            i += g[arg(step, 1)].bits;
+            if (i >= count)
+                return acc;
+            std::swap(u, v); // Both incoming values read the preceding visit.
+        }
+        throw std::runtime_error("Unexpected loop continuation");
+    };
+    check(replay(0) == -1 && replay(1) == 2 && replay(2) == 2 && replay(3) == 6 && replay(4) == 14,
+          "Incorrect zero, single or multiple visit result");
+}
 void texture_effects() {
     std::string declarations = R"(
 %dx.types.Handle = type { ptr }
@@ -557,6 +719,21 @@ exit:
         bad.replace(bad.find(from), std::string_view(from).size(), to);
         check(!analyse(shader(bad, declarations)), "Accepted malformed operation");
     }
+    auto interrupted = [&](std::string call) {
+        auto mixed = body;
+        mixed.insert(mixed.find(" call void @dx.op.textureStore"), call + "\n");
+        return trace(shader(mixed, declarations));
+    };
+    auto killed = interrupted(" call void @dx.op.discard(i32 82,i1 true)");
+    auto& k = killed->graph;
+    check(reaches(k, k.guard(k.stores.at(0)), k.discards.at(0).effective) &&
+              k.events().at(0).type == Event::Type::write &&
+              k.events().at(1).type == Event::Type::discard &&
+              k.events().at(2).type == Event::Type::store,
+          "Missing preceding kill in write guard");
+    auto unknown = interrupted(" call void @effect()");
+    check(!unknown->graph.slice(unknown->graph.stores.at(0)).complete(),
+          "Unknown continuation lost from resource write");
     body.replace(body.find("67,%dx.types.Handle %dst"), 24, "67,%dx.types.Handle %src");
     auto wrong = trace(shader(body, declarations));
     auto& h = wrong->graph;
@@ -710,12 +887,14 @@ void fixture::trace_tests() {
     selection();
     counted_loop();
     cycles();
+    sequential_loops();
     effects();
     tables();
     snapshots();
     depth();
     vectors();
     numerical_flags();
+    repeated_sample();
     texture_effects();
     queries();
     accesses();

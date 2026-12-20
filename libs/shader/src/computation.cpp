@@ -12,6 +12,39 @@ const Output* Graph::output(Component c) const {
     return it == outputs.end() ? nullptr : &*it;
 }
 
+std::vector<Event> Graph::events() const {
+    std::vector<Event> result;
+    using Type = Event::Type;
+    for (uint32_t i = 0; i < nodes.size(); ++i) {
+        auto& n = nodes[i];
+        Type type;
+        switch (n.kind) {
+        case Kind::sample:
+            type = Type::sample;
+            break;
+        case Kind::read:
+            type = Type::read;
+            break;
+        case Kind::store:
+            type = Type::store;
+            break;
+        case Kind::occurred:
+            type = Type::discard;
+            break;
+        case Kind::unknown_effect:
+            type = Type::unknown;
+            break;
+        default:
+            continue;
+        }
+        result.push_back({n.site, n.block, type, type == Type::discard ? n.index : i});
+    }
+    for (uint32_t i = 0; i < writes.size(); ++i)
+        result.push_back({writes[i].site, writes[i].block, Type::write, i});
+    std::ranges::sort(result, {}, &Event::site);
+    return result;
+}
+
 static Slice dependencies(const Graph& g, std::span<const NodeId> roots, bool execution) {
     Slice result;
     std::vector<bool> seen(g.nodes.size());
@@ -33,7 +66,7 @@ static Slice dependencies(const Graph& g, std::span<const NodeId> roots, bool ex
         for (auto child : g.operands(id))
             add(child);
         if (execution && node.block != UINT32_MAX && node.kind != Kind::edge)
-            add(g.blocks[node.block].guard);
+            add(g.guard(id));
     }
     return result;
 }

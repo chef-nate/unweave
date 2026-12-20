@@ -23,6 +23,7 @@ class Trace {
     std::vector<llvm::SmallVector<uint32_t, 2>> incoming;
     std::vector<uint32_t> order, exits;
     Args effects, kills, positions;
+    llvm::SmallVector<std::pair<llvm::Instruction*, NodeId>, 2> interruptions;
     llvm::DenseMap<llvm::Value*, NodeId> tables;
     bool lookup(llvm::LoadInst&, Node&, Args&);
     llvm::DenseMap<Key, NodeId> ids;

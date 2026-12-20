@@ -68,8 +68,7 @@ int main(int argc, char** argv) {
     };
     for (auto id : g.stores)
         std::cout << std::format("Resource write #{} opcode {} guard %{} {}\n", g[id].site,
-                                 g[id].dxil, uint32_t(g.blocks[g[id].block].guard),
-                                 status(g.slice(id)));
+                                 g[id].dxil, uint32_t(g.guard(id)), status(g.slice(id)));
     for (auto& d : g.discards)
         std::cout << std::format("Discard #{} predicate %{} guard %{} effective %{} {}\n", d.site,
                                  uint32_t(d.predicate), uint32_t(d.guard), uint32_t(d.effective),

@@ -128,9 +128,9 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
     auto& g = p.graph;
     auto bytes = [](auto& v) { return sizeof(v.front()) * v.capacity(); };
     result.bytes = sizeof(g) + bytes(g.nodes) + bytes(g.children) + bytes(g.types) +
-                   bytes(g.instructions) + bytes(g.blocks) + bytes(g.edges) + bytes(g.reads) +
-                   bytes(g.definitions) + bytes(g.stores) + bytes(g.writes) + bytes(g.discards) +
-                   bytes(g.outputs);
+                   bytes(g.instructions) + bytes(g.blocks) + bytes(g.edges) + bytes(g.loops) +
+                   bytes(g.reads) + bytes(g.definitions) + bytes(g.stores) + bytes(g.writes) +
+                   bytes(g.discards) + bytes(g.outputs);
     result.discards = g.discards.size();
     result.complete = g.outputs.size();
     auto& counts = result.traces;

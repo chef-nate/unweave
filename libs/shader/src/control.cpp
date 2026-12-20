@@ -3,6 +3,7 @@
 #include <llvm/ADT/PostOrderIterator.h>
 #include <llvm/ADT/SCCIterator.h>
 #include <llvm/Analysis/AssumptionCache.h>
+#include <llvm/Analysis/CFG.h>
 #include <llvm/Analysis/LoopInfo.h>
 #include <llvm/Analysis/PostDominators.h>
 #include <llvm/Analysis/ScalarEvolution.h>
@@ -10,36 +11,6 @@
 #include <llvm/IR/Constants.h>
 
 namespace unweave::shader {
-namespace {
-// Only accept a canonical counter with a positive, representable exit limit.
-// Keep the original SSA recurrence, including the order of floating-point ops.
-unsigned fixed_visits(llvm::Loop& loop, llvm::ScalarEvolution& se) {
-    auto* header = loop.getHeader();
-    auto* branch = llvm::dyn_cast<llvm::CondBrInst>(header->getTerminator());
-    if (!branch || !header->hasNPredecessors(2))
-        return 0;
-    auto* induction = loop.getCanonicalInductionVariable();
-    auto* cmp = llvm::dyn_cast<llvm::ICmpInst>(branch->getCondition());
-    auto exit_test =
-        branch->getSuccessor(0) == header ? llvm::ICmpInst::ICMP_NE : llvm::ICmpInst::ICMP_EQ;
-    if (!induction || !cmp || cmp->getPredicate() != exit_test ||
-        cmp->getOperand(0) != induction->getIncomingValueForBlock(header))
-        return 0;
-    auto* limit = llvm::dyn_cast<llvm::ConstantInt>(cmp->getOperand(1));
-    if (!limit || !limit->getValue().isStrictlyPositive())
-        return 0;
-    for (auto& inst : *header) {
-        if (auto* call = llvm::dyn_cast<llvm::CallBase>(&inst)) {
-            auto* fn = call->getCalledFunction();
-            if (!fn || !fn->getName().starts_with("dx.op.") || call->getType()->isVoidTy() ||
-                !call->onlyReadsMemory())
-                return 0;
-        } else if (inst.mayReadOrWriteMemory() || llvm::isa<llvm::AllocaInst>(inst))
-            return 0;
-    }
-    return se.getSmallConstantTripCount(&loop);
-}
-} // namespace
 void Trace::control() {
     llvm::PostDominatorTree post(entry);
     llvm::LoopInfo loops(dom);
@@ -53,30 +24,42 @@ void Trace::control() {
         for (auto& inst : block)
             sites[&inst] = site++;
     }
+    llvm::ReversePostOrderTraversal<llvm::Function*> rpo(&entry);
     llvm::SmallVector<llvm::Loop*, 2> candidates;
     for (auto it = llvm::scc_begin(&entry); !it.isAtEnd(); ++it) {
         if (!it.hasCycle())
             continue;
-        if (it->size() == 1)
-            if (auto* loop = loops.getLoopFor(it->front()))
-                candidates.push_back(loop);
+        // A single natural loop must cover the entire cyclic region.
+        auto* loop = loops.getLoopFor(it->front());
+        if (loop && loop->isOutermost() && loop->isInnermost() &&
+            loop->getNumBlocks() == it->size() && loop->getLoopLatch() && loop->getExitingBlock())
+            candidates.push_back(loop);
         for (auto* b : *it)
             g.blocks[block_ids.at(b)].cycle =
                 loops.getLoopFor(b) ? Block::Cycle::natural : Block::Cycle::irreducible;
     }
-    if (!candidates.empty()) {
+    if (!candidates.empty() && !llvm::containsIrreducibleCFG<llvm::BasicBlock*>(rpo, loops)) {
         llvm::TargetLibraryInfoImpl impl(entry.getParent()->getTargetTriple());
         llvm::TargetLibraryInfo tli(impl);
         llvm::AssumptionCache ac(entry);
         llvm::ScalarEvolution se(entry, tli, ac, dom, loops);
-        for (auto* loop : candidates)
-            g.blocks[block_ids.at(loop->getHeader())].trip_count = fixed_visits(*loop, se);
+        for (auto* loop : candidates) {
+            auto header = block_ids.at(loop->getHeader());
+            auto index = uint32_t(g.loops.size());
+            g.blocks[header].trip_count = se.getSmallConstantTripCount(loop);
+            g.loops.push_back({header, block_ids.at(loop->getLoopLatch()),
+                               block_ids.at(loop->getExitingBlock()),
+                               se.getSmallConstantMaxTripCount(loop)});
+            for (auto* block : loop->blocks())
+                g.blocks[block_ids.at(block)].loop = index;
+        }
     }
     incoming.resize(blocks.size());
     std::vector<Args> controls(blocks.size());
     for (uint32_t i = 0; i < blocks.size(); ++i) {
         auto* term = blocks[i]->getTerminator();
         if (llvm::isa<llvm::ReturnInst>(term)) {
+            g.blocks[i].returns = true;
             exits.push_back(i);
             continue;
         }
@@ -118,13 +101,22 @@ void Trace::control() {
     // Post-dominance assumes eventual exit. After a cycle, follow the
     // actual incoming edge alternatives so a use cannot bypass the exit test.
     std::vector<bool> depends_on_loop(blocks.size());
-    for (auto* block : llvm::ReversePostOrderTraversal<llvm::Function*>(&entry)) {
+    for (auto* block : rpo) {
         auto i = block_ids.at(block);
         order.push_back(i);
         auto& b = g.blocks[i];
         Node reach{.kind = Kind::any, .type = boolean, .site = b.first};
-        bool unresolved = b.cycle != Block::Cycle::none && !b.trip_count;
-        depends_on_loop[i] = unresolved || std::ranges::any_of(incoming[i], [&](auto e) {
+        bool cyclic = b.cycle != Block::Cycle::none;
+        if (cyclic) {
+            // Each arrival takes exactly one incoming edge. On a back edge
+            // the predecessor values belong to the preceding visit.
+            reach.kind = Kind::visit;
+            reach.index = i;
+            if (b.loop == UINT32_MAX ||
+                (!g.blocks[g.loops[b.loop].header].trip_count && !g.loops[b.loop].max_visits))
+                reach.requirements.conditions |= Requirements::termination;
+        }
+        depends_on_loop[i] = cyclic || std::ranges::any_of(incoming[i], [&](auto e) {
                                  return depends_on_loop[g.edges[e].from];
                              });
         if (depends_on_loop[i]) {
@@ -132,7 +124,7 @@ void Trace::control() {
             for (auto e : incoming[i])
                 controls[i].push_back(g.edges[e].guard);
         }
-        if (unresolved)
+        if (cyclic && b.loop == UINT32_MAX)
             issue(reach, b.cycle == Block::Cycle::natural ? "Loop iteration unresolved"
                                                           : "Irreducible control flow");
         if (!controls[i].empty())
@@ -155,11 +147,19 @@ void Trace::control() {
         }
         assign(e.guard, g[e.guard], args);
     }
-    if (!exits.empty() && std::ranges::contains(depends_on_loop, true)) {
+    if (std::ranges::contains(depends_on_loop, true)) {
         Args returned;
         for (auto i : exits)
             returned.push_back(g.blocks[i].guard);
-        effects.push_back(add({.kind = Kind::any, .type = boolean}, returned));
+        Node normal{.kind = Kind::any, .type = boolean};
+        // A non-returning arm can be absent from every normal exit slice.
+        if (std::ranges::any_of(g.blocks, [](auto& b) {
+                return b.cycle != Block::Cycle::none && b.loop == UINT32_MAX;
+            }))
+            normal.requirements.conditions = Requirements::termination;
+        if (returned.empty())
+            issue(normal, "No normal loop exit");
+        effects.push_back(add(normal, returned));
     }
 }
 
@@ -173,6 +173,7 @@ void Trace::outputs() {
     NodeId normal = effects.empty() ? yes : add({.kind = Kind::all, .type = boolean}, effects);
     if (exits.empty() && effects.empty())
         normal = no;
+    g.returned = normal;
     // Keep physical write order within each destination. Most components
     // have one unconditional definition and need no CFG state propagation.
     llvm::DenseMap<std::pair<uint32_t, uint32_t>, llvm::SmallVector<const Write*, 1>> writes;
@@ -181,11 +182,11 @@ void Trace::outputs() {
     struct State {
         NodeId value, written;
     };
-    auto merge = [&](uint32_t ty, const Args& args) {
+    auto merge = [&](uint32_t ty, const Args& args, uint32_t block = UINT32_MAX) {
         auto common = args[1];
         for (size_t i = 3; i < args.size(); i += 2)
             if (args[i] != common)
-                return add({.kind = Kind::phi, .type = ty}, args);
+                return add({.kind = Kind::phi, .type = ty, .block = block}, args);
         return common;
     };
     llvm::DenseMap<uint32_t, NodeId> unwritten;
@@ -198,8 +199,10 @@ void Trace::outputs() {
             if (row.kind != Kind::constant || row.bits == component.row)
                 matches.push_back(w);
         }
-        if (!exits.empty() && matches.size() == 1 && matches[0]->guard == yes &&
-            g[matches[0]->row].kind == Kind::constant)
+        if (!exits.empty() && matches.size() == 1 && g[matches[0]->row].kind == Kind::constant &&
+            std::ranges::all_of(exits, [&](auto exit) {
+                return dom.dominates(blocks[matches[0]->block], blocks[exit]);
+            }))
             return {matches[0]->value, yes};
         auto [it, fresh] = unwritten.try_emplace(ty);
         if (fresh)
@@ -222,20 +225,24 @@ void Trace::outputs() {
         };
         for (auto i : order) {
             auto state = initial;
-            if (g.blocks[i].trip_count) {
-                // Proven bodies cannot write outputs. Forward the incoming
-                // definitions without synthesising a cyclic output phi.
-                for (auto index : incoming[i])
-                    if (auto from = g.edges[index].from; from != i)
+            auto& block = g.blocks[i];
+            bool header = block.loop != UINT32_MAX && g.loops[block.loop].header == i;
+            if (header && incoming[i].size() == 2 && std::ranges::none_of(matches, [&](auto* w) {
+                    return g.blocks[w->block].loop == block.loop;
+                })) {
+                // An unmodified definition crosses the loop unchanged. Avoid
+                // a self-referential output phi that obscures its real origin.
+                for (auto edge : incoming[i])
+                    if (auto from = g.edges[edge].from; g.blocks[from].loop != block.loop)
                         state = last[from];
-            } else if (g.blocks[i].cycle != Block::Cycle::none) {
-                state = {add({.kind = Kind::phi, .type = ty}),
-                         add({.kind = Kind::phi, .type = boolean})};
+            } else if (block.cycle != Block::Cycle::none && (block.loop == UINT32_MAX || header)) {
+                state = {add({.kind = Kind::phi, .type = ty, .block = i}),
+                         add({.kind = Kind::phi, .type = boolean, .block = i})};
                 deferred.push_back({i, state});
             } else if (!incoming[i].empty()) {
                 Args values, coverage;
                 alternatives(i, values, coverage);
-                state = {merge(ty, values), merge(boolean, coverage)};
+                state = {merge(ty, values, i), merge(boolean, coverage, i)};
             }
             for (auto* write : matches) {
                 const auto& w = *write;
@@ -246,7 +253,10 @@ void Trace::outputs() {
                 } else {
                     auto expected =
                         value(llvm::ConstantInt::get(llvm::Type::getInt32Ty(ctx), component.row));
-                    auto match = add({.kind = Kind::equal, .type = boolean}, {w.row, expected});
+                    auto match = add({.kind = Kind::equal,
+                                      .requirements = {.conditions = Requirements::bounds},
+                                      .type = boolean},
+                                     {w.row, expected});
                     state.value =
                         add({.kind = Kind::select, .type = ty}, {match, w.value, state.value});
                     if (state.written != yes)

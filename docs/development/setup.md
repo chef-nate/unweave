@@ -103,11 +103,43 @@ an explicit `unwritten` alternative. The graph retains matching individual
 writes, all reachable samples and reads, and discard sites even with a
 narrow selection.
 
-A nonzero `Block::trip_count` is the exact number of visits per entry
-to a single-block loop. Initialise each phi from its external predecessor,
-execute the body that many times and update phis simultaneously on each
-back edge. A sample in the body is one static site with potentially
-different coordinates on each visit. Other cycles remain unresolved.
+### Following control flow
+
+Start at `Graph::entry`. Follow `edges` by block and successor number.
+A branch edge has the source guard and condition as operands. A switch
+also carries its case value, or all excluded values on the default edge.
+At a join choose the pair matching the actual incoming edge. A synthetic
+final phi without a block chooses among return guards. `Block::returns`
+identifies a normal return and `Graph::returned` describes its coverage.
+
+For supported single-level loops, `Block::loop` indexes `Graph::loops`.
+Each loop identifies the header, latch and one exiting block. Edges from
+outside the loop to the header enter it. A latch edge to the header
+starts another visit. An edge to a block outside the loop exits.
+`Kind::visit` refers to one arrival at its indexed block, with the
+possible incoming edges as children. Never solve a cyclic guard as a
+timeless boolean or combine different visits when choosing a phi.
+
+- Read all phi operands from the actual predecessor's state before
+  committing any of the new values. This applies to output definitions
+  as well as instruction results. Follow operations in site order.
+- `graph.events()` builds an ordered index on demand. Filter by block
+  and revisit the same static sites on each execution. Read and sample
+  events identify the original node. Signature writes and discards index
+  `graph.writes` and `graph.discards`. A resource write uses
+  `graph.guard(id)`, including applicable prior kills. `Kind::occurred`
+  accumulates the guarded discard predicate over visits up to the use.
+- Evaluate the terminator on each visit. Use the values available on
+  the taken exit edge. A nonzero header `trip_count` is the exact number
+  of header visits per entry. `Loop::max_visits` is only an upper bound
+  when nonzero. Neither rules out bypassing the loop. Without a proven
+  count or bound, check termination separately. Exhausting an evaluation
+  budget leaves the result unknown.
+- Keep state per invocation and visit outside the graph. Do not memoize
+  by node alone across visits. Nested loops, multiple exiting blocks,
+  irreducible cycles and unsupported memory updates retain scoped gaps.
+
+### Inspecting dependencies
 
 A slice reports three independent facts. `complete()` means all demanded
 symbolic dependencies were recovered. `requirements.inputs` and
@@ -203,7 +235,12 @@ Each membership identifies a declaring resource, archive map and ordered
 ordinal. Many memberships can reference one entry. Several entries can
 share a single executable. Reflection counts refer to entries. Output,
 discard and operation counts refer to unique programs. A complete component
-has no reachable issue in its value, write or visibility slice. Several
+has no reachable issue in its value, write or visibility slice.
+`traces` counts components with runtime inputs and validity requirements
+independently across both complete and partial slices. Bounds and termination
+are overlapping subsets of the latter requirements. Resource writes are
+counted by static site with their own partial total, including programs
+with no output signature. Several
 causes can affect the same component. Partial discard sites include both
 predicate and guard dependencies. The combined discard check also covers
 unknown effects in programs without explicit sites or outputs. A cause
