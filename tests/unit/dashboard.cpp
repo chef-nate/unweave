@@ -306,6 +306,20 @@ void check_export() {
                   R"("B","cs_6_6","Partial","atomic",2,"","","","","","")"
                   "\r\n",
           "Combined filters or CSV order");
+
+    Dashboard app({sample::report(), sample::issues()});
+    app.layout = {155, 48};
+    app.handle(Event::Character('3'));
+    app.handle(Event::Character('i'));
+    auto& table = app.state.issues;
+    table = {};
+    table.shaders = true;
+    table.records = {{"0123456789ABCDEF", "cs_6_6", "Partial", std::string(300, 'x'), 1}};
+    table.refresh();
+    ftxui::Screen screen(155, 48);
+    ftxui::Render(screen, app.render({155, 48}));
+    check(screen.ToString().contains("0123456789") && screen.ToString().contains("cs_6_6"),
+          "Long shader context obscured identity columns");
 }
 
 int main() try {

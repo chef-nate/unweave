@@ -121,10 +121,11 @@ Element issues(View d) {
                 value = label(issue->cause, selected ? warning : fg);
                 break;
             case Field::context:
-                value = label(issue->context);
+                // Let long shader descriptions shrink before the identity columns.
+                value = label(issue->context) | xflex_shrink;
                 break;
             case Field::uses:
-                value = selectable(std::to_string(issue->uses), selected);
+                value = selectable(" " + std::to_string(issue->uses), selected);
                 break;
             case Field::count:
                 continue;
