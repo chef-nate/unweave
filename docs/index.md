@@ -12,6 +12,7 @@ and enumerate packages and maps in memory.
 - [Review the recovered Valorant evidence](research/legacy-knowledge-recovery.md) for cooked formats, placement, material and shader semantics, lighting and reference cases.
 - [Check CUE4Parse extraction requirements](research/interop.md#extraction-requirements-for-milestone-1), reader limitations and the C++/.NET boundary.
 - [Decode a standalone shader](development/setup.md#standalone-shader-decoding) and review the [LLVM investigation and tracing plan](research/dxil-tracing.md).
+- [Review outstanding DXIL computations and the Phase 2D.2 plan](research/dxil-coverage.md).
 - [Browse reference projects](research/project-references.md) by milestone, including engine source locations and historical revisions.
 
 ## Where knowledge belongs

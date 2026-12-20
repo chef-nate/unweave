@@ -9,6 +9,7 @@ nav = [
         { "Legacy knowledge recovery" = "research/legacy-knowledge-recovery.md" },
         { "C++ and C# interoperability" = "research/interop.md" },
         { "DXIL computational tracing" = "research/dxil-tracing.md" },
+        { "Outstanding DXIL computations" = "research/dxil-coverage.md" },
         { "Reference projects" = "research/project-references.md" },
     ] },
 ]
