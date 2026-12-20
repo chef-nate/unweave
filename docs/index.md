@@ -8,7 +8,7 @@ and enumerate packages and maps in memory.
 
 - [Set up, build and test the project](development/setup.md), including local documentation preview.
 - [Read the architecture](architecture/overview.md), including library boundaries, data ownership, concurrency and the terminal dashboard.
-- [Follow the implementation roadmap](development/roadmap.md) and the scope of the first milestone.
+- [Follow the implementation roadmap](development/roadmap.md) and read the [Milestone 1 and 2 engineering review](development/milestones-1-2.md).
 - [Review the recovered Valorant evidence](research/legacy-knowledge-recovery.md) for cooked formats, placement, material and shader semantics, lighting and reference cases.
 - [Check CUE4Parse extraction requirements](research/interop.md#extraction-requirements-for-milestone-1), reader limitations and the C++/.NET boundary.
 - [Decode a standalone shader](development/setup.md#standalone-shader-decoding) and review the [LLVM investigation and tracing plan](research/dxil-tracing.md).
