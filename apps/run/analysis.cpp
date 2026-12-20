@@ -129,11 +129,11 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
     auto bytes = [](auto& v) { return sizeof(v.front()) * v.capacity(); };
     result.bytes = sizeof(g) + bytes(g.nodes) + bytes(g.children) + bytes(g.types) +
                    bytes(g.instructions) + bytes(g.blocks) + bytes(g.edges) + bytes(g.reads) +
-                   bytes(g.writes) + bytes(g.discards) + bytes(g.outputs);
+                   bytes(g.stores) + bytes(g.writes) + bytes(g.discards) + bytes(g.outputs);
     result.discards = g.discards.size();
     result.complete = g.outputs.size();
-    if (p.issues.empty())
-        return;
+    auto& counts = result.traces;
+    counts.stores = g.stores.size();
     for (auto& issue : p.issues)
         ++result.gaps[issue.message].sites;
     // An unknown effect can influence discard without an explicit discard
@@ -145,8 +145,19 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
     if (result.unresolved_discard)
         for (auto& d : g.discards)
             result.partial_discards += !g.slice(d.effective).complete();
+    for (auto id : g.stores) {
+        auto store = g.slice(id);
+        counts.partial_stores += !store.complete();
+        for (auto i : store.issues)
+            result.gaps.at(p.issues[i].message).store = true;
+    }
     for (auto& o : g.outputs) {
         auto slice = g.slice(o);
+        auto req = slice.requirements;
+        counts.runtime += req.inputs != 0;
+        counts.conditional += req.conditions != 0;
+        counts.bounds += bool(req.conditions & shader::Requirements::bounds);
+        counts.termination += bool(req.conditions & shader::Requirements::termination);
         if (slice.complete())
             continue;
         --result.complete;
@@ -269,6 +280,13 @@ void record(ShaderResults& out, ShaderProgress& p, const Work& w, bool audit) {
     distribution.affected += program.partial != 0;
     ++p.decoded;
     p.graph_bytes += program.bytes;
+    auto& t = program.traces;
+    p.traces.runtime += t.runtime;
+    p.traces.conditional += t.conditional;
+    p.traces.bounds += t.bounds;
+    p.traces.termination += t.termination;
+    p.traces.stores += t.stores;
+    p.traces.partial_stores += t.partial_stores;
     p.complete += program.complete;
     p.partial += program.partial;
     p.no_outputs += !program.complete && !program.partial;

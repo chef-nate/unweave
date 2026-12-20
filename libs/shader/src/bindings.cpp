@@ -178,6 +178,38 @@ void Trace::bindings() {
             issue(g.nodes[uint32_t(h.node)], e.what());
         }
     }
+    auto texture = [&](NodeId id, bool store) {
+        auto args = g.operands(id);
+        try {
+            if (store)
+                require(g[args[3]].kind == Kind::unused && g[args[1]].kind != Kind::undefined &&
+                            g[args[2]].kind != Kind::undefined,
+                        "Expected two texture store coordinates");
+            alternatives(p, args[0], [&](const Handle& h) {
+                auto* r = h.resource ? &p.resources[*h.resource] : nullptr;
+                require(r || h.properties, "Missing texture view");
+                auto kind = ResourceKind(r ? r->binding.kind : h.properties->kind);
+                auto uav = r ? r->binding.category == ResourceClass::uav : h.properties->uav;
+                if (store) {
+                    auto component = r ? r->component : h.properties->component;
+                    require(uav && kind == ResourceKind::Texture2D &&
+                                (component == uint32_t(dx::ComponentType::I32) ||
+                                 component == uint32_t(dx::ComponentType::U32)),
+                            "Expected integer Texture2D UAV");
+                } else
+                    require(!uav && (!r || r->binding.category == ResourceClass::srv) &&
+                                (kind == ResourceKind::Texture2DMS ||
+                                 kind == ResourceKind::Texture2DMSArray),
+                            "Expected multisampled texture SRV");
+            });
+        } catch (const std::runtime_error& e) {
+            issue(g.nodes[uint32_t(id)], e.what());
+        }
+    };
+    for (auto id : positions)
+        texture(id, false);
+    for (auto id : g.stores)
+        texture(id, true);
     for (auto& sample : p.samples) {
         auto& node = g.nodes[uint32_t(sample.node)];
         if (node.issue != UINT32_MAX)

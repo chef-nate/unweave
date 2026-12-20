@@ -26,6 +26,8 @@ static Slice dependencies(const Graph& g, std::span<const NodeId> roots, bool ex
     for (size_t i = 0; i < result.nodes.size(); ++i) {
         auto id = result.nodes[i];
         auto& node = g[id];
+        result.requirements.inputs |= node.requirements.inputs;
+        result.requirements.conditions |= node.requirements.conditions;
         if (node.issue != UINT32_MAX)
             result.issues.push_back(node.issue);
         for (auto child : g.operands(id))

@@ -4,7 +4,12 @@
 #include <unweave/shader_resources.hpp>
 
 namespace unweave {
+struct TraceCounts {
+    // Component requirements overlap both each other and dependency gaps.
+    size_t runtime{}, conditional{}, bounds{}, termination{}, stores{}, partial_stores{};
+};
 struct ShaderProgress {
+    TraceCounts traces;
     size_t memberships{}, selected{}, processed{}, groups{}, unique{}, finished{}, decoded{},
         unsupported{}, malformed{}, failed_entries{}, complete{}, partial{}, discards{}, issues{},
         affected{}, parsed{}, verified{}, legacy{}, reflected{}, missing{}, invalid_stat{},
@@ -57,11 +62,12 @@ struct ShaderResults {
         std::string error;
         bool unsupported{}, finished{};
         size_t complete{}, partial{}, discards{}, bytes{};
+        TraceCounts traces;
         size_t partial_discards{};
         bool unresolved_discard{};
         struct Gap {
             size_t sites{};
-            bool discard{};
+            bool discard{}, store{};
             std::vector<shader::Component> components;
         };
         std::map<std::string, Gap> gaps;

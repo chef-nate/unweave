@@ -31,6 +31,7 @@ enum class Kind : uint8_t {
     handle,
     sample,
     read,
+    store, // Observable DXIL resource write. Operands omit the opcode.
     projection,
     vector,
     table,  // Private scalar array in element order.
@@ -53,10 +54,34 @@ struct ValueType {
     bool operator==(const ValueType&) const = default;
 };
 
+// Local requirements on a node, union of possible requirements on a slice.
+// A consumer checks them on the selected path and visit, even on a complete slice.
+struct Requirements {
+    enum Input : uint8_t {
+        signature = 1,
+        resource = 2,
+        sample_pattern = 4,
+        sample_index = 8,
+        neighbours = 16
+    };
+    enum Condition : uint8_t {
+        undefined = 1,
+        poison = 2,
+        unwritten = 4,
+        bounds = 8,
+        termination = 16,
+        arithmetic = 32,
+        invalid_access = 64
+    };
+    uint8_t inputs{}, conditions{};
+    bool operator==(const Requirements&) const = default;
+};
+
 struct Node {
     Kind kind{};
     bool nuw : 1 {}, nsw : 1 {}, exact : 1 {}, disjoint : 1 {}, nonnegative : 1 {},
         same_sign : 1 {};
+    Requirements requirements;
     uint32_t type{}; // Graph::types
     Site site = UINT32_MAX;
     uint32_t block = UINT32_MAX;
@@ -96,6 +121,7 @@ struct Use {
     uint32_t operand;
 };
 struct Slice {
+    Requirements requirements;
     std::vector<NodeId> nodes;
     std::vector<uint32_t> issues;
     bool complete() const { return issues.empty(); }
@@ -143,6 +169,7 @@ struct Graph {
     std::vector<Block> blocks;
     std::vector<Edge> edges;
     std::vector<Read> reads;
+    std::vector<NodeId> stores; // In static site order. Use the node's block guard.
     std::vector<Write> writes;
     std::vector<Discard> discards;
     std::vector<Output> outputs;

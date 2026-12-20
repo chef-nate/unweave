@@ -95,6 +95,11 @@ int main(int argc, char** argv) {
             "{} programs without output components, {} partial discard sites, {} programs with "
             "unresolved combined discard, {} entries with diagnostics\n",
             a.no_outputs, a.partial_discards, a.unresolved_discard, a.entry_warnings);
+        auto& t = a.traces;
+        std::cout << std::format(
+            "Components with runtime inputs {}, validity conditions {}, bounds {}, termination {}\n"
+            "{} resource writes, {} partial\n",
+            t.runtime, t.conditional, t.bounds, t.termination, t.stores, t.partial_stores);
         for (auto& [name, n] : out.profiles)
             std::cout << std::format(
                 "Profile {} {} programs, {} entries, {} decoded, {} unsupported, {} malformed, {} "

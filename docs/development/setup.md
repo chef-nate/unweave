@@ -109,6 +109,16 @@ execute the body that many times and update phis simultaneously on each
 back edge. A sample in the body is one static site with potentially
 different coordinates on each visit. Other cycles remain unresolved.
 
+A slice reports three independent facts. `complete()` means all demanded
+symbolic dependencies were recovered. `requirements.inputs` and
+`requirements.conditions` are bit masks from `Requirements`. The same
+fields on a node describe its local contribution. A slice unions possible
+requirements, including alternatives. Check the actual path before using a
+value. A complete slice can require resources, a sample pattern or adjacent
+pixel inputs. Undef, poison, unwritten and arithmetic preconditions are
+distinct. These flags identify checks for a consumer, without evaluating
+them or proving the shader free of undefined behaviour.
+
 Use `graph.slice(root)` on an `Output` to visit all three roots together.
 Use `graph[id]` and `graph.operands(id)` at any retained node.
 `graph.types[node.type]` gives the display name, numeric scalar category,
@@ -132,6 +142,9 @@ shared program, keyed by the program and the relevant node or use.
 | DXIL math or input | The node retains the opcode separately. Input arguments are element ID, row, column and vertex axis. An omitted optional slot has kind `unused`. |
 | Select or phi | Select has condition, true value, false value. Phi has alternating guard and value pairs. An edge retains source reachability, then test and case operands when applicable. |
 | Sample | Texture handle, sampler handle, four coordinates, three offsets, then opcode-specific arguments. For SampleBias the final two are bias and clamp. TextureGather has two offsets followed by a channel. Projections 0–3 share the occurrence and 4 is status. |
+| DXIL 75 | Multisampled texture handle and sample number. Project x or y from the external sample position. |
+| DXIL 130 / 131 | Float to low-half bits or low-half bits to float, retaining the legacy conversion opcode. |
+| Store | `graph.stores` indexes guarded resource writes, independent of output selection and discard. For pixel TextureStore.i32 the operands are the UAV handle, three coordinate slots, four values and mask. The supported Texture2D form has an unused third coordinate. |
 | Handle | Descriptor index expression, or source handle for an annotation. Follow select and phi alternatives with their guards. Direct `Sample::texture` and `Sample::sampler` indices into `Program::handles` are independent and optional. |
 | Read | Handle and ordered address operands. `Read::byte_offset(graph, lane)` returns a known byte location for an enabled lane. Dynamic indices stay in the graph. Typed element indices and texels require view information. |
 

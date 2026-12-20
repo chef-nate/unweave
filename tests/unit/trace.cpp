@@ -419,6 +419,75 @@ declare %dx.types.ResRet.f32 @dx.op.rawBufferLoad.f32(i32,%dx.types.Handle,i32,i
 !19 = !{i32 2,ptr undef,!"structured",i32 0,i32 7,i32 2,i32 12,i32 0,!20}
 !20 = !{i32 1,i32 32}
 )";
+void texture_effects() {
+    std::string declarations = R"(
+%dx.types.Handle = type { ptr }
+%dx.types.SamplePos = type {float,float}
+declare %dx.types.Handle @dx.op.createHandle(i32,i8,i32,i32,i1)
+declare %dx.types.SamplePos @dx.op.texture2DMSGetSamplePosition(i32,%dx.types.Handle,i32)
+declare float @dx.op.legacyF16ToF32(i32,i32)
+declare i32 @dx.op.legacyF32ToF16(i32,float)
+declare void @dx.op.textureStore.i32(i32,%dx.types.Handle,i32,i32,i32,i32,i32,i32,i32,i8)
+!dx.resources = !{!10}
+!10 = !{!11,!12,null,null}
+!11 = !{!13}
+!12 = !{!14}
+!13 = !{i32 0,ptr undef,!"ms",i32 0,i32 4,i32 1,i32 3,i32 4,!15}
+!14 = !{i32 0,ptr undef,!"dst",i32 0,i32 1,i32 1,i32 2,i1 false,i1 false,i1 false,!16}
+!15 = !{i32 0,i32 9}
+!16 = !{i32 0,i32 5}
+)";
+    std::string body = R"(
+ %src = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 0,i32 4,i1 false)
+ %dst = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 1,i32 0,i32 1,i1 false)
+ %pos = call %dx.types.SamplePos @dx.op.texture2DMSGetSamplePosition(i32 75,%dx.types.Handle %src,i32 3)
+ %y = extractvalue %dx.types.SamplePos %pos,1
+ %half = call i32 @dx.op.legacyF32ToF16(i32 130,float %y)
+ %f = call float @dx.op.legacyF16ToF32(i32 131,i32 %half)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %f)
+ br i1 %test,label %store,label %exit
+store:
+ call void @dx.op.textureStore.i32(i32 67,%dx.types.Handle %dst,i32 4,i32 7,i32 undef,i32 %half,i32 1,i32 2,i32 3,i8 15)
+ br label %exit
+exit:
+ ret void
+)";
+    auto p = trace(shader(body, declarations));
+    auto& g = p->graph;
+    auto f = out(g, 0).value, half = g.operands(f)[0], y = g.operands(half)[0],
+         pos = g.operands(y)[0];
+    check(p->issues.empty() && g[f].dxil == 131 && g[half].dxil == 130 &&
+              g[y].kind == Kind::projection && g[y].index == 1 && g[pos].dxil == 75 &&
+              g[g.operands(pos)[1]].bits == 3 &&
+              g.slice(f).requirements.inputs ==
+                  (Requirements::resource | Requirements::sample_pattern) &&
+              !g.slice(f).requirements.conditions,
+          "Lost sample position, projection or legacy conversion");
+    auto id = g.stores.at(0);
+    auto args = g.operands(id);
+    auto effect = g.slice(id);
+    check(g[id].kind == Kind::store && g[id].dxil == 67 && args.size() == 9 &&
+              args[0] == p->handles.at(1).node && g[args[1]].bits == 4 && g[args[2]].bits == 7 &&
+              g[args[3]].kind == Kind::unused && args[4] == half && g[args[8]].bits == 15 &&
+              effect.complete() && (effect.requirements.inputs & Requirements::signature) &&
+              !effect.requirements.conditions && g.slice(g.discarded).complete() &&
+              !g[g.discarded].bits,
+          "Lost guarded store payload or introduced discard");
+    for (auto [from, to] : {std::pair{"i32 75,", "i32 76,"},
+                            {"i32 130,", "i32 131,"},
+                            {"i32 131,", "i32 130,"},
+                            {"i8 15)", "i8 3)"}}) {
+        auto bad = body;
+        bad.replace(bad.find(from), std::string_view(from).size(), to);
+        check(!analyse(shader(bad, declarations)), "Accepted malformed operation");
+    }
+    body.replace(body.find("67,%dx.types.Handle %dst"), 24, "67,%dx.types.Handle %src");
+    auto wrong = trace(shader(body, declarations));
+    auto& h = wrong->graph;
+    check(!h.slice(h.stores.at(0)).complete() && h.slice(out(h, 0)).complete() &&
+              h.slice(h.discarded).complete(),
+          "Wrong UAV class escaped or tainted independent roots");
+}
 void queries() {
     auto p = trace(shader(R"(
  %a = call %dx.types.Handle @dx.op.createHandle(i32 57,i8 0,i32 0,i32 4,i1 false)
@@ -570,6 +639,7 @@ void fixture::trace_tests() {
     depth();
     vectors();
     numerical_flags();
+    texture_effects();
     queries();
     accesses();
     packing();

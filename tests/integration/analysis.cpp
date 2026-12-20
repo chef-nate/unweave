@@ -219,14 +219,12 @@ int main() try {
                       .member = "1E6BF7B93DF10C2BC43B07E8F56ABE36354683F4"});
     auto& stats = store.progress.analysis;
     check(!store.error && stats.decoded == 1 && stats.no_outputs == 1 && !stats.partial &&
-              !stats.discards && stats.unresolved_discard == 1 &&
-              store.analysis.programs.at(0).gaps.at("Unresolved discard effect").discard,
-          "Lost possible discard in a shader with no output signature");
+              !stats.discards && !stats.unresolved_discard && !stats.issues &&
+              stats.traces.stores == 1 && !stats.traces.partial_stores,
+          "Outputless UAV clear lost its write or acquired a discard");
 #ifdef CHECK_DASHBOARD
     auto rows = dashboard::shader_results(store);
-    check(rows.records.at(0).cause == "Partial" &&
-              rows.records[0].reason.contains("affects discard"),
-          "Unresolved shader shown as complete");
+    check(rows.records.at(0).cause == "Complete", "Known write shown as a possible discard");
 #endif
 } catch (const std::exception& e) {
     std::cerr << e.what() << "\n";

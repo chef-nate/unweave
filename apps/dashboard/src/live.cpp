@@ -116,18 +116,27 @@ Explorer shader_results(const unweave::Run& run) {
                 if (program->unsupported)
                     status = "Unsupported";
                 else if (reason.empty()) {
-                    status = program->partial || program->unresolved_discard ? "Partial"
-                             : !program->gaps.empty()                        ? "Issues"
-                             : !e.diagnostics.empty()                        ? "Metadata"
-                                                                             : "Complete";
+                    status = program->partial || program->unresolved_discard ||
+                                     program->traces.partial_stores
+                                 ? "Partial"
+                             : !program->gaps.empty() ? "Issues"
+                             : !e.diagnostics.empty() ? "Metadata"
+                                                      : "Complete";
                     detail = std::format("P{} · {} complete, {} partial, {} discards ({} partial)",
                                          *e.program, program->complete, program->partial,
                                          program->discards, program->partial_discards);
+                    auto& t = program->traces;
+                    detail += std::format(" · {} runtime, {} conditional ({} bounds, {} "
+                                          "termination) · {} resource writes ({} partial)",
+                                          t.runtime, t.conditional, t.bounds, t.termination,
+                                          t.stores, t.partial_stores);
                     for (auto& [message, gap] : program->gaps) {
                         if (!reason.empty())
                             reason += " · ";
                         reason += std::format("{} ({} sites, {} components)", message, gap.sites,
                                               gap.components.size());
+                        if (gap.store)
+                            reason += " · affects resource write";
                         if (gap.discard)
                             reason += " · affects discard";
                         for (auto c : gap.components)
@@ -318,6 +327,10 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
             {"Decoded / unsupported", std::format("{} / {}", m.decoded, m.unsupported)},
             {"Malformed / entry errors", std::format("{} / {}", m.malformed, m.failed_entries)},
             {"Components full / partial", std::format("{} / {}", m.complete, m.partial)},
+            {"Runtime / conditional",
+             std::format("{} / {}", m.traces.runtime, m.traces.conditional)},
+            {"Resource writes / partial",
+             std::format("{} / {}", m.traces.stores, m.traces.partial_stores)},
             {"Discard sites / partial", std::format("{} / {}", m.discards, m.partial_discards)},
             {"STAT read / missing / failed",
              std::format("{} / {} / {}", m.reflected, m.missing, m.invalid_stat)}};

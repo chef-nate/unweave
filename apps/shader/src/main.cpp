@@ -50,10 +50,30 @@ int main(int argc, char** argv) {
     for (auto& input : p.inputs)
         std::cout << std::format("Input {} {} rows {} columns {}\n", input.id, input.name,
                                  input.rows, input.columns);
+    auto status = [](const Slice& s) {
+        std::string result = s.complete() ? "complete" : "partial";
+        auto req = s.requirements;
+        if (req.inputs)
+            result += " runtime";
+        for (auto [flag, name] : {std::pair{Requirements::bounds, "bounds"},
+                                  {Requirements::termination, "termination"},
+                                  {Requirements::undefined, "undef"},
+                                  {Requirements::poison, "poison"},
+                                  {Requirements::unwritten, "unwritten"},
+                                  {Requirements::arithmetic, "arithmetic"},
+                                  {Requirements::invalid_access, "invalid-access"}})
+            if (req.conditions & flag)
+                result += std::string(" ") + name;
+        return result;
+    };
+    for (auto id : g.stores)
+        std::cout << std::format("Resource write #{} opcode {} guard %{} {}\n", g[id].site,
+                                 g[id].dxil, uint32_t(g.blocks[g[id].block].guard),
+                                 status(g.slice(id)));
     for (auto& d : g.discards)
         std::cout << std::format("Discard #{} predicate %{} guard %{} effective %{} {}\n", d.site,
                                  uint32_t(d.predicate), uint32_t(d.guard), uint32_t(d.effective),
-                                 g.slice(d.effective).complete() ? "complete" : "partial");
+                                 status(g.slice(d.effective)));
     if (!g.slice(g.discarded).complete())
         std::cout << "Combined discard partial\n";
     for (auto& o : g.outputs) {
@@ -65,7 +85,7 @@ int main(int argc, char** argv) {
                 inputs.insert(g[child].index);
         std::cout << std::format("Output {}[{}].{} value %{} written %{} visible %{} {} inputs",
                                  c.element, c.row, c.column, uint32_t(o.value), uint32_t(o.written),
-                                 uint32_t(o.visible), slice.complete() ? "complete" : "partial");
+                                 uint32_t(o.visible), status(slice));
         for (auto id : inputs)
             std::cout << " " << id;
         for (auto id : slice.issues)

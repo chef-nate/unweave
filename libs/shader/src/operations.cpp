@@ -248,6 +248,8 @@ bool check_math(CallBase& c, Op op) {
 bool optional_slot(const Node& n, unsigned i, unsigned count) {
     if (n.kind == Kind::dxil && Op(n.dxil) == Op::GetDimensions)
         return i == 2;
+    if (n.kind == Kind::store)
+        return i == operand::kTextureStoreCoord2OpIdx;
     if (n.kind == Kind::input)
         return i == 4; // Vertex axis.
     if (n.kind == Kind::read) {
@@ -426,6 +428,52 @@ void Trace::operations() {
                 "Invalid DXIL operation");
         auto op = Op(constant(call->getArgOperand(operand::kOpcodeIdx), 32));
         auto [name, overload] = fn->getName().drop_front(6).split('.');
+        if (op == Op::LegacyF16ToF32 || op == Op::LegacyF32ToF16 || name == "legacyF16ToF32" ||
+            name == "legacyF32ToF16") {
+            bool pack = op == Op::LegacyF32ToF16;
+            require((pack || op == Op::LegacyF16ToF32) && call->arg_size() == 2 &&
+                        fn->getName() == (pack ? "dx.op.legacyF32ToF16" : "dx.op.legacyF16ToF32") &&
+                        (pack ? call->getType()->isIntegerTy(32) &&
+                                    call->getArgOperand(1)->getType()->isFloatTy()
+                              : call->getType()->isFloatTy() &&
+                                    call->getArgOperand(1)->getType()->isIntegerTy(32)),
+                    "Invalid legacy half conversion");
+            auto id = value(call);
+            g.nodes[uint32_t(id)].kind = Kind::dxil;
+            continue;
+        }
+        if (op == Op::Texture2DMSGetSamplePosition || name == "texture2DMSGetSamplePosition") {
+            require(op == Op::Texture2DMSGetSamplePosition &&
+                        fn->getName() == "dx.op.texture2DMSGetSamplePosition" &&
+                        call->arg_size() == 3 && call->getArgOperand(2)->getType()->isIntegerTy(32),
+                    "Invalid multisample query");
+            handle_type(call->getArgOperand(1)->getType());
+            for (auto* field : structure(call->getType(), "dx.types.SamplePos", 2)->elements())
+                require(field->isFloatTy(), "Invalid multisample result");
+            auto id = value(call);
+            g.nodes[uint32_t(id)].kind = Kind::dxil;
+            positions.push_back(id);
+            continue;
+        }
+        if (op == Op::TextureStore || name == "textureStore") {
+            require(op == Op::TextureStore && name == "textureStore" && call->arg_size() == 10 &&
+                        call->getType()->isVoidTy(),
+                    "Invalid texture store");
+            if (fn->getName() != "dx.op.textureStore.i32" || p.stage != Stage::pixel) {
+                unknown(*call);
+                continue;
+            }
+            handle_type(call->getArgOperand(1)->getType());
+            for (unsigned i = 2; i < 9; ++i)
+                require(call->getArgOperand(i)->getType()->isIntegerTy(32),
+                        "Invalid texture store operand");
+            require(constant(call->getArgOperand(operand::kTextureStoreMaskOpIdx), 8) == 15,
+                    "Invalid texture store mask");
+            auto id = value(call);
+            g.nodes[uint32_t(id)].kind = Kind::store;
+            g.stores.push_back(id);
+            continue;
+        }
         auto sample = std::ranges::find(sample_ops, name, &SampleOp::name);
         if (sample != std::end(sample_ops)) {
             auto& s = p.samples.emplace_back(site, uint32_t(op));
@@ -522,6 +570,23 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
     bool dxil = fn && fn->getName().starts_with("dx.op.");
     if (dxil)
         n.dxil = constant(c.getArgOperand(0), 32);
+    if (n.kind == Kind::input) {
+        n.requirements.inputs = Requirements::signature;
+        if (!llvm::isa<llvm::ConstantInt>(c.getArgOperand(2)))
+            n.requirements.conditions |= Requirements::bounds;
+    }
+    if (n.kind == Kind::sample || n.kind == Kind::read || n.kind == Kind::store ||
+        n.kind == Kind::handle)
+        n.requirements.inputs = Requirements::resource;
+    if (n.kind == Kind::sample && (Op(n.dxil) == Op::Sample || Op(n.dxil) == Op::SampleBias ||
+                                   Op(n.dxil) == Op::SampleCmp || Op(n.dxil) == Op::SampleCmpBias))
+        n.requirements.inputs |= Requirements::neighbours;
+    if (n.kind == Kind::dxil) {
+        if (Op(n.dxil) == Op::Texture2DMSGetSamplePosition)
+            n.requirements.inputs = Requirements::sample_pattern;
+        else if (Op(n.dxil) == Op::SampleIndex)
+            n.requirements.inputs = Requirements::sample_index;
+    }
     if (n.kind == Kind::handle) {
         auto& h = p.handles[n.index];
         unsigned i = h.origin == Origin::range_id  ? operand::kCreateHandleResIndexOpIdx
@@ -529,6 +594,8 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
                                                    : 1;
         if (h.origin != Origin::annotation && !h.index && !h.dynamic_index)
             issue(n, "Unresolved descriptor index");
+        if (h.dynamic_index)
+            n.requirements.conditions |= Requirements::bounds;
         args.push_back(value(c.getArgOperand(i)));
         return;
     }
@@ -541,9 +608,11 @@ void Trace::call(CallBase& c, Node& n, Args& args) {
             args.push_back(value(arg));
     }
     if (n.kind == Kind::dxil || n.kind == Kind::input || n.kind == Kind::sample ||
-        n.kind == Kind::read)
+        n.kind == Kind::read || n.kind == Kind::store)
         return;
     if (dxil && check_math(c, Op(n.dxil))) {
+        if (Op(n.dxil) >= Op::DerivCoarseX && Op(n.dxil) <= Op::DerivFineY)
+            n.requirements.inputs = Requirements::neighbours;
         n.kind = Kind::dxil;
         return;
     }

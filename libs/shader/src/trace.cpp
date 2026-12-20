@@ -59,6 +59,19 @@ NodeId Trace::unused_slot(llvm::Type* ty) {
 
 void Trace::assign(NodeId id, Node node, ArrayRef<NodeId> args) {
     require(g.children.size() + args.size() <= UINT32_MAX, "Too many computation operands");
+    switch (node.kind) {
+    case Kind::undefined:
+        node.requirements.conditions |= Requirements::undefined;
+        break;
+    case Kind::poison:
+        node.requirements.conditions |= Requirements::poison;
+        break;
+    case Kind::unwritten:
+        node.requirements.conditions |= Requirements::unwritten;
+        break;
+    default:
+        break;
+    }
     node.first = uint32_t(g.children.size());
     node.count = uint32_t(args.size());
     g.children.insert(g.children.end(), args.begin(), args.end());
@@ -270,6 +283,12 @@ void Trace::instruction(llvm::Instruction* inst, Node& n, ArrayRef<unsigned> pat
         op.lanes = vector->getNumElements();
     if (auto* exact = llvm::dyn_cast<llvm::PossiblyExactOperator>(inst))
         n.exact = exact->isExact();
+    if (n.nuw || n.nsw || n.exact || n.disjoint || n.nonnegative || n.same_sign ||
+        inst->isShift() || inst->isIntDivRem() ||
+        llvm::isa<llvm::FPToSIInst, llvm::FPToUIInst>(inst))
+        n.requirements.conditions |= Requirements::arithmetic;
+    if (llvm::isa<llvm::ExtractElementInst, llvm::InsertElementInst>(inst))
+        n.requirements.conditions |= Requirements::bounds;
     auto it = std::ranges::find(g.instructions, op);
     n.index = uint32_t(it - g.instructions.begin());
     if (it == g.instructions.end())
