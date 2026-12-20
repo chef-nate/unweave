@@ -35,7 +35,7 @@ enum class Kind : uint8_t {
     projection,
     vector,
     table,  // Private scalar array in element order.
-    lookup, // Table followed by its dynamic i32 index.
+    lookup, // Dynamic: table and i32 index. Fixed: only the selected value.
     select,
     phi,
     edge,
@@ -80,7 +80,7 @@ struct Requirements {
 struct Node {
     Kind kind{};
     bool nuw : 1 {}, nsw : 1 {}, exact : 1 {}, disjoint : 1 {}, nonnegative : 1 {},
-        same_sign : 1 {};
+        same_sign : 1 {}, inbounds : 1 {}, nusw : 1 {};
     Requirements requirements;
     uint32_t type{}; // Graph::types
     Site site = UINT32_MAX;
@@ -90,8 +90,9 @@ struct Node {
     uint32_t dxil{};             // DXIL opcode for a dx.op call.
     // Instruction, handle, sample, read or edge table index. For a projection,
     // the field/lane number. For an input, the signature element ID.
+    // Table: first definition site. Lookup: table NodeId, including on fixed loads.
     uint32_t index{};
-    uint32_t lane = UINT32_MAX; // Scalarised vector operation.
+    uint32_t lane = UINT32_MAX; // Scalarised vector operation or fixed table lane.
     uint64_t bits{};            // Exact scalar constant representation.
     bool operator==(const Node&) const = default;
 };
@@ -169,7 +170,9 @@ struct Graph {
     std::vector<Block> blocks;
     std::vector<Edge> edges;
     std::vector<Read> reads;
-    std::vector<NodeId> stores; // In static site order. Use the node's block guard.
+    uint32_t index_bits{};         // Address-space-zero GEP index width.
+    std::vector<Site> definitions; // Per table element. UINT32_MAX for a constant initializer.
+    std::vector<NodeId> stores;    // In static site order. Use the node's block guard.
     std::vector<Write> writes;
     std::vector<Discard> discards;
     std::vector<Output> outputs;

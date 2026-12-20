@@ -12,8 +12,9 @@ using llvm::ArrayRef;
 using llvm::Value;
 
 Trace::Trace(llvm::Function& function, Program& program, std::span<const Component> selected)
-    : entry(function), p(program), g(p.graph), selected(selected) {
+    : entry(function), dom(entry), p(program), g(p.graph), selected(selected) {
     auto& context = entry.getContext();
+    g.index_bits = entry.getDataLayout().getIndexSizeInBits(0);
     boolean = type(llvm::Type::getInt1Ty(context));
     yes = value(llvm::ConstantInt::getTrue(context));
     no = value(llvm::ConstantInt::getFalse(context));
@@ -330,7 +331,7 @@ bool Trace::lookup(llvm::LoadInst& load, Node& n, Args& args) {
     auto* global = llvm::dyn_cast<llvm::GlobalVariable>(base);
     auto* slot = llvm::dyn_cast<llvm::AllocaInst>(base);
     auto* ty = load.getType();
-    if (!load.isSimple() || load.getPointerAddressSpace() ||
+    if (!load.isSimple() || load.getPointerAddressSpace() || g.index_bits < 32 ||
         (!ty->isFloatTy() && !ty->isIntegerTy(32)))
         return false;
     if (global ? (!global->hasLocalLinkage() || global->isExternallyInitialized())
@@ -344,7 +345,8 @@ bool Trace::lookup(llvm::LoadInst& load, Node& n, Args& args) {
     auto [it, fresh] = tables.try_emplace(base, NodeId::none);
     if (fresh) {
         llvm::SmallVector<llvm::StoreInst*> stores(array->getNumElements(), nullptr);
-        Site earliest = UINT32_MAX;
+        llvm::SmallVector<llvm::LoadInst*> reads;
+        llvm::StoreInst* latest = nullptr;
         auto check = [&](Value* address, llvm::ConstantInt* index) {
             for (auto* u : address->users()) {
                 if (address == base && llvm::isa<llvm::GEPOperator>(u))
@@ -355,19 +357,23 @@ bool Trace::lookup(llvm::LoadInst& load, Node& n, Args& args) {
                 if (auto* read = llvm::dyn_cast<llvm::LoadInst>(inst)) {
                     if (!read->isSimple() || read->getType() != ty)
                         return false;
-                    if (read->getParent() == &entry.getEntryBlock())
-                        earliest = std::min(earliest, sites.at(read));
+                    reads.push_back(read);
                     continue;
                 }
                 auto* write = llvm::dyn_cast<llvm::StoreInst>(inst);
                 if (!write || !index || !write->isSimple() ||
                     write->getValueOperand()->getType() != ty ||
-                    write->getParent() != &entry.getEntryBlock() ||
-                    index->getZExtValue() >= stores.size())
+                    !block_ids.contains(write->getParent()) ||
+                    g.blocks[block_ids.at(write->getParent())].cycle != Block::Cycle::none ||
+                    !dom.dominates(write, &load) || index->getZExtValue() >= stores.size())
                     return false;
                 auto& last = stores[index->getZExtValue()];
-                if (!last || last->comesBefore(write))
+                // Dominators of this load form a chain, including instruction
+                // order within a block. Module layout need not follow that chain.
+                if (!last || dom.dominates(last, write))
                     last = write;
+                if (!latest || dom.dominates(latest, write))
+                    latest = write;
             }
             return true;
         };
@@ -387,9 +393,13 @@ bool Trace::lookup(llvm::LoadInst& load, Node& n, Args& args) {
         auto* init = global && global->isConstant() && global->hasInitializer()
                          ? global->getInitializer()
                          : nullptr;
-        for (auto* store : stores)
-            if (store ? sites.at(store) >= earliest : !init)
-                return false;
+        // One immutable snapshot is sufficient only if no read can see a
+        // different version. The use walk rejected aliases and cyclic stores.
+        if ((!init && std::ranges::contains(stores, nullptr)) ||
+            (latest && (init || !std::ranges::all_of(reads, [&](auto* read) {
+                            return dom.dominates(latest, read);
+                        }))))
+            return false;
         Args elements;
         for (unsigned i = 0; i < stores.size(); ++i) {
             auto* element = stores[i] ? stores[i]->getValueOperand() : init->getAggregateElement(i);
@@ -397,22 +407,38 @@ bool Trace::lookup(llvm::LoadInst& load, Node& n, Args& args) {
                 return false;
             elements.push_back(value(element));
         }
-        it->second = add({.kind = Kind::table, .type = type(array)}, elements);
+        require(g.definitions.size() + stores.size() <= UINT32_MAX, "Too many table elements");
+        auto first = uint32_t(g.definitions.size());
+        for (auto* store : stores)
+            g.definitions.push_back(store ? sites.at(store) : UINT32_MAX);
+        it->second = add({.kind = Kind::table, .type = type(array), .index = first}, elements);
     }
     auto table = it->second;
     if (table == NodeId::none)
         return false;
-    Value* index = gep ? gep->getOperand(2) : nullptr;
+    n.kind = Kind::lookup;
+    n.index = uint32_t(table);
+    n.inbounds = gep && gep->isInBounds();
+    n.nusw = gep && gep->hasNoUnsignedSignedWrap();
+    n.nuw = gep && gep->hasNoUnsignedWrap();
+    auto* index = gep ? gep->getOperand(2) : nullptr;
     if (!index || llvm::isa<llvm::ConstantInt>(index)) {
         auto lane = index ? llvm::cast<llvm::ConstantInt>(index)->getZExtValue() : 0;
-        if (lane >= array->getNumElements())
-            return false;
-        args.push_back(g.operands(table)[lane]);
-    } else {
-        n.kind = Kind::lookup;
-        args.push_back(table);
-        args.push_back(value(index));
+        if (lane < array->getNumElements()) {
+            n.lane = uint32_t(lane);
+            args.push_back(g.operands(table)[lane]);
+            return true;
+        }
+        // An unflagged narrow GEP can wrap. Do not infer a selected lane.
+        issue(n, "Private table index outside extent");
+        n.requirements.conditions |= Requirements::invalid_access;
     }
+    args.push_back(table);
+    args.push_back(value(index));
+    auto range = llvm::computeConstantRangeIncludingKnownBits(
+        index, false, llvm::SimplifyQuery(entry.getDataLayout(), &load));
+    if (!range.getUnsignedMax().ult(array->getNumElements()))
+        n.requirements.conditions |= Requirements::bounds;
     return true;
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "decode.hpp"
+#include <llvm/IR/Dominators.h>
 #include <llvm/IR/Instructions.h>
 
 namespace unweave::shader {
@@ -12,6 +13,7 @@ class Trace {
     using Args = llvm::SmallVector<NodeId, 6>;
     using Key = std::pair<llvm::Value*, Path>;
     llvm::Function& entry;
+    llvm::DominatorTree dom;
     Program& p;
     Graph& g;
     std::span<const Component> selected;

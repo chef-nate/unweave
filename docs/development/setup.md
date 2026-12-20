@@ -158,9 +158,20 @@ A trace preserves numerical operations without evaluating them.
 Iteration, opaque call effects, UAV dependencies and uncertain memory
 accesses can leave reachable issues. The tracer recognizes proven same-block native scalar
 stack stores and fully initialized private i32 or float arrays of up to
-4,096 elements. A `table` holds ordered element values. A dynamic `lookup`
-takes the table and index. A fixed load depends on just its selected
-element. Derivatives retain the DXIL opcode and source. Neighbouring pixel
+4,096 elements. A `table` holds element values in subscript order.
+`graph.definitions[table.index + lane]` gives the last store site or
+`UINT32_MAX` for a constant initializer. The proof requires nonescaping
+storage and a common snapshot. All stores must be fixed, outside cycles
+and dominate every read. Branch-local definitions without that proof
+remain partial.
+
+A dynamic `lookup` takes the table and i32 index. Preserve GEP sign
+extension, address-space-zero index width (`graph.index_bits`), scaling
+by four and `inbounds`, `nusw` and `nuw` promises before checking the
+element extent. A possible invalid access carries a bounds requirement.
+An out-of-extent constant subscript remains partial. A fixed lookup has
+just the selected value as child, keeps its lane and refers back to the
+table by `NodeId(node.index)` without pulling in unrelated elements. Derivatives retain the DXIL opcode and source. Neighbouring pixel
 values, sample indices, resource dimensions and texture gathers remain
 runtime inputs or operations.
 

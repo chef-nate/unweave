@@ -379,6 +379,82 @@ void tables() {
 )"));
     check(!unsafe->graph.slice(out(unsafe->graph, 0).value).complete(), "Forwarded a later write");
 }
+void snapshots() {
+    auto p = trace(shader(R"(
+ %a = alloca [2 x float]
+ %b = getelementptr [2 x float], ptr %a, i32 0, i32 1
+ br i1 %test, label %skip, label %init
+skip:
+ br label %init
+init:
+ %field = phi float [ undef, %skip ], [ %u, %entry ]
+ store float %field, ptr %a
+ store float 1.0, ptr %b
+ br label %last
+read:
+ %i = bitcast float %u to i32
+ %ptr = getelementptr inbounds [2 x float], ptr %a, i32 0, i32 %i
+ %v = load float, ptr %ptr
+ %fixed = load float, ptr %b
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %v)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %fixed)
+ ret void
+last:
+ store float -0.0, ptr %b
+ br label %read
+)"));
+    auto& g = p->graph;
+    auto v = out(g, 0).value, fixed = out(g, 1).value;
+    auto table = g.operands(v)[0];
+    auto lanes = g.operands(table);
+    auto s = g.slice(v);
+    check(s.complete() && g[v].inbounds && g.index_bits == 32 && lanes.size() == 2 &&
+              g[lanes[0]].kind == Kind::phi && g[lanes[1]].bits == 0x80000000 &&
+              g.definitions.at(g[table].index + 1) > g[v].site &&
+              s.requirements.conditions == (Requirements::bounds | Requirements::undefined) &&
+              g[fixed].lane == 1 && NodeId(g[fixed].index) == table &&
+              g.operands(fixed)[0] == lanes[1] && !g.slice(fixed).requirements.conditions,
+          "Lost reaching definition, guard or array validity");
+    for (std::string index : {"2", "3", "-1"}) {
+        auto bad = trace(shader(R"(
+ %a = alloca [2 x float]
+ %b = getelementptr [2 x float], ptr %a, i32 0, i32 1
+ store float 0.0, ptr %a
+ store float 1.0, ptr %b
+ %p = getelementptr inbounds [2 x float], ptr %a, i32 0, i32 )" +
+                                index + R"(
+ %v = load float, ptr %p
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %v)
+ ret void
+)"));
+        auto invalid = bad->graph.slice(out(bad->graph, 0));
+        check(!invalid.complete() &&
+                  (invalid.requirements.conditions & Requirements::invalid_access),
+              "Invalid array access accepted");
+    }
+    for (std::string extra :
+         {"", "store float 1.0, ptr %a",
+          "%alias = select i1 %test, ptr %a, ptr %b\n store float %u, ptr %alias"}) {
+        auto bad = trace(shader(R"(
+ %a = alloca [2 x float]
+ %b = getelementptr [2 x float], ptr %a, i32 0, i32 1
+ store float %u, ptr %b
+)" + extra + R"(
+ br i1 %test, label %write, label %read
+write:
+ store float 0.0, ptr %a
+ br label %read
+read:
+ %v = load float, ptr %a
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 0,float %v)
+ call void @dx.op.storeOutput.f32(i32 5,i32 0,i32 0,i8 1,float %u)
+ ret void
+)"));
+        auto& h = bad->graph;
+        check(!h.slice(out(h, 0)).complete() && h.slice(out(h, 1)).complete(),
+              "Skipped, conflicting or escaping initialization");
+    }
+}
 void depth() {
     std::string body = "%v0 = fmul float %u, %u\n";
     for (unsigned i = 1; i <= 300; ++i)
@@ -636,6 +712,7 @@ void fixture::trace_tests() {
     cycles();
     effects();
     tables();
+    snapshots();
     depth();
     vectors();
     numerical_flags();

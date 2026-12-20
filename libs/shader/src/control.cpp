@@ -41,7 +41,6 @@ unsigned fixed_visits(llvm::Loop& loop, llvm::ScalarEvolution& se) {
 }
 } // namespace
 void Trace::control() {
-    llvm::DominatorTree dom(entry);
     llvm::PostDominatorTree post(entry);
     llvm::LoopInfo loops(dom);
     Site site = 0;
