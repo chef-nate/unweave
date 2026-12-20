@@ -16,13 +16,22 @@ bool Dashboard::handle(Event e) {
     if (e == Event::Character("x"))
         state.cancel = state.running();
     if (!state.running()) {
-        if (e == Event::Character("r"))
-            state.start = true;
-        if (e == Event::Character("m") && !state.browsing && !state.maps.empty()) {
-            state.mode = Mode::maps;
-            state.query.clear();
-            state.match_maps();
-            edit(state.query);
+        if (e == Event::Character("r")) {
+            if (state.request.discovery())
+                state.discover = true;
+            else
+                state.start = true;
+            return true;
+        }
+        if (e == Event::Character("M") || (e == Event::Character("m") && !state.browsing)) {
+            if (state.maps.empty())
+                state.discover = true;
+            else
+                open_picker();
+            return true;
+        }
+        if (state.page_count && (e == Event::Character("[") || e == Event::Character("]"))) {
+            state.switch_item = e == Event::Character("[") ? -1 : 1;
             return true;
         }
     }
@@ -34,7 +43,7 @@ bool Dashboard::handle(Event e) {
         state.mode = Mode::search;
         state.query = state.browsing ? x.search : state.log_search;
         edit(state.query);
-    } else if (e == Event::Character("i"))
+    } else if (e == Event::Character("i") && !state.running() && (!state.page_count || state.item))
         state.show(x.extraction && state.page != Page::shaders ? Page::assets : Page::shaders,
                    true);
     else if (e == Event::Character("e") && state.browsing && (x.extraction || x.shaders)) {
@@ -60,6 +69,7 @@ bool Dashboard::handle(Event e) {
     else if (e == Event::Home || e == Event::End)
         select_row((e == Event::Home ? -1 : 1) *
                    std::max({int(pages.size()), int(state.causes.size()),
+                             int(state.report[state.page].counts.size()),
                              int(state.report[Page::assets].phases.size()), x.count(),
                              int(x.rules.size()), int(state.events.size())}));
     else if (e == Event::PageUp || e == Event::PageDown)

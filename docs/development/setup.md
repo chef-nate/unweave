@@ -362,9 +362,8 @@ The returned `items` keep per-map progress and errors after release.
 - Check `processed`, per-entry errors, diagnostics, program errors and
   `gaps`. Cancellation can leave unprocessed entries. Each gap lists affected
   components. Summary mode (the default) releases computations and keeps
-  associations, counts and diagnostics. The dashboard always uses this mode.
-  For headless retained-memory measurements, place `--retain` before the
-  workload option. Full-cook retention can require many GiB.
+  associations, counts and diagnostics. Both applications default to summary mode.
+  Use `--retain` to measure retained memory during analysis. Full-cook retention can require many GiB.
 
 See [the measured audit](../research/dxil-tracing.md#phase-2c-cook-audit)
 for scope and remaining limitations.
@@ -392,18 +391,28 @@ the environment or positional paths and an optional
 `--map /Game/Maps/Ascent/Ascent` to run a world directly with all serialized streams.
 A physical game map path from discovery also works.
 
-Pass `--workers N` before `--map` to set the native mesh validation and shader analysis budget
-(1–32, including the caller). The default is one. Provider access stays serial.
+With no workload, discovery opens a centred **Run setup** dialog.
+Options such as `--workers 4 --until extract` preconfigure it. An explicit
+workload starts immediately. Type to narrow the map list, then use ↑ ↓,
+Home, End or Page Up/Down. Choose by exact package path. The list starts
+with primary maps and labels sublevels and auxiliary worlds separately.
+Press **F2** to cycle workloads, **F3** to select the map endpoint and
+**F4** to cycle the worker count. Tab or Shift+Tab moves focus, and
+← → changes a setting. Click the arrows or a map directly. A shader
+member needs its 40-digit hash. A texture needs its export path and
+optionally a mip ordinal. Press Enter to start or Escape to dismiss.
 
-Without a map both applications discover packages. In the dashboard press
-**m** after discovery, type part of a path, select with ↑ ↓ and press Enter
-to run. **r** repeats the last request, **x** cancels and **q** quits.
-Cancellation waits for the current provider operation. The dashboard keeps
-the map list and report between runs. Each run reopens the cook.
+**M** reopens setup from a summary or results list. This runs discovery
+first if needed. Lowercase **m** also opens setup outside lists.
+**r** repeats the request, **x** cancels and **q** quits. Cancellation
+waits for the current provider operation or native batch. Runs reopen
+the cook and keep the discovered paths. For all maps use **[** and **]**
+to cycle between the batch summary and individual reports, including
+finished maps after cancellation. Provider access stays serial.
+
 After extraction press **i** to browse real results on Assets. Use **/** to search, **s** to cycle the sort column, **S** to reverse, **+** to add a filter and **m** to switch between matching all or any rules. **d** opens the selected record. **e** writes the filtered rows in display order to a new `unweave-<timestamp>.csv` in the working directory. Escape returns to Assets. Mesh uses count placements, while material and texture uses count direct references. Archive and level rows are inventory entries. Component selection narrows counts and diagnostics. Repeated causes appear in the event list with a count before their individual messages.
 
-For interactive map selection launch with `--shaders` and choose a map
-after discovery. During analysis open **3** for entry and program progress,
+During analysis open **3** for entry and program progress,
 component coverage, timings and diagnostic events. Press **i** on Shaders
 to browse archive entries. The same search, filtering, sorting, inspection
 and CSV controls apply. Uses count selected map memberships. Search by

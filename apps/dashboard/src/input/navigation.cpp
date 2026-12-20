@@ -78,7 +78,11 @@ void Dashboard::select_row(int step) {
         if (!state.browsing) {
             if (state.page == Page::overview)
                 move(state.stage, pages.size() - 1);
-            else
+            else if (state.causes.empty()) {
+                auto total = int(state.report[state.page].counts.size());
+                int capacity = layout.roomy ? 13 : layout.small ? 8 : 9;
+                move(state.cause, total > capacity ? total - capacity + 2 : 1);
+            } else
                 move(state.cause, state.causes.size());
             break;
         }

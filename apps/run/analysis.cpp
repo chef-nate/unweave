@@ -33,6 +33,8 @@ EffectCounts& EffectCounts::operator+=(const EffectCounts& other) {
     conditional += other.conditional;
     empty += other.empty;
     incomplete += other.incomplete;
+    mixed += other.mixed;
+    all_partial += other.all_partial;
     return *this;
 }
 namespace {
@@ -48,6 +50,7 @@ void select(Run& run, const Request& request, std::stop_token stop) {
     auto warn = [&](std::string detail) {
         run.diagnostics.push_back({Phase::analysis, std::move(detail)});
         ++run.progress.warnings;
+        ++stats.association_warnings;
     };
     std::map<std::pair<size_t, size_t>, size_t> selected;
     auto add = [&](size_t archive, size_t index) {
@@ -222,6 +225,8 @@ void summarize(ShaderResults::Program& result, const shader::Program& p) {
     }
     if (p.compute || p.geometry) {
         effects.empty = !effects.sites();
+        effects.mixed = effects.partial() && effects.partial() < effects.sites();
+        effects.all_partial = !effects.empty && effects.partial() == effects.sites();
         effects.incomplete = effects.empty || effects.partial() || !g.slice(g.returned).complete();
     } else
         effects.incomplete = effects.partial() != 0;

@@ -190,6 +190,8 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
         r.scope.resize(dot);
     bool standalone =
         p.scope == unweave::ShaderScope::audit || p.scope == unweave::ShaderScope::member;
+    if (p.item)
+        r.scope = std::format("{}/{} · {}", p.item, p.total, r.scope);
     if (standalone)
         r.scope = p.scope == unweave::ShaderScope::audit ? "SM6 audit" : "SM6 member";
     r.activity = p.phase_name();
@@ -198,10 +200,75 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
     r.actors = p.actors;
     r.instances = p.instances;
     r.warnings = p.warnings;
-    r.errors = p.meshes.failed + p.failed_assets;
+    r.errors = p.errors();
     auto& a = r.stages[int(Page::assets)];
     constexpr std::array states{Result::running, Result::complete, Result::partial,
                                 Result::cancelled, Result::failed};
+    if (run && !run->items.empty()) {
+        auto& overview = r.stages[int(Page::overview)];
+        r.scope = "All primary maps";
+        r.activity = "[ ] Review maps";
+        overview.result = states[int(p.status)];
+        overview.elapsed = p.elapsed;
+        r.errors = 0;
+        size_t partial = 0, failed = 0, programs = 0;
+        a.result = Result::complete;
+        a.elapsed = p.opening + p.discovery;
+        a.phases = {{"Open", p.opening, ""}, {"Discover", p.discovery, ""}};
+        for (auto& item : run->items) {
+            auto& q = item.progress;
+            auto summary = report(q, q.world);
+            auto& assets = summary[Page::assets];
+            auto& shaders = summary[Page::shaders];
+            partial += q.status == unweave::Status::partial;
+            failed += q.status == unweave::Status::failed;
+            r.errors += q.errors();
+            r.warnings += q.warnings;
+            r.levels += q.levels;
+            r.actors += q.actors;
+            r.instances += q.instances;
+            a.elapsed += assets.elapsed;
+            if (assets.result != Result::complete)
+                a.result = Result::partial;
+            auto event = std::format("{} · {} warnings, {} errors · {}", summary.scope, q.warnings,
+                                     q.errors(), style::result_text(states[int(q.status)]));
+            if (item.error)
+                event += " · " + item.error->message;
+            overview.events.push_back(
+                {style::seconds(q.elapsed), event, q.warnings > 0, 0, q.errors() > 0});
+            if (shaders.available()) {
+                auto& stage = r.stages[int(Page::shaders)];
+                if (!stage.available())
+                    stage.result = Result::complete;
+                if (shaders.result != Result::complete)
+                    stage.result = Result::partial;
+                stage.elapsed += shaders.elapsed;
+                programs += summary.shaders.total;
+                stage.events.push_back(
+                    {style::seconds(shaders.elapsed),
+                     summary.scope + " · " + std::to_string(summary.shaders.done) + " decoded"});
+            }
+        }
+        a.phases.push_back({"Maps", a.elapsed - p.opening - p.discovery, ""});
+        a.events = overview.events;
+        auto& stage = r.stages[int(Page::shaders)];
+        if (stage.available()) {
+            stage.phases = {{"Analysis", stage.elapsed, ""}};
+            stage.counts = {{"Programs summed per map", style::grouped(programs)}};
+        }
+        if (p.status == unweave::Status::cancelled) {
+            if (run->items.back().progress.phase == unweave::Phase::analysis)
+                stage.result = Result::cancelled;
+            else
+                a.result = Result::cancelled;
+        }
+        overview.counts = a.counts = {
+            {"Maps visited / selected", std::format("{} / {}", run->items.size(), p.total)},
+            {"Partial / failed", std::format("{} / {}", partial, failed)},
+            {"Levels", style::grouped(r.levels)},
+            {"Programs summed per map", style::grouped(programs)}};
+        return r;
+    }
     a.result = states[int(p.status)];
     a.elapsed = p.elapsed;
     a.phases = {{"Open", p.opening, ""}};
@@ -296,26 +363,30 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
         }
     };
     if (run) {
-        if (run->error) {
-            ++r.errors;
+        if (run->error && p.phase != unweave::Phase::analysis) {
             a.events.push_back(
                 {time, r.activity + ": " + run->error->message, true, component(p.phase), true});
         }
         std::map<std::pair<int, std::string>, size_t> totals;
         for (auto& issue : run->diagnostics)
-            ++totals[{component(issue.phase),
-                      issue.cause.empty() ? std::string(unweave::phase_names[int(issue.phase)]) +
-                                                (issue.error ? " failure" : " warning")
-                                          : issue.cause}];
+            if (issue.phase != unweave::Phase::analysis)
+                ++totals[{component(issue.phase),
+                          issue.cause.empty()
+                              ? std::string(unweave::phase_names[int(issue.phase)]) +
+                                    (issue.error ? " failure" : " warning")
+                              : issue.cause}];
         for (auto& [key, count] : totals)
             if (count > 1)
                 a.events.push_back(
                     {time, std::format("{} × {}", count, key.second), true, key.first});
         for (auto& issue : run->diagnostics)
-            a.events.push_back({time, issue.message, true, component(issue.phase), issue.error});
+            if (issue.phase != unweave::Phase::analysis)
+                a.events.push_back(
+                    {time, issue.message, true, component(issue.phase), issue.error});
     }
-    a.events.push_back(
-        {time, r.activity + " · " + style::result_text(a.result), false, component(p.phase)});
+    if (p.phase != unweave::Phase::analysis)
+        a.events.push_back(
+            {time, r.activity + " · " + style::result_text(a.result), false, component(p.phase)});
     auto& overview = r.stages[int(Page::overview)];
     overview.result = a.result;
     overview.elapsed = p.elapsed;
@@ -327,14 +398,16 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
         auto& s = r.stages[int(Page::shaders)];
         auto& m = p.analysis;
         a.elapsed = p.elapsed - m.elapsed;
-        a.result =
-            p.warnings || p.meshes.failed || p.failed_assets ? Result::partial : Result::complete;
+        a.result = p.warnings > m.association_warnings || p.meshes.failed || p.failed_assets
+                       ? Result::partial
+                       : Result::complete;
+        a.diagnostic_summary = std::format("{} warnings", p.warnings - m.association_warnings);
         s.elapsed = m.elapsed;
         s.result = p.status == unweave::Status::partial || p.status == unweave::Status::complete
                        ? (m.limited() ? Result::partial : Result::complete)
                        : states[int(p.status)];
-        s.diagnostic_summary =
-            std::format("{} issues · {} affected programs", m.issues, m.affected);
+        s.diagnostic_summary = std::format("Issues {} · Partial components {} · Partial effects {}",
+                                           m.issues, m.partial, m.traces.effects.partial());
         s.phases = {{"Select", m.selection, ""},
                     {"Groups", m.reading, ""},
                     {"Process", std::max(0., m.elapsed - m.selection - m.reading), ""}};
@@ -347,7 +420,7 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
             {"Components full / partial", std::format("{} / {}", m.complete, m.partial)},
             {"Runtime / conditional",
              std::format("{} / {}", m.traces.runtime, m.traces.conditional)},
-            {"Resource writes / partial",
+            {"Stores / partial",
              std::format("{} / {}", m.traces.effects.stores, m.traces.effects.partial_stores)},
             {"Discard sites / partial", std::format("{} / {}", m.discards, m.partial_discards)},
             {"STAT read / missing / failed",
@@ -371,11 +444,20 @@ Report report(const unweave::Progress& p, const std::string& map, const unweave:
             {time, std::format("{} programs with unresolved discard · {} entries with diagnostics",
                                m.unresolved_discard, m.entry_warnings)});
         if (run) {
-            for (auto& [name, n] : run->analysis.profiles)
+            for (auto& issue : run->diagnostics)
+                if (issue.phase == unweave::Phase::analysis)
+                    s.events.push_back({time, issue.message, true, 0, issue.error});
+            for (auto& [name, n] : run->analysis.profiles) {
                 s.events.push_back({time, std::format("{} · {} programs, {} decoded, {} partial "
                                                       "components · {} effects, {} partial",
                                                       name, n.programs, n.decoded, n.partial,
                                                       n.effects.sites(), n.effects.partial())});
+                if (name.starts_with("cs_"))
+                    s.events.push_back(
+                        {time, std::format("{} complete, {} mixed, {} all effects partial",
+                                           n.decoded - n.effects.incomplete, n.effects.mixed,
+                                           n.effects.all_partial)});
+            }
             for (auto& [message, count] : run->analysis.causes) {
                 auto& e = run->analysis.entries[count.example];
                 auto& row = run->shaders->archives[e.archive].shaders[e.index];

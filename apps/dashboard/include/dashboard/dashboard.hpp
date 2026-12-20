@@ -10,11 +10,14 @@ struct Dashboard {
     State state;
     Targets hit;
     Layout layout{0, 0};
+    void open_picker();
     bool handle(ftxui::Event event);
     ftxui::Element render(Layout size);
 
   private:
     ftxui::Component input;
+    void focus_setting(Setting);
+    bool picker_event(ftxui::Event);
     void edit_rule(bool add);
     bool mouse(ftxui::Event event);
     void navigate(ftxui::Event event);

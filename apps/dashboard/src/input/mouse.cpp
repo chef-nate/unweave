@@ -54,12 +54,27 @@ bool Dashboard::mouse(Event e) {
     }
     if (state.mode == Mode::maps) {
         if (!over(hit.dialog))
-            return editor(Event::Escape);
-        if (wheel)
-            return editor(wheel > 0 ? Event::ArrowDown : Event::ArrowUp);
+            return wheel ? true : editor(Event::Escape);
+        for (int n = 0; n < 3; ++n)
+            if (over(hit.settings[n])) {
+                focus_setting(Setting(n));
+                return editor(wheel < 0 || over(hit.back[n]) ? Event::ArrowLeft
+                                                             : Event::ArrowRight);
+            }
+        if (wheel) {
+            if (state.picker.workload == Workload::map) {
+                focus_setting(Setting::search);
+                return editor(wheel > 0 ? Event::ArrowDown : Event::ArrowUp);
+            }
+            return true;
+        }
+        if (over(hit.picker_text) || over(hit.mip)) {
+            focus_setting(over(hit.mip) ? Setting::mip : Setting::search);
+            input->OnEvent(e);
+        }
         for (int i = 0; i < int(hit.choices.size()); ++i)
-            if (over(hit.choices[i])) {
-                state.choice = std::max(0, state.choice - 4) + i;
+            if (over(hit.choices[i]) && hit.first_choice + i < int(state.matches.size())) {
+                state.choice = hit.first_choice + i;
                 return editor(Event::Return);
             }
         return true;

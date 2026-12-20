@@ -33,7 +33,7 @@ void State::show(Page index, bool list) {
         rule = 0;
     }
     page = index;
-    browsing = list && report[page].available() &&
+    browsing = list && !running() && (!page_count || item) && report[page].available() &&
                (page == Page::shaders ||
                 (page == Page::assets && issues.extraction && !issues.records.empty()));
     pane = browsing ? Pane::table : Pane::views;

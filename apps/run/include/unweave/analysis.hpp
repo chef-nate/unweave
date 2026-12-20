@@ -10,7 +10,8 @@ struct EffectCounts {
         partial_emitted{};
     uint32_t atomics{}, partial_atomics{}, waves{}, barriers{}, shared_loads{}, shared_stores{},
         shared_atomics{};
-    uint32_t runtime{}, conditional{}, empty{}, incomplete{}, cross_invocation{};
+    uint32_t runtime{}, conditional{}, empty{}, incomplete{}, mixed{}, all_partial{},
+        cross_invocation{};
     EffectCounts& operator+=(const EffectCounts&);
     bool operator==(const EffectCounts&) const = default;
     size_t sites() const { return stores + atomics + emits + cuts; }
@@ -27,10 +28,11 @@ struct ShaderProgress {
         unsupported{}, malformed{}, failed_entries{}, complete{}, partial{}, discards{}, issues{},
         affected{}, parsed{}, verified{}, legacy{}, reflected{}, missing{}, invalid_stat{},
         graph_bytes{}, retained_bytes{}, reused{}, unchecked_stat{}, verification_failures{};
-    size_t no_outputs{}, partial_discards{}, unresolved_discard{}, entry_warnings{};
+    size_t association_warnings{}, no_outputs{}, partial_discards{}, unresolved_discard{},
+        entry_warnings{};
     bool limited() const {
-        return unsupported || malformed || partial || traces.effects.incomplete || failed_entries ||
-               entry_warnings || issues;
+        return association_warnings || unsupported || malformed || partial ||
+               traces.effects.incomplete || failed_entries || entry_warnings || issues;
     }
     double selection{}, reading{}, imports{}, tracing{}, reflection{}, elapsed{};
 };

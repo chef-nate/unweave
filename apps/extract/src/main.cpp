@@ -110,6 +110,10 @@ static void print(const unweave::Run& result) {
                     e.partial_emitted);
             if (name.starts_with("cs_"))
                 std::cout << std::format(
+                    "  Compute programs {} complete, {} mixed, {} all effects partial\n",
+                    n.decoded - e.incomplete, e.mixed, e.all_partial);
+            if (name.starts_with("cs_"))
+                std::cout << std::format(
                     "  Resource atomics {} ({} partial), {} effects with cross-invocation gaps\n"
                     "  Wave calls {}, barriers {}, shared loads {}, stores {}, atomics {}\n",
                     e.atomics, e.partial_atomics, e.cross_invocation, e.waves, e.barriers,

@@ -101,14 +101,22 @@ Element summary(View d) {
             --remaining;
         }
     };
-    auto counts = [&] {
+    auto counts = [&](int capacity = 0) {
         Elements rows;
         auto* items = &stage.counts;
         auto component = d.state.component;
         if (d.state.page == Page::assets && component > 0 &&
             size_t(component) <= stage.phases.size() && !stage.phases[component - 1].counts.empty())
             items = &stage.phases[component - 1].counts;
-        for (auto& [key, value] : *items)
+        auto visible = std::span(*items);
+        if (capacity && visible.size() > size_t(capacity)) {
+            int first = std::clamp(d.state.cause, 0, int(visible.size()) - capacity + 1);
+            rows.push_back(label(std::format("↑ ↓ Scroll   {}–{} / {}", first + 1,
+                                             first + capacity - 1, visible.size()),
+                                 info));
+            visible = visible.subspan(first, capacity - 1);
+        }
+        for (auto& [key, value] : visible)
             rows.push_back(metric(key, value));
         if (rows.empty())
             rows.push_back(label("N/A", disabled));
@@ -144,7 +152,7 @@ Element summary(View d) {
         } else if (d.state.page == Page::shaders) {
             int h = l.roomy ? 15 : l.small ? 10 : 11;
             block(Pane::table, "Shader analysis results",
-                  stage.counts.empty() ? shader_results(d) : counts(), h);
+                  stage.counts.empty() ? shader_results(d) : counts(h - 2), h);
         } else if (d.state.page == Page::materials) {
             block(Pane::results, "Material resolution", material_results(d), l.roomy ? 13 : 9);
         } else {

@@ -2,6 +2,7 @@
 #include <dashboard/data.hpp>
 #include <dashboard/explorer.hpp>
 #include <optional>
+#include <unweave/run.hpp>
 #include <utility>
 
 namespace dashboard {
@@ -33,6 +34,17 @@ struct RuleEditor {
     int choice = 0;
     std::vector<std::string> options;
 };
+enum class Workload { map, all, texture, member, audit };
+enum class Setting { workload, endpoint, workers, search, mip };
+struct Picker {
+    Workload workload{};
+    Setting focus{};
+    unweave::Endpoint endpoint{};
+    int workers{};
+    std::string hash, texture, mip, error;
+    bool map() const { return workload <= Workload::all; }
+    bool text() const { return workload != Workload::all && workload != Workload::audit; }
+};
 struct State {
     State(Report report, Explorer issues);
     Report report;
@@ -40,7 +52,12 @@ struct State {
     std::vector<int> matches;
     int choice = 0;
     bool start = false, cancel = false;
-    std::string selected_map;
+    bool discover = false;
+    unweave::Request request;
+    Picker picker;
+    size_t page_count{}, item{};
+    int switch_item{};
+    std::expected<unweave::Request, std::string> selection() const;
     void match_maps();
     bool running() const { return report[Page::overview].result == Result::running; }
     Explorer issues, other;

@@ -11,6 +11,7 @@ add_library(unweave_dashboard STATIC
     src/explorer.cpp
     src/live.cpp
     src/input/editor.cpp
+    src/input/picker.cpp
     src/input/keyboard.cpp
     src/input/mouse.cpp
     src/input/navigation.cpp

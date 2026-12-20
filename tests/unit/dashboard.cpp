@@ -211,7 +211,106 @@ void check_availability() {
           "empty counts preserve extraction layout and navigation");
 }
 
+void check_setup() {
+    Dashboard app({{}, {}});
+    auto& s = app.state;
+    s.maps = {"/Game/Maps/Test/Test", "/Game/Maps/Test/Part", "/Game/Maps/Other/Part",
+              "/Engine/Maps/Entry"};
+    app.open_picker();
+    ftxui::Screen small(80, 24);
+    ftxui::Render(small, app.render({80, 24}));
+    auto screen = small.ToString();
+    check(screen.contains("Run setup") && screen.contains("One map") &&
+              screen.contains("Enter Start") &&
+              screen.contains(unweave::shader_available ? "Automatic → Shader"
+                                                        : "Automatic → Extract") &&
+              screen.contains("Sublevel") && screen.contains("Auxiliary") &&
+              app.hit.dialog.x_min == 80 - app.hit.dialog.x_max - 1,
+          "Centred setup and automatic endpoint");
+    for (char c : std::string("qmrx1/"))
+        app.handle(Event::Character(c));
+    app.handle(Event::Return);
+    check(!s.start && !s.cancel && s.matches.empty() && !s.picker.error.empty() &&
+              s.query == "qmrx1/",
+          "Setup owns shortcuts");
+    app.handle(Event::Escape);
+    app.handle(Event::Character('M'));
+    app.handle(Event::F3);
+    app.handle(Event::F4);
+    for (char c : std::string("part"))
+        app.handle(Event::Character(c));
+    app.handle(Event::End);
+    app.handle(Event::Return);
+    check(s.request.world == "/Game/Maps/Other/Part.Part" &&
+              s.request.until == unweave::Endpoint::extract && s.request.workers == 1 && s.start,
+          "Exact selection and settings");
+    s.start = false;
+    app.open_picker();
+    app.handle(Event::F2);
+    check(s.selection()->all_maps && s.selection()->until == unweave::Endpoint::extract,
+          "All-map endpoint");
+    app.handle(Event::F2);
+    app.handle(Event::Character("path"));
+    app.handle(Event::Tab);
+    app.handle(Event::Character("-"));
+    app.handle(Event::Return);
+    check(!s.start && !s.picker.error.empty(), "Negative mip");
+    app.handle(Event::Backspace);
+    app.handle(Event::Character("0"));
+    check(s.selection()->mip == 0 && s.selection()->texture == "path" &&
+              s.selection()->world.empty(),
+          "Texture workload isolation");
+    if (unweave::shader_available) {
+        app.handle(Event::F2);
+        check(!s.selection(), "Empty member");
+        app.handle(Event::Character(std::string(40, 'b')));
+        check(s.selection()->member.size() == 40 && !s.selection()->mip, "Member isolation");
+        app.handle(Event::F2);
+        check(s.selection()->audit, "Full SM6 selection");
+    }
+    app.handle(Event::Escape);
+    check(!s.start && !s.request.world.empty(), "Dismissal preserves last run");
+
+    unweave::Run batch;
+    batch.progress.status = unweave::Status::partial;
+    batch.progress.total = 2;
+    batch.items.push_back({{.status = unweave::Status::failed, .world = "bad"},
+                           unweave::asset::Error{unweave::asset::Stage::reading, "bad world"}});
+    batch.items.push_back({{.status = unweave::Status::complete, .world = "good", .levels = 5}});
+    auto summary = report(batch.progress, "", &batch);
+    check(summary.errors == 1 && summary.levels == 5 &&
+              summary[Page::overview].events.size() == 2 &&
+              summary[Page::overview].events[0].message.contains("bad world"),
+          "Lost map failure");
+}
+
+void check_export() {
+    Explorer x;
+    x.shaders = true;
+    x.records = {{"B", "cs_6_6", "Partial", "atomic", 2},
+                 {"C", "ps_6_6", "Complete", "atomic", 1},
+                 {"D", "cs_6_6", "Complete", "atomic", 0},
+                 {"A", "cs_6_6", "Complete", "atomic", 1},
+                 {"E", "cs_6_6", "Partial", "other", 1}};
+    x.search = "atomic";
+    x.rules = {{Field::origin, 0, {"cs_6_6"}}, {Field::uses, 0, {}, "1"}};
+    x.sort = Field::subject;
+    x.descending = false;
+    x.refresh();
+    std::ostringstream csv;
+    x.write_csv(csv);
+    check(x.results == std::vector<int>{3, 0} &&
+              csv.str().substr(csv.str().find('\n') + 1) ==
+                  R"("A","cs_6_6","Complete","atomic",1,"","","","","","")"
+                  "\r\n"
+                  R"("B","cs_6_6","Partial","atomic",2,"","","","","","")"
+                  "\r\n",
+          "Combined filters or CSV order");
+}
+
 int main() try {
+    check_setup();
+    check_export();
     check_availability();
     unweave::Run fixture{};
     auto& mesh = fixture.geometry["mesh"].value();
@@ -268,13 +367,13 @@ int main() try {
     live.state.report = report(progress, "/Game/Maps/Ascent/Ascent.Ascent");
     check(!live.state.running() && live.state.report[Page::assets].result == Result::cancelled,
           "cancelled report");
-    live.state.maps = {"Ascent/Ascent.umap", "Summit/Summit.umap"};
+    live.state.maps = {"/Game/Maps/Ascent/Ascent", "/Game/Maps/Summit/Summit"};
     live.handle(Event::Character("m"));
     live.handle(Event::Character("s"));
     live.handle(Event::Character("u"));
     live.handle(Event::Character("m"));
     live.handle(Event::Return);
-    check(live.state.start && live.state.selected_map == "Summit/Summit.umap",
+    check(live.state.start && live.state.request.world == "/Game/Maps/Summit/Summit.Summit",
           "select map by substring");
     Dashboard app({sample::report(), sample::issues()});
     auto& x = app.state.issues;

@@ -21,7 +21,7 @@ Element footer(View d) {
         }
         if (d.state.mode == Mode::search || d.state.mode == Mode::maps ||
             d.state.editor.draft.valid())
-            key("Enter", "Apply", Event::Return);
+            key("Enter", d.state.mode == Mode::maps ? "Start" : "Apply", Event::Return);
         key("Esc", "Cancel", Event::Escape);
     } else if (d.state.mode != Mode::browse)
         key("Esc", "Close", Event::Escape);
@@ -29,8 +29,12 @@ Element footer(View d) {
         if (d.state.running())
             key("x", "Cancel", Event::Character("x"));
         else {
-            if (!d.state.maps.empty() && !d.state.browsing)
-                key("m", "Maps", Event::Character("m"));
+            if (!d.state.browsing)
+                key("m", "Setup", Event::Character("m"));
+            if (d.state.page_count) {
+                key("[", "Prev", Event::Character("["));
+                key("]", "Next", Event::Character("]"));
+            }
             key("r", "Run", Event::Character("r"));
             if (!d.state.browsing && (d.state.issues.extraction || d.state.issues.shaders) &&
                 !d.state.issues.records.empty())

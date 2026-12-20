@@ -7,98 +7,157 @@
 #include <iostream>
 #include <mutex>
 
+namespace {
+struct Display {
+    dashboard::Report report;
+    dashboard::Explorer assets, shaders;
+};
+struct Output {
+    std::vector<Display> pages;
+    std::vector<std::string> maps;
+};
+Display display(const unweave::Run& result, const std::string& scope) {
+    return {dashboard::report(result.progress, scope, &result), dashboard::results(result),
+            dashboard::shader_results(result)};
+}
+} // namespace
+
 int main(int argc, char** argv) {
     using namespace ftxui;
     using namespace std::chrono_literals;
-    auto request = unweave::arguments(argc, argv);
+    using Clock = std::chrono::steady_clock;
+    if (argc == 2 && std::string_view(argv[1]) == "--help") {
+        std::cout << "unweave-dashboard " << unweave::usage
+                  << "After discovery, choose a workload in Run setup. Press M to reopen.\n";
+        return 0;
+    }
+    auto request = unweave::arguments(argc, argv, true);
     if (!request) {
         std::cerr << request.error() << '\n';
         return 2;
     }
-    request->retain = false;
     dashboard::Dashboard app({{}, {}});
     auto& state = app.state;
-    state.start = true;
-    state.selected_map = request->world;
-    auto scope = [&]() -> const std::string& {
-        return request->texture.empty() ? request->world : request->texture;
-    };
+    state.request = std::move(*request);
+    state.discover = state.request.discovery();
+    state.start = !state.discover;
     auto screen = ScreenInteractive::Fullscreen();
     screen.ForceHandleCtrlC(false);
     auto root = Renderer([&] {
         auto [w, h] = Terminal::Size();
         return app.render({w, h});
     });
-    root |= CatchEvent([&](Event event) {
-        bool can_quit = state.mode == dashboard::Mode::browse || !app.layout.fits();
-        if (event == Event::CtrlC || (can_quit && event == Event::Character("q"))) {
+    root |= CatchEvent([&](Event e) {
+        if (e == Event::CtrlC ||
+            (state.mode == dashboard::Mode::browse && e == Event::Character("q"))) {
             screen.Exit();
             return true;
         }
-        return app.handle(event);
+        return app.handle(e);
     });
     std::mutex mutex;
     unweave::Progress snapshot;
     std::stop_source stop;
-    struct Display {
-        dashboard::Report report;
-        dashboard::Explorer results, shaders;
-        std::vector<std::string> maps;
-    };
-    std::future<Display> worker;
+    std::future<Output> worker;
+    Output output;
+    bool discovering = false;
+    std::string scope;
     Loop loop(&screen, root);
-    auto refresh = std::chrono::steady_clock::now();
-    auto started = refresh;
+    auto refresh = Clock::now(), published = refresh;
+    auto swap_page = [&] {
+        auto& page = output.pages[state.item];
+        std::swap(state.report, page.report);
+        std::swap(state.issues, page.assets);
+        std::swap(state.other, page.shaders);
+    };
     while (!loop.HasQuitted()) {
-        if (std::exchange(state.start, false) && !worker.valid()) {
-            request->world = unweave::world_path(state.selected_map.ends_with(".umap")
-                                                     ? "/Game/Maps/" + state.selected_map
-                                                     : state.selected_map);
+        if (!worker.valid() && (state.start || state.discover)) {
+            discovering = state.discover;
+            state.start = state.discover = state.cancel = false;
+            state.page_count = state.item = state.switch_item = 0;
+            output = {};
+            auto job =
+                discovering ? unweave::Request{.inputs = state.request.inputs} : state.request;
+            scope = job.texture.empty() ? job.world : job.texture;
             stop = std::stop_source{};
-            state.cancel = false;
-            state.component = state.rule = 0;
+            state.component = state.stage = 0;
+            state.mode = dashboard::Mode::browse;
             state.set_results({}, {});
-            state.show(dashboard::Page::overview);
             snapshot = {};
-            refresh = std::chrono::steady_clock::now();
-            started = refresh;
-            worker = std::async(std::launch::async, [&] {
-                auto result = unweave::run(*request, stop.get_token(), [&](const auto& p) {
-                    std::lock_guard lock(mutex);
-                    if (p.status == unweave::Status::running)
-                        snapshot = p;
-                });
-                return Display{dashboard::report(result.progress, scope(), &result),
-                               dashboard::results(result), dashboard::shader_results(result),
-                               std::move(result.inventory.maps)};
+            state.report = dashboard::report(snapshot, scope);
+            state.show(dashboard::Page::overview);
+            published = refresh = Clock::now();
+            worker = std::async(std::launch::async, [&, job = std::move(job)] {
+                Output out;
+                out.pages.emplace_back();
+                auto result = unweave::run(
+                    job, stop.get_token(),
+                    [&](const auto& p) {
+                        if (p.status == unweave::Status::running) {
+                            std::lock_guard lock(mutex);
+                            snapshot = p;
+                            published = Clock::now();
+                        }
+                    },
+                    [&](const auto& item) {
+                        out.pages.push_back(display(item, item.progress.world));
+                    });
+                if (!result.error && result.progress.status != unweave::Status::cancelled &&
+                    (job.discovery() || job.all_maps)) {
+                    out.maps = unweave::worlds(result.inventory);
+                    if (out.maps.empty()) {
+                        result.error = unweave::asset::Error{
+                            unweave::asset::Stage::discovery,
+                            "No worlds found. Check UNWEAVE_CONTAINERS and the mounted cook."};
+                        result.progress.status = unweave::Status::failed;
+                    }
+                }
+                out.pages.front() = display(result, scope);
+                return out;
             });
         }
         if (!worker.valid()) {
+            if (state.switch_item && state.page_count) {
+                state.show(dashboard::Page::overview);
+                swap_page();
+                state.item = (state.item + (state.switch_item > 0 ? 1 : state.page_count - 1)) %
+                             state.page_count;
+                state.switch_item = 0;
+                swap_page();
+                state.component = state.rule = state.stage = 0;
+                state.show(dashboard::Page::overview);
+                screen.PostEvent(Event::Custom);
+            }
             loop.RunOnceBlocking();
             continue;
         }
         if (std::exchange(state.cancel, false))
             stop.request_stop();
-        auto now = std::chrono::steady_clock::now();
+        auto now = Clock::now();
         if (worker.wait_for(0ms) == std::future_status::ready) {
-            auto result = worker.get();
-            if (!result.maps.empty()) {
-                state.maps = std::move(result.maps);
-                for (auto& m : state.maps)
-                    m = m.substr(std::string_view("ShooterGame/Content/Maps/").size());
-            }
-            state.report = std::move(result.report);
-            state.set_results(std::move(result.results), std::move(result.shaders));
+            output = worker.get();
+            if (!output.maps.empty())
+                state.maps = std::move(output.maps);
+            if (output.pages.size() > 1)
+                state.page_count = output.pages.size();
+            auto& page = output.pages.front();
+            state.report = std::move(page.report);
+            state.set_results(std::move(page.assets), std::move(page.shaders));
+            if (!state.report[state.page].available())
+                state.show(dashboard::Page::overview);
             state.filter_events();
+            if (discovering &&
+                state.report[dashboard::Page::overview].result == dashboard::Result::complete)
+                app.open_picker();
             screen.PostEvent(Event::Custom);
         } else if (now >= refresh) {
             unweave::Progress p;
             {
                 std::lock_guard lock(mutex);
                 p = snapshot;
+                p.tick(p.elapsed + std::chrono::duration<double>(Clock::now() - published).count());
             }
-            p.tick(std::chrono::duration<double>(now - started).count());
-            state.report = dashboard::report(p, scope());
+            state.report = dashboard::report(p, p.item ? p.world : scope);
             state.filter_events();
             refresh = now + 100ms;
             screen.PostEvent(Event::Custom);

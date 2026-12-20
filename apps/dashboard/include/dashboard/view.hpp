@@ -14,7 +14,9 @@ struct Targets {
     std::array<Box, int(Pane::count)> panels;
     Box& panel(Pane pane) { return panels[int(pane)]; }
     Box rows, search, log_rows, summary_rows, name, count;
-    Box dialog, value;
+    Box dialog, value, picker_text, mip;
+    std::array<Box, 3> settings, back;
+    int first_choice{};
     std::array<Box, dashboard::pages.size()> pages;
     std::array<Box, field_count> columns;
     std::vector<Box> components;
