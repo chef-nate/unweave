@@ -1,7 +1,14 @@
 #pragma once
+#include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <map>
+#include <memory>
+#include <optional>
+#include <string>
 #include <unweave/shader.hpp>
 #include <unweave/shader_resources.hpp>
+#include <vector>
 
 namespace unweave {
 // Counts of static effects, independent of VS/PS signature components.

@@ -1,5 +1,15 @@
 #pragma once
+#include <array>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <unweave/asset.hpp>
+#include <vector>
 #ifdef UNWEAVE_WITH_SHADER
 #include <unweave/analysis.hpp>
 #endif

@@ -26,7 +26,12 @@ add_library(unweave_dashboard STATIC
     src/view.cpp
     src/widgets/charts.cpp
 )
-target_include_directories(unweave_dashboard PUBLIC include)
+target_compile_features(unweave_dashboard PUBLIC cxx_std_23)
+target_sources(unweave_dashboard PUBLIC FILE_SET HEADERS BASE_DIRS include FILES
+    include/dashboard/dashboard.hpp include/dashboard/data.hpp include/dashboard/explorer.hpp
+    include/dashboard/layout.hpp include/dashboard/live.hpp include/dashboard/state.hpp
+    include/dashboard/view.hpp)
+target_include_directories(unweave_dashboard PRIVATE src)
 target_link_libraries(unweave_dashboard PUBLIC ftxui::component unweave_run)
 if(MSVC)
     target_compile_options(unweave_dashboard PUBLIC /utf-8)

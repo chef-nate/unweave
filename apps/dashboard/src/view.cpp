@@ -1,6 +1,6 @@
+#include "panels.hpp"
+#include "widgets/style.hpp"
 #include <dashboard/dashboard.hpp>
-#include <dashboard/panels.hpp>
-#include <dashboard/widgets/style.hpp>
 
 namespace dashboard {
 using namespace style;

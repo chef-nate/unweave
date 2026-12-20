@@ -1,6 +1,6 @@
 #pragma once
+#include "widgets/style.hpp"
 #include <dashboard/data.hpp>
-#include <dashboard/widgets/style.hpp>
 namespace dashboard::style {
 inline std::string seconds(double n) { return std::format("{:.2f}s", n); }
 inline Color result_color(Result value) {

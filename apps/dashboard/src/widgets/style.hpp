@@ -1,5 +1,6 @@
 #pragma once
-#include <dashboard/widgets/theme.hpp>
+#include "widgets/theme.hpp"
+#include <cstdint>
 #include <format>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/string.hpp>

@@ -1,7 +1,7 @@
 
-#include <dashboard/panels.hpp>
-#include <dashboard/widgets/report.hpp>
-#include <dashboard/widgets/style.hpp>
+#include "panels.hpp"
+#include "widgets/report.hpp"
+#include "widgets/style.hpp"
 
 namespace dashboard {
 using namespace style;

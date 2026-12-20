@@ -1,3 +1,4 @@
+#include <chrono>
 #include <dashboard/dashboard.hpp>
 #include <dashboard/live.hpp>
 #include <ftxui/component/loop.hpp>
@@ -6,6 +7,7 @@
 #include <future>
 #include <iostream>
 #include <mutex>
+#include <utility>
 
 namespace {
 struct Display {

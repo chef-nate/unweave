@@ -1,7 +1,9 @@
+#include "widgets/report.hpp"
 #include <algorithm>
 #include <dashboard/live.hpp>
-#include <dashboard/widgets/report.hpp>
+#include <format>
 #include <map>
+#include <unordered_map>
 namespace dashboard {
 Explorer results(const unweave::Run& run) {
     Explorer x;

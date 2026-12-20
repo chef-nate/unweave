@@ -1,7 +1,7 @@
+#include "widgets/charts.hpp"
+#include "widgets/report.hpp"
 #include <algorithm>
 #include <cmath>
-#include <dashboard/widgets/charts.hpp>
-#include <dashboard/widgets/report.hpp>
 namespace dashboard {
 using namespace style;
 Element bar(int width, double ratio, Color c) {

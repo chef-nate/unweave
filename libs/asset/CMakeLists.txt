@@ -39,7 +39,10 @@ add_custom_target(cue4parse_bridge DEPENDS "${output}/${assembly}.dll" "${output
 
 add_library(unweave_asset STATIC src/asset.cpp src/host.cpp src/lighting.cpp src/shaders.cpp src/material.cpp src/texture.cpp src/mesh.cpp)
 add_dependencies(unweave_asset cue4parse_bridge)
-target_include_directories(unweave_asset PUBLIC include PRIVATE "${host}")
+target_compile_features(unweave_asset PUBLIC cxx_std_23)
+target_sources(unweave_asset PUBLIC FILE_SET HEADERS BASE_DIRS include FILES
+    include/unweave/asset.hpp include/unweave/shader_resources.hpp)
+target_include_directories(unweave_asset PRIVATE "${host}")
 target_compile_definitions(unweave_asset PRIVATE NETHOST_USE_AS_STATIC UNWEAVE_BRIDGE_DIR="${output}")
 target_link_libraries(unweave_asset PRIVATE TBB::tbb unweave_dxbc
     "${host}/${CMAKE_STATIC_LIBRARY_PREFIX}nethost${CMAKE_STATIC_LIBRARY_SUFFIX}" ${CMAKE_DL_LIBS})

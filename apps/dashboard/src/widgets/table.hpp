@@ -1,6 +1,7 @@
 #pragma once
+#include "widgets/style.hpp"
+#include <array>
 #include <dashboard/explorer.hpp>
-#include <dashboard/widgets/style.hpp>
 namespace dashboard::style {
 inline const std::array<std::string, field_count> fields{"Cause", "Origin", "Subject", "Context",
                                                          "Uses"};

@@ -1,11 +1,13 @@
 #pragma once
+#include <array>
 #include <dashboard/layout.hpp>
 #include <dashboard/state.hpp>
-#include <dashboard/widgets/theme.hpp>
 #include <deque>
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/component_base.hpp>
 #include <ftxui/component/event.hpp>
+#include <utility>
+#include <vector>
 
 namespace dashboard {
 // Rebuilt by each render. reflect() holds references until FTXUI lays out the frame.
@@ -32,12 +34,4 @@ struct Targets {
     }
 };
 
-struct View {
-    const State& state;
-    const Layout& layout;
-    Targets& hit;
-    const ftxui::Component& input;
-    ftxui::Element panel(Pane pane, std::string title, ftxui::Elements rows, int height = 0,
-                         ftxui::Color tone = style::primary) const;
-};
 } // namespace dashboard

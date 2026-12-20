@@ -58,7 +58,7 @@ endif()
 
 if(TARGET unweave_shader AND TARGET unweave_asset)
     add_executable(dxil_checks integration/dxil.cpp)
-    target_link_libraries(dxil_checks PRIVATE unweave_run unweave_shader)
+    target_link_libraries(dxil_checks PRIVATE unweave_run)
     cook_test(dxil_controls dxil_checks)
     add_executable(analysis_checks integration/analysis.cpp)
     target_link_libraries(analysis_checks PRIVATE unweave_run)

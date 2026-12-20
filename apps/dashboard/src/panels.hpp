@@ -1,6 +1,16 @@
 #pragma once
+#include "widgets/theme.hpp"
 #include <dashboard/view.hpp>
 namespace dashboard {
+struct View {
+    const State& state;
+    const Layout& layout;
+    Targets& hit;
+    const ftxui::Component& input;
+    ftxui::Element panel(Pane pane, std::string title, ftxui::Elements rows, int height = 0,
+                         ftxui::Color tone = style::primary) const;
+};
+
 struct PageLabels {
     const char *tab, *title, *timing, *diagnostics;
 };

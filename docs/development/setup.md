@@ -36,6 +36,13 @@ ASAN_OPTIONS=detect_leaks=0 ctest --preset clang-sanitize -L integration
 Each build has its own `build/<preset>/` directory and compilation database.
 Pass `-DBUILD_TESTING=OFF` at configure time to omit tests. Use `-DUNWEAVE_BUILD_ASSET=OFF` to omit the asset library, CLI and .NET requirement. Windows and macOS builds remain unverified.
 
+To compile each interface header in isolation with its target's consumer requirements, run
+
+```sh
+cmake --preset clang-release -DCMAKE_VERIFY_INTERFACE_HEADER_SETS=ON
+cmake --build --preset clang-release --target all_verify_interface_header_sets
+```
+
 ## Standalone shader decoding
 
 Shader decoding defaults on. Install LLVM 23 with development headers,

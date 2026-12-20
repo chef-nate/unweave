@@ -1,9 +1,9 @@
+#include "panels.hpp"
+#include "widgets/charts.hpp"
+#include "widgets/report.hpp"
+#include "widgets/style.hpp"
+#include "widgets/table.hpp"
 #include <algorithm>
-#include <dashboard/panels.hpp>
-#include <dashboard/widgets/charts.hpp>
-#include <dashboard/widgets/report.hpp>
-#include <dashboard/widgets/style.hpp>
-#include <dashboard/widgets/table.hpp>
 
 namespace dashboard {
 using namespace style;

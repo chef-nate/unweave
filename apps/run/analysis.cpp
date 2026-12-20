@@ -2,9 +2,12 @@
 #include "executable.hpp"
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <format>
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/task_arena.h>
+#include <tuple>
+#include <unordered_map>
 
 namespace unweave {
 std::string profile(uint32_t stage, uint32_t model) {
